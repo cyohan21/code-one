@@ -9,6 +9,12 @@ crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 rune.workspace = true
+code-one-protocol.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["json"] }
+

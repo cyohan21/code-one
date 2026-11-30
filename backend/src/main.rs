@@ -1,6 +1,17 @@
-use axum::{Json, Router, extract::State, routing::get};
-use code_one_protocol::{HELLO, Hello, VERSION};
-use std::io;
+use axum::{
+    Json, Router,
+    extract::{Request, State},
+    http::StatusCode,
+    middleware::{self, Next},
+    response::Response,
+    routing::get,
+};
+use code_one_protocol::{Connection, HELLO, Hello, VERSION};
+use std::{
+    fs,
+    io::{self, Write},
+    path::Path,
+};
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
@@ -11,12 +22,62 @@ async fn hello(State(instance): State<String>) -> Json<Hello> {
     })
 }
 
+async fn authorize(
+    State(connection): State<Connection>,
+    request: Request,
+    next: Next,
+) -> Result<Response, StatusCode> {
+    check_headers(&connection, request.headers())?;
+    Ok(next.run(request).await)
+}
+
+fn check_headers(
+    connection: &Connection,
+    headers: &axum::http::HeaderMap,
+) -> Result<(), StatusCode> {
+    let get = |key| headers.get(key).and_then(|v| v.to_str().ok());
+    let host = format!("127.0.0.1:{}", connection.port);
+    let origin = connection.origin();
+    if get("host") != Some(host.as_str())
+        || get("origin").is_some_and(|value| value != origin)
+        || get("authorization").and_then(|v| v.strip_prefix("Bearer "))
+            != Some(connection.token.as_str())
+    {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    Ok(())
+}
+
+fn lock_profile(root: &Path) -> io::Result<fs::File> {
+    fs::create_dir_all(root)?;
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join("server.lock"))?;
+    lock.try_lock()
+        .map_err(|e| io::Error::other(format!("Cannot acquire the profile lock: {e}")))?;
+    Ok(lock)
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
+    let root = code_one_protocol::profile()?;
+    let _lock = lock_profile(&root)?;
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let connection = Connection {
+        port: listener.local_addr()?.port(),
+        token: format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()),
+    };
+    let mut file = tempfile::NamedTempFile::new_in(&root)?;
+    serde_json::to_writer(&mut file, &connection)?;
+    file.flush()?;
+    file.persist(root.join("connection.json"))?;
     let service = Router::new()
         .route(HELLO, get(hello))
-        .with_state(Uuid::new_v4().to_string());
-    println!("http://{}", listener.local_addr()?);
+        .with_state(Uuid::new_v4().to_string())
+        .route_layer(middleware::from_fn_with_state(connection, authorize));
+    println!("Code: One listening on {}", listener.local_addr()?);
     axum::serve(listener, service).await
 }
