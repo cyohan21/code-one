@@ -12,6 +12,7 @@ pub(super) struct Exit {
     beforeunload: Option<wasm_bindgen::closure::Closure<dyn FnMut(web_sys::BeforeUnloadEvent)>>,
 }
 impl Editor {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn defer_exit(&mut self, quit: bool) -> bool {
         if self.dirty() == 0 {
             return false;
@@ -42,8 +43,9 @@ impl Editor {
                 .center()
                 .gap(12.)
                 .child(small(&format!(
-                    "Save changes to {} files before closing?",
-                    self.dirty()
+                    "Save changes to {} {} before closing?",
+                    self.dirty(),
+                    if self.dirty() == 1 { "file" } else { "files" }
                 )))
                 .child(small(&self.status))
                 .child(

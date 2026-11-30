@@ -10,6 +10,7 @@ pub(super) const LINE_HEIGHT: f32 = 19.;
 #[derive(Default)]
 pub(super) struct Viewport {
     starts: Vec<usize>,
+    lines: usize,
     longest: usize,
     band: Rc<Cell<usize>>,
     cache: RefCell<Option<(usize, Vec<Span>)>>,
@@ -22,6 +23,7 @@ impl Viewport {
         self.starts.clear();
         self.longest = 0;
         if source.len() <= LARGE {
+            self.lines = source.as_bytes().iter().filter(|&&b| b == b'\n').count() + 1;
             return;
         }
         self.starts.push(0);
@@ -34,10 +36,11 @@ impl Viewport {
         self.longest = self
             .longest
             .max(source.len() - self.starts.last().copied().unwrap_or(0));
+        self.lines = self.starts.len();
     }
     pub fn height(&self) -> f32 {
         // Include the final empty line (if present) and vertical padding.
-        (self.starts.len() as f32 * LINE_HEIGHT + 20.).max(140.)
+        (self.lines as f32 * LINE_HEIGHT + 20.).max(140.)
     }
     pub fn large(&self) -> bool {
         !self.starts.is_empty()
