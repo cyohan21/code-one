@@ -301,3 +301,25 @@ pub fn mark_seen(db: &Connection, id: &str) -> Result<()> {
     }
     Ok(())
 }
+
+/// Lightweight paged summaries. The full immutable result is loaded only when opened.
+pub fn recent_summaries(
+    db: &Connection,
+    before: Option<i64>,
+    limit: u8,
+) -> Result<Vec<serde_json::Value>> {
+    let mut stmt = db.prepare(
+        "SELECT rowid,id,json_extract(spec,'$.name'),started_ms,
+        json_extract(outcome,'$.type'),seen FROM automation_runs
+        WHERE (?1 IS NULL OR rowid < ?1) ORDER BY rowid DESC LIMIT ?2",
+    )?;
+    Ok(stmt
+        .query_map(params![before, limit], |row| {
+            Ok(serde_json::json!({
+                "cursor":row.get::<_,i64>(0)?, "id":row.get::<_,String>(1)?,
+                "name":row.get::<_,String>(2)?, "started_ms":row.get::<_,i64>(3)?,
+                "outcome":row.get::<_,Option<String>>(4)?, "seen":row.get::<_,bool>(5)?
+            }))
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}

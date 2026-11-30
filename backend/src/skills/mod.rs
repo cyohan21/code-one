@@ -225,3 +225,42 @@ fn save_to(db: &mut Connection, root: &Path, name: &str, markdown: &str) -> Resu
     tx.commit()?;
     Ok(skill)
 }
+
+/// Remove a library entry and its project defaults, leaving the selected file on disk.
+pub fn unregister(db: &mut Connection, name: &str) -> Result<()> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    lookup(&tx, name)?;
+    tx.execute("DELETE FROM project_skills WHERE name=?1", [name])?;
+    tx.execute("DELETE FROM skills WHERE name=?1", [name])?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Update one project default without replacing concurrent changes to other defaults.
+pub fn enable_for_project(
+    db: &mut Connection,
+    project: &str,
+    name: &str,
+    enabled: bool,
+) -> Result<()> {
+    if project.trim().is_empty() || project.len() > 4096 {
+        return Err(Error::Invalid("Select a project".into()));
+    }
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    lookup(&tx, name)?;
+    if enabled {
+        tx.execute(
+            "INSERT INTO project_skills(project,name,position)
+            SELECT ?1,?2,COALESCE(MAX(position)+1,0) FROM project_skills WHERE project=?1
+            ON CONFLICT(project,name) DO NOTHING",
+            params![project, name],
+        )?;
+    } else {
+        tx.execute(
+            "DELETE FROM project_skills WHERE project=?1 AND name=?2",
+            params![project, name],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
