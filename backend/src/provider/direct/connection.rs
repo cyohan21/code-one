@@ -161,3 +161,16 @@ pub fn statuses() -> Result<Vec<Value>, String> {
         Ok(json!({"id":id,"host":host,"auth":source,"canStore":cfg!(target_os="macos") && host.starts_with("https://"),"environment":env_names(id,&host).first()}))
     }).collect()
 }
+
+pub fn choice() -> Result<Value, String> {
+    setting("chat.choice")?
+        .map(|v| serde_json::from_str(&v).map_err(|_| "Could not read the selected model.".into()))
+        .transpose()
+        .map(|v| v.unwrap_or(Value::Null))
+}
+pub fn set_choice(id: &str, model: &str, origin: &str) -> Result<(), String> {
+    write_setting(
+        "chat.choice",
+        &json!({"provider":id,"model":model,"host":origin}).to_string(),
+    )
+}
