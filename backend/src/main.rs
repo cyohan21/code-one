@@ -1,3 +1,4 @@
+mod tasks;
 use axum::{
     Json, Router,
     extract::{Request, State},
@@ -49,7 +50,21 @@ fn check_headers(
 }
 
 fn lock_profile(root: &Path) -> io::Result<fs::File> {
-    fs::create_dir_all(root)?;
+    let mut directories = fs::DirBuilder::new();
+    directories.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        directories.mode(0o700);
+        directories.create(root)?;
+        if fs::metadata(root)?.permissions().mode() & 0o077 != 0 {
+            return Err(io::Error::other(
+                "Choose a private profile directory (mode 0700)",
+            ));
+        }
+    }
+    #[cfg(not(unix))]
+    directories.create(root)?;
     let lock = fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -83,9 +98,17 @@ async fn main() -> io::Result<()> {
     serde_json::to_writer(&mut file, &connection)?;
     file.flush()?;
     file.persist(root.join("connection.json"))?;
+    let store = tasks::Store::open(&root).map_err(io::Error::other)?;
+    let task_api = Router::new()
+        .route(
+            code_one_protocol::tasks::COMMAND,
+            axum::routing::post(tasks::command),
+        )
+        .with_state(store);
     let service = Router::new()
         .route(HELLO, get(hello))
         .with_state(Uuid::new_v4().to_string())
+        .merge(task_api)
         .route_layer(middleware::from_fn_with_state(connection, authorize))
         .fallback_service(tower_http::services::ServeDir::new(
             std::env::var_os("CODE_ONE_DIST").unwrap_or_else(|| "dist".into()),

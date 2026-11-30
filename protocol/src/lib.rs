@@ -30,3 +30,4 @@ pub fn profile() -> std::io::Result<std::path::PathBuf> {
         .map(|root| root.join("Openly").join("Code One"))
         .ok_or_else(|| std::io::Error::other("Cannot locate the current user's application data"))
 }
+pub mod tasks;

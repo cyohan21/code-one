@@ -1,0 +1,170 @@
+use axum::{Json, extract::State, http::StatusCode};
+use code_one_protocol::tasks::{Command, Conversation, Message, Reply, Task};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+};
+
+#[derive(Clone)]
+pub struct Store(Arc<Mutex<Connection>>);
+type Failure = (StatusCode, String);
+fn db_error(e: rusqlite::Error) -> Failure {
+    (StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+}
+fn invalid(msg: &str) -> Failure {
+    (StatusCode::BAD_REQUEST, msg.to_owned())
+}
+fn missing() -> Failure {
+    (StatusCode::NOT_FOUND, "Task does not exist".into())
+}
+
+impl Store {
+    pub fn open(root: &Path) -> rusqlite::Result<Self> {
+        let db = Connection::open(root.join("code-one.sqlite"))?;
+        db.pragma_update(None, "journal_mode", "WAL")?;
+        db.execute_batch("PRAGMA foreign_keys=ON;
+            CREATE TABLE IF NOT EXISTS task(id TEXT PRIMARY KEY,title TEXT NOT NULL,draft TEXT NOT NULL DEFAULT '',archived INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS message(sequence INTEGER PRIMARY KEY,task_id TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,role TEXT NOT NULL,body TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS message_task ON message(task_id,sequence);")?;
+        Ok(Self(Arc::new(Mutex::new(db))))
+    }
+
+    pub fn run(&self, command: Command) -> Result<Reply, Failure> {
+        let mut db = self.0.lock().map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Storage lock failed".into(),
+            )
+        })?;
+        match command {
+            Command::List { archived } => {
+                let mut query = db
+                    .prepare("SELECT id,title FROM task WHERE archived=?1 ORDER BY rowid DESC")
+                    .map_err(db_error)?;
+                let rows = query
+                    .query_map([archived], |row| {
+                        Ok(Task {
+                            id: row.get(0)?,
+                            title: row.get(1)?,
+                        })
+                    })
+                    .map_err(db_error)?;
+                Ok(Reply::Tasks(
+                    rows.collect::<rusqlite::Result<_>>().map_err(db_error)?,
+                ))
+            }
+            Command::Create { id, prompt } => {
+                if uuid::Uuid::parse_str(&id).is_err()
+                    || prompt.trim().is_empty()
+                    || prompt.len() > 256 * 1024
+                {
+                    return Err(invalid("Invalid task ID or prompt"));
+                }
+                let title: String = prompt
+                    .trim()
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(80)
+                    .collect();
+                let tx = db.transaction().map_err(db_error)?;
+                if tx
+                    .execute(
+                        "INSERT INTO task(id,title) VALUES(?1,?2) ON CONFLICT(id) DO NOTHING",
+                        params![id, title],
+                    )
+                    .map_err(db_error)?
+                    == 1
+                {
+                    tx.execute(
+                        "INSERT INTO message(task_id,role,body) VALUES(?1,'user',?2)",
+                        params![id, prompt],
+                    )
+                    .map_err(db_error)?;
+                } else {
+                    let original: String = tx
+                        .query_row(
+                            "SELECT body FROM message WHERE task_id=?1 ORDER BY sequence LIMIT 1",
+                            [&id],
+                            |r| r.get(0),
+                        )
+                        .map_err(db_error)?;
+                    if original != prompt {
+                        return Err((
+                            StatusCode::CONFLICT,
+                            "Task ID already belongs to another message".into(),
+                        ));
+                    }
+                }
+                tx.commit().map_err(db_error)?;
+                conversation(&db, &id)
+            }
+            Command::Open { id } => conversation(&db, &id),
+            Command::Draft { id, previous, text } => {
+                if text.len() > 256 * 1024 {
+                    return Err(invalid("Draft is too large"));
+                }
+                if db
+                    .execute(
+                        "UPDATE task SET draft=?3 WHERE id=?1 AND draft=?2",
+                        params![id, previous, text],
+                    )
+                    .map_err(db_error)?
+                    == 0
+                {
+                    return Err((
+                        StatusCode::CONFLICT,
+                        "The draft changed on another client".into(),
+                    ));
+                }
+                Ok(Reply::Saved)
+            }
+        }
+    }
+}
+fn conversation(db: &Connection, id: &str) -> Result<Reply, Failure> {
+    let (title, draft) = db
+        .query_row("SELECT title,draft FROM task WHERE id=?1", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()
+        .map_err(db_error)?
+        .ok_or_else(missing)?;
+    let mut query = db
+        .prepare("SELECT role,body FROM message WHERE task_id=?1 ORDER BY sequence")
+        .map_err(db_error)?;
+    let messages = query
+        .query_map([id], |r| {
+            Ok(Message {
+                role: r.get(0)?,
+                text: r.get(1)?,
+            })
+        })
+        .map_err(db_error)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(db_error)?;
+    Ok(Reply::Conversation(Conversation {
+        task: Task {
+            id: id.to_owned(),
+            title,
+        },
+        draft,
+        messages,
+    }))
+}
+pub async fn command(
+    State(store): State<Store>,
+    Json(cmd): Json<Command>,
+) -> Result<Json<Reply>, Failure> {
+    tokio::task::spawn_blocking(move || store.run(cmd))
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Storage worker stopped".into(),
+            )
+        })?
+        .map(Json)
+}
