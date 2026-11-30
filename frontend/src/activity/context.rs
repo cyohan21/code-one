@@ -90,19 +90,11 @@ pub(crate) fn indicator(s: &Workspace) -> El {
         (Some(n), None) => format!("{} tokens used; limit unavailable", number(n)),
         _ => "Limit and usage unavailable".into(),
     };
-    let compact = s.narrow_window || s.editor_layout;
-    let caption = if compact {
-        pct.clone()
-            .or_else(|| limit.or(usage.used).map(short))
-            .unwrap_or_default()
-    } else {
-        match (usage.used, limit) {
-            (Some(n), Some(l)) => format!("{} / {}", short(n), short(l)),
-            (_, Some(n)) => format!("{} {}", usage.name(), short(n)),
-            (Some(n), None) => format!("Context {}", short(n)),
-            _ => "Context".into(),
-        }
-    };
+    let caption = usage
+        .used
+        .zip(limit)
+        .filter(|_| !s.narrow_window && !s.editor_layout)
+        .map(|(used, limit)| format!("{} / {}", short(used), short(limit)));
     let model = receipt.and_then(|r| r.model.as_deref()).or_else(|| {
         if receipt.is_none() {
             s.providers.selection().map(|v| v.1)
@@ -148,7 +140,7 @@ pub(crate) fn indicator(s: &Workspace) -> El {
             usage.fraction().unwrap_or(0.) as f32,
             c.icon_accent,
         ))
-        .children((!caption.is_empty()).then(|| {
+        .children(caption.map(|caption| {
             text(caption)
                 .font(TextStyle::new(12., 500.))
                 .color(c.text_muted)
