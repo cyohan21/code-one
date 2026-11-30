@@ -92,6 +92,7 @@ impl Editor {
         out
     }
     pub fn tick(&mut self, tx: &mut Tx) -> Option<Value> {
+        self.close_poll(tx);
         let op = if !self.inline.loaded {
             self.inline.loaded = true;
             json!({"op":"inlineSettings"})
@@ -99,7 +100,9 @@ impl Editor {
             self.inline.seq += 1;
             json!({"op":"inlineCancel","path":path,"client":self.inline.client,"seq":self.inline.seq})
         } else {
-            let due = self.inline.due?;
+            let Some(due) = self.inline.due else {
+                return self.view_tick(tx);
+            };
             if let Some(left) = due.checked_duration_since(Instant::now()) {
                 tx.wake_after(left);
                 return None;

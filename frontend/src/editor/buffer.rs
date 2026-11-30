@@ -12,10 +12,15 @@ pub(super) struct Buffer {
     pub(super) conflict: Option<Value>,
     pub(super) book: Option<Book>,
     pub(super) preview: bool,
+    pub(super) data: Option<super::data::Preview>,
+    pub(super) viewport: super::viewport::Viewport,
     pub(super) syntax: Vec<rune::Span>,
     pub(super) path: String,
 }
 pub(super) struct Book {
+    pub(super) editing_markdown: Option<usize>,
+    pub(super) images:
+        std::cell::RefCell<std::collections::HashMap<(usize, usize), Option<rune::Image>>>,
     pub(super) doc: Value,
     pub(super) cells: Vec<TextEdit>,
 }
@@ -41,19 +46,28 @@ impl Book {
             .iter()
             .map(|c| TextEdit::new(multiline(&c["source"])))
             .collect();
-        Some(Self { doc, cells })
+        Some(Self {
+            doc,
+            cells,
+            editing_markdown: None,
+            images: Default::default(),
+        })
     }
 }
 impl Buffer {
     pub(super) fn open(path: &str, text: &str, revision: &str) -> Self {
         let mut edit = TextEdit::new(text);
         edit.set_line_home_end(true);
+        edit.focus = 0;
+        edit.anchor = 0;
         let book = path
             .to_ascii_lowercase()
             .ends_with(".ipynb")
             .then(|| Book::parse(text))
             .flatten();
-        let preview = book.is_some() || path.to_ascii_lowercase().ends_with(".md");
+        let data = super::data::supports(path).then(|| super::data::Preview::new(path, text));
+        let preview =
+            data.is_some() || book.is_some() || path.to_ascii_lowercase().ends_with(".md");
         let mut buf = Self {
             edit,
             saved: text.into(),
@@ -64,6 +78,8 @@ impl Buffer {
             conflict: None,
             book,
             preview,
+            data,
+            viewport: Default::default(),
             syntax: vec![],
             path: path.into(),
         };
@@ -76,6 +92,11 @@ impl Buffer {
         self.highlight();
     }
     pub(super) fn highlight(&mut self) {
+        self.viewport.index(&self.edit.text);
+        if self.viewport.large() {
+            self.syntax.clear();
+            return;
+        }
         self.syntax = spans(
             rune_kit::syntax::lang_for_path(&self.path),
             &self.edit.text,
@@ -88,6 +109,9 @@ impl Buffer {
                 Book::parse(&self.edit.text)
                     .ok_or("Fix the notebook JSON before opening the cell view.")?,
             );
+        }
+        if !self.preview && super::data::supports(&self.path) {
+            self.data = Some(super::data::Preview::new(&self.path, &self.edit.text));
         }
         self.preview = !self.preview;
         Ok(())

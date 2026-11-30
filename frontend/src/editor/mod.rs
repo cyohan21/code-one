@@ -1,8 +1,13 @@
 mod buffer;
+mod data;
 mod drag;
+mod exit;
 mod history;
 mod inline;
+mod output;
+mod session;
 mod view;
+mod viewport;
 use crate::Workspace;
 use buffer::Buffer;
 use rune::{Cx, El, TextEdit};
@@ -12,7 +17,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 #[derive(Default)]
 pub struct Editor {
     inline: inline::Suggestions,
+    session: session::SessionState,
+    exit: exit::Exit,
     wake: Option<rune::Waker>,
+    images: std::cell::OnceCell<rune::ImageCache>,
     workspace: String,
     name: String,
     root: usize,
@@ -25,6 +33,7 @@ pub struct Editor {
     target: Option<TextEdit>,
     confirm_trash: bool,
     discard: bool,
+    close_on_save: Option<String>,
     drop_dir: Option<String>,
     pending: HashMap<String, Value>,
     last_read: String,
@@ -46,6 +55,9 @@ impl Editor {
         let ticket = response["ticket"].as_str().unwrap_or_default();
         let request = self.pending.remove(ticket).unwrap_or(Value::Null);
         let op = response["op"].as_str().unwrap_or_default();
+        if op == "viewSet" {
+            return;
+        }
         if op.starts_with("inline") {
             self.inline_response(&response, &request);
             return;
@@ -76,6 +88,7 @@ impl Editor {
                 };
                 self.workspace = string(value, "id");
                 self.name = string(value, "name");
+                self.restore_tabs(&value["view"]);
                 self.folders.insert(String::new(), array(value, "entries"));
             }
             "list" => {
@@ -90,6 +103,7 @@ impl Editor {
                     self.files
                         .entry(path.into())
                         .or_insert_with(|| Buffer::open(path, text, rev));
+                    self.recall_file(path);
                     if self.last_read == ticket {
                         self.active = Some(path.into());
                         self.status.clear();
@@ -97,6 +111,10 @@ impl Editor {
                 }
             }
             "save" => {
+                let close_after = self.close_on_save.as_deref() == Some(path);
+                if close_after {
+                    self.close_on_save = None;
+                }
                 if let Some(buf) = self.files.get_mut(path) {
                     if value["status"] == "conflict" {
                         buf.conflict = Some(value["current"].clone());
@@ -109,6 +127,9 @@ impl Editor {
                         buf.changed();
                         buf.conflict = None;
                         self.status = "Saved".into();
+                        if close_after && !buf.dirty {
+                            self.close_file(path);
+                        }
                     }
                 }
             }
@@ -184,6 +205,7 @@ impl Editor {
                 Some(p.into())
             }
         };
+        self.move_tab_records(mapped);
         for (key, mut buf) in std::mem::take(&mut self.files) {
             if let Some(k) = mapped(&key) {
                 buf.path.clone_from(&k);
@@ -209,6 +231,17 @@ impl Editor {
                 self.folders.insert(k, rows);
             }
         }
+    }
+
+    fn close_file(&mut self, path: &str) {
+        self.files.remove(path);
+        if self.active.as_deref() == Some(path) {
+            self.active = self.files.keys().next_back().cloned();
+            self.selected = self.active.clone();
+        }
+        self.discard = false;
+        self.lab = None;
+        self.status.clear();
     }
 
     fn dirty(&self) -> usize {
@@ -247,7 +280,8 @@ fn open_file(s: &mut Workspace, path: &str) {
     s.editor.discard = false;
     s.editor.status.clear();
     s.editor.lab = None;
-    if s.editor.files.contains_key(path) {
+    if let Some(buf) = s.editor.files.get(path) {
+        buf.viewport.restore.set(true);
         s.editor.last_read.clear();
         s.editor.active = Some(path.into());
     } else {

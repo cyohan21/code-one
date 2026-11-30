@@ -508,3 +508,17 @@ pub fn app() -> AppSpec<Workspace> {
         ..AppSpec::new("Code: One", (1120., 760.), Workspace::default, shell::view)
     }
 }
+
+
+#[cfg(not(target_arch="wasm32"))]
+pub fn run_desktop() {
+    fn defer(s:&mut Workspace,quit:bool)->bool {
+        let dirty=s.editor.defer_exit(quit);
+        if dirty {s.settings=None;s.activity=None;s.editor_layout=true;}
+        dirty
+    }
+    rune::App::new(app())
+        .on_close_request(|s,_|if defer(s,false){rune::CloseResponse::Defer}else{rune::CloseResponse::Close})
+        .on_quit_request(|s,_|if defer(s,true){rune::QuitResponse::Defer}else{rune::QuitResponse::Quit})
+        .run();
+}

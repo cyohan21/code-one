@@ -1,0 +1,126 @@
+//! Close/quit guards for dirty working copies.
+use super::{
+    Editor, Workspace, save,
+    view::{button, small},
+};
+use rune::{El, Tx, col, row};
+#[derive(Default)]
+pub(super) struct Exit {
+    requested: Option<bool>, // true for app quit; false for current window
+    saving: bool,
+    #[cfg(target_arch = "wasm32")]
+    beforeunload: Option<wasm_bindgen::closure::Closure<dyn FnMut(web_sys::BeforeUnloadEvent)>>,
+}
+impl Editor {
+    pub(crate) fn defer_exit(&mut self, quit: bool) -> bool {
+        if self.dirty() == 0 {
+            return false;
+        }
+        self.exit.requested = Some(quit);
+        self.exit.saving = false;
+        true
+    }
+    pub(super) fn close_poll(&mut self, tx: &mut Tx) {
+        #[cfg(target_arch = "wasm32")]
+        self.unload_guard();
+        if self.exit.saving && !self.pending.values().any(|p| p["op"] == "save") {
+            self.exit.saving = false;
+            if self.dirty() == 0
+                && let Some(quit) = self.exit.requested.take()
+            {
+                finish(quit, tx);
+            }
+        }
+    }
+    pub(super) fn exit_dialog(&self) -> Option<El> {
+        let quit = self.exit.requested?;
+        Some(
+            col()
+                .grow(1.)
+                .w_full()
+                .h_full()
+                .center()
+                .gap(12.)
+                .child(small(&format!(
+                    "Save changes to {} files before closing?",
+                    self.dirty()
+                )))
+                .child(small(&self.status))
+                .child(
+                    row()
+                        .gap(6.)
+                        .child(
+                            button("Save all and close", "editor-exit-save")
+                                .disabled(self.exit.saving)
+                                .on_press(|s: &mut Workspace| {
+                                    let paths = s
+                                        .editor
+                                        .files
+                                        .iter()
+                                        .filter(|(_, b)| b.dirty)
+                                        .map(|(p, _)| p.clone())
+                                        .collect::<Vec<_>>();
+                                    s.editor.exit.saving = true;
+                                    for path in paths {
+                                        save(s, &path);
+                                    }
+                                }),
+                        )
+                        .child(
+                            button("Discard and close", "editor-exit-discard")
+                                .on_press_tx(move |_: &mut Workspace, tx| finish(quit, tx)),
+                        )
+                        .child(button("Keep editing", "editor-exit-cancel").on_press(
+                            |s: &mut Workspace| {
+                                s.editor.exit.requested = None;
+                                s.editor.exit.saving = false;
+                            },
+                        )),
+                ),
+        )
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn unload_guard(&mut self) {
+        use wasm_bindgen::{JsCast, closure::Closure};
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        match (self.dirty() > 0, self.exit.beforeunload.is_some()) {
+            (true, false) => {
+                let hook = Closure::wrap(Box::new(|event: web_sys::BeforeUnloadEvent| {
+                    event.prevent_default();
+                    event.set_return_value("Unsaved changes");
+                }) as Box<dyn FnMut(_)>);
+                if window
+                    .add_event_listener_with_callback("beforeunload", hook.as_ref().unchecked_ref())
+                    .is_ok()
+                {
+                    self.exit.beforeunload = Some(hook);
+                }
+            }
+            (false, true) => {
+                if let Some(hook) = self.exit.beforeunload.take() {
+                    let _ = window.remove_event_listener_with_callback(
+                        "beforeunload",
+                        hook.as_ref().unchecked_ref(),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+}
+fn finish(quit: bool, tx: &mut Tx) {
+    if quit { tx.quit() } else { tx.close_window() }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Drop for Exit {
+    fn drop(&mut self) {
+        use wasm_bindgen::JsCast;
+        if let (Some(window), Some(hook)) = (web_sys::window(), self.beforeunload.take()) {
+            let _ = window
+                .remove_event_listener_with_callback("beforeunload", hook.as_ref().unchecked_ref());
+        }
+    }
+}

@@ -1,0 +1,136 @@
+//! Reopen workspace tabs only after the user has granted that directory again.
+use super::{
+    Editor, Workspace, open_file,
+    view::{button, small},
+};
+use rune::{El, Tx, row, time::Instant};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, time::Duration};
+#[derive(Default)]
+pub(super) struct SessionState {
+    lazy: BTreeMap<String, Value>,
+    first: Option<String>,
+    sent: Value,
+    dirty_since: Option<Instant>,
+}
+impl Editor {
+    pub(super) fn restore_tabs(&mut self, previous: &Value) {
+        self.session.sent = previous.clone();
+        self.session.lazy = previous["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| Some((v["path"].as_str()?.to_owned(), v.clone())))
+            .collect();
+        self.session.first = previous["active"]
+            .as_str()
+            .filter(|p| self.session.lazy.contains_key(*p))
+            .map(str::to_owned);
+    }
+    pub(super) fn recall_file(&mut self, path: &str) {
+        let Some(view) = self.session.lazy.remove(path) else {
+            return;
+        };
+        let Some(buf) = self.files.get_mut(path) else {
+            return;
+        };
+        let bound = |v: &Value| {
+            buf.edit
+                .text
+                .floor_char_boundary((v.as_u64().unwrap_or(0) as usize).min(buf.edit.text.len()))
+        };
+        buf.edit.anchor = bound(&view["anchor"]);
+        buf.edit.focus = bound(&view["caret"]);
+        if buf.preview != view["preview"].as_bool().unwrap_or(buf.preview) {
+            let _ = buf.toggle();
+        }
+        let offset = |i: usize| view["scroll"][i].as_f64().unwrap_or_default() as f32;
+        buf.viewport.scroll.set([offset(0), offset(1)]);
+        buf.viewport.restore.set(true);
+    }
+    pub(super) fn view_tick(&mut self, tx: &mut Tx) -> Option<Value> {
+        if self.workspace.is_empty() {
+            return None;
+        }
+        if let Some(path) = self.session.first.take()
+            && self.active.is_none()
+            && !self.pending.values().any(|r| r["op"] == "read")
+        {
+            return Some(self.track(json!({"op":"read","path":path})));
+        }
+        if self
+            .pending
+            .values()
+            .any(|r| r["op"] == "viewSet" || r["op"] == "read")
+        {
+            return None;
+        }
+        let active = &self.active;
+        let current=self.files.iter().map(|(path,b)|json!({"path":path,"scroll":b.viewport.scroll.get(),"caret":b.edit.focus,"anchor":b.edit.anchor,"preview":b.preview}));
+        let mut files = self
+            .session
+            .lazy
+            .values()
+            .cloned()
+            .chain(current)
+            .collect::<Vec<_>>();
+        files.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+        if files.len() > 64 {
+            return None;
+        }
+        let layout = json!({"active":active,"files":files});
+        if self.session.sent == layout {
+            self.session.dirty_since = None;
+            return None;
+        }
+        let since = self.session.dirty_since.get_or_insert_with(Instant::now);
+        let elapsed = since.elapsed();
+        if elapsed < Duration::from_millis(450) {
+            tx.wake_after(Duration::from_millis(450) - elapsed);
+            return None;
+        }
+        self.session.sent = layout.clone();
+        self.session.dirty_since = None;
+        Some(self.track(json!({"op":"viewSet","layout":layout})))
+    }
+    pub(super) fn tabs(&self) -> Option<El> {
+        if self.files.len() + self.session.lazy.len() < 2 {
+            return None;
+        }
+        let mut line = row().w_full().gap(4.).scroll_x();
+        let mut paths = self
+            .files
+            .keys()
+            .chain(self.session.lazy.keys())
+            .collect::<Vec<_>>();
+        paths.sort();
+        for path in paths.into_iter().take(64) {
+            let title = path.rsplit('/').next().unwrap_or(path);
+            let dirty = self.files.get(path).is_some_and(|b| b.dirty);
+            let title = if dirty {
+                format!("• {title}")
+            } else {
+                title.into()
+            };
+            if Some(path) == self.active.as_ref() {
+                line = line.child(small(&title).px(8.));
+            } else {
+                let path = path.clone();
+                line = line.child(
+                    button(&title, &format!("file-tab/{path}"))
+                        .label(path.clone())
+                        .on_press(move |s: &mut Workspace| open_file(s, &path)),
+                );
+            }
+        }
+        Some(line)
+    }
+    pub(super) fn move_tab_records(&mut self, map: impl Fn(&str) -> Option<String>) {
+        for (path, mut view) in std::mem::take(&mut self.session.lazy) {
+            if let Some(new) = map(&path) {
+                view["path"] = json!(&new);
+                self.session.lazy.insert(new, view);
+            }
+        }
+    }
+}

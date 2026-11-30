@@ -31,7 +31,7 @@ pub(super) fn small(label: &str) -> El {
         .color(tok::theme(true).text_secondary)
 }
 fn choose(s: &mut Workspace, tx: &mut Tx) {
-    if s.editor.dirty() > 0 || !s.editor.pending.is_empty() {
+    if s.editor.dirty() > 0 || s.editor.pending.values().any(|r| r["op"] != "viewSet") {
         s.editor.status = "Save or discard your edits before changing folders.".into();
         return;
     }
@@ -57,6 +57,9 @@ fn choose(s: &mut Workspace, tx: &mut Tx) {
 }
 
 pub(super) fn editor(e: &Editor) -> El {
+    if let Some(dialog) = e.exit_dialog() {
+        return dialog;
+    }
     let p = tok::theme(true);
     if e.workspace.is_empty() {
         let mut empty = col()
@@ -156,6 +159,9 @@ pub(super) fn editor(e: &Editor) -> El {
         }
     }
     let mut pane = col().grow(1.).shrink().min_w(0.).h_full().fill(p.bg);
+    if let Some(tabs) = e.tabs() {
+        pane = pane.child(tabs);
+    }
     if let Some(path) = &e.active
         && let Some(buf) = e.files.get(path)
     {
@@ -282,7 +288,10 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
     if e.dirty() > 0 {
         bar = bar.child(small(&format!("{} unsaved", e.dirty())));
     }
-    if path.to_ascii_lowercase().ends_with(".ipynb") || path.to_ascii_lowercase().ends_with(".md") {
+    if super::data::supports(path)
+        || path.to_ascii_lowercase().ends_with(".ipynb")
+        || path.to_ascii_lowercase().ends_with(".md")
+    {
         bar = bar.child(
             button(
                 if b.preview { "Source" } else { "Preview" },
@@ -308,21 +317,30 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                 if s.editor.files.get(&close).is_some_and(|b| b.dirty) {
                     s.editor.discard = true;
                 } else {
-                    close_file(s, &close);
+                    s.editor.close_file(&close);
                 }
             }),
     );
     pane = pane.child(bar);
     if e.discard {
         let close = path.to_owned();
+        let saving = close.clone();
         pane = pane.child(
             row()
                 .gap(5.)
                 .px(8.)
-                .child(small("Discard unsaved changes?"))
+                .child(small("Save changes before closing?"))
+                .child(
+                    button("Save and close", "editor-save-close")
+                        .disabled(e.busy(path, "save"))
+                        .on_press(move |s: &mut Workspace| {
+                            s.editor.close_on_save = Some(saving.clone());
+                            save(s, &saving);
+                        }),
+                )
                 .child(
                     button("Discard and close", "editor-discard-file")
-                        .on_press(move |s: &mut Workspace| close_file(s, &close)),
+                        .on_press(move |s: &mut Workspace| s.editor.close_file(&close)),
                 )
                 .child(
                     button("Keep editing", "editor-keep-file")
@@ -354,6 +372,11 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
         );
     }
     if b.preview
+        && let Some(data) = &b.data
+    {
+        return pane.child(data.view(path, &b.edit.text));
+    }
+    if b.preview
         && let Some(book) = &b.book
     {
         pane = pane.child(notebook_bar(e, path, b));
@@ -363,13 +386,45 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             if cell["cell_type"] == "code" {
                 let run = path.to_owned();
                 block = block.child(
-                    button("▶", &format!("run/{i}"))
-                        .label(format!("Run cell {}", i + 1))
-                        .disabled(e.busy(path, "run"))
-                        .on_press(move |s: &mut Workspace| kernel(s, &run, "run", Some(i))),
+                    row().child(
+                        button("▶", &format!("run/{i}"))
+                            .label(format!("Run cell {}", i + 1))
+                            .disabled(e.busy(path, "run"))
+                            .on_press(move |s: &mut Workspace| kernel(s, &run, "run", Some(i))),
+                    ),
                 );
             }
+            if cell["cell_type"] == "markdown" && book.editing_markdown != Some(i) {
+                let path = path.to_owned();
+                let content = multiline(&cell["source"]);
+                let preview = if content.is_empty() {
+                    small("Edit Markdown cell")
+                } else {
+                    Markdown::new(&content).build(&Kit::neutral(true))
+                };
+                cells = cells.child(
+                    block.child(
+                        el().key(format!("markdown-cell/{i}"))
+                            .role("button")
+                            .label(format!("Edit Markdown cell {}", i + 1))
+                            .focusable(true)
+                            .w_full()
+                            .min_h(32.)
+                            .child(preview)
+                            .on_press_tx(move |s: &mut Workspace, tx| {
+                                if let Some(book) =
+                                    s.editor.files.get_mut(&path).and_then(|b| b.book.as_mut())
+                                {
+                                    book.editing_markdown = Some(i);
+                                }
+                                tx.focus(format!("cell/{i}"), false);
+                            }),
+                    ),
+                );
+                continue;
+            }
             let edit = path.to_owned();
+            let on_blur = edit.clone();
             let changed = edit.clone();
             let mut field = text_input(&book.cells[i], code_style())
                 .key(format!("cell/{i}"))
@@ -391,6 +446,18 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                         .unwrap()
                         .cells[i]
                 })
+                .on_focus_change(move |s: &mut Workspace, has, _| {
+                    if !has
+                        && let Some(book) = s
+                            .editor
+                            .files
+                            .get_mut(&on_blur)
+                            .and_then(|b| b.book.as_mut())
+                        && book.editing_markdown == Some(i)
+                    {
+                        book.editing_markdown = None;
+                    }
+                })
                 .on_input_change(move |s: &mut Workspace, _| {
                     s.editor.files.get_mut(&changed).unwrap().update_cell(i)
                 });
@@ -403,14 +470,9 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                 field = field.spans(spans(lang, &book.cells[i].text, book.cells[i].focus));
             }
             block = block.child(field);
-            for output in cell["outputs"].as_array().into_iter().flatten() {
-                let printable = match output["output_type"].as_str() {
-                    Some("stream") => multiline(&output["text"]),
-                    Some("error") => multiline(&output["traceback"]),
-                    _ => multiline(&output["data"]["text/plain"]),
-                };
-                if !printable.is_empty() {
-                    block = block.child(text(printable).font(code_style()).wrap());
+            for (idx, output) in cell["outputs"].as_array().into_iter().flatten().enumerate() {
+                if let Some(rendered) = super::output::render(e, book, i, idx, output) {
+                    block = block.child(rendered);
                 }
             }
             cells = cells.child(block);
@@ -439,17 +501,25 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
     let c = k.clone();
     let focus = k.clone();
     let key = k.clone();
-    let field = text_input(&b.edit, code_style())
+    let large = b.viewport.large();
+    let mut field = text_input(&b.edit, code_style()).wrap();
+    if large {
+        field = field.min_w(b.viewport.width(code_style()));
+    }
+    let field = field
         .key("editor-source")
         .label(format!("Edit {path}"))
         .w_full()
         .grow(1.)
-        .min_h(140.)
+        .min_h(b.viewport.height())
         .padding(10.)
-        .wrap()
         .by_line()
         .spellcheck(false)
-        .spans(b.syntax.clone())
+        .spans(if large {
+            b.viewport.paint(path, &b.edit.text)
+        } else {
+            b.syntax.clone()
+        })
         .on_edit(move |s: &mut Workspace| s.editor.files.get_mut(&k).unwrap().editing())
         .on_input_change(move |s: &mut Workspace, _| {
             let b = s.editor.files.get_mut(&c).unwrap();
@@ -464,14 +534,33 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             }
         })
         .on_key_preview(move |s: &mut Workspace, ev, tx| shortcut(s, &key, ev, tx));
+    let mut scroller = col()
+        .key("code-one-source-scroll")
+        .grow(1.)
+        .w_full()
+        .min_h(0.)
+        .scroll_xy();
+    if b.viewport.restore.replace(false) {
+        let offset = b.viewport.scroll.get();
+        scroller = scroller.on_layout_tx(move |_: &mut Workspace, _, tx| {
+            tx.scroll_to_y("code-one-source-scroll", offset[1]);
+            tx.scroll_to_x("code-one-source-scroll", offset[0]);
+        });
+    }
     pane.child(
-        col()
-            .grow(1.)
-            .w_full()
-            .min_h(0.)
-            .scroll(ScrollSpec::default())
+        scroller
+            .on_scroll_offset(b.viewport.watch(e.wake.clone()))
             .child({
-                let mut paper = col().w_full().grow(1.).child(field);
+                let mut paper = col()
+                    .w_full()
+                    .min_h(b.viewport.height())
+                    .min_w(if large {
+                        b.viewport.width(code_style())
+                    } else {
+                        0.
+                    })
+                    .grow(1.)
+                    .child(field);
                 if let Some((k, at, revision, words)) = &e.inline.ghost
                     && k == path
                     && *at == b.edit.focus
@@ -582,7 +671,20 @@ fn notebook_bar(e: &Editor, path: &str, b: &Buffer) -> El {
 fn code_style() -> TextStyle {
     TextStyle::new(13., 430.).lh(19.).mono()
 }
-fn shortcut(s: &mut Workspace, path: &str, ev: &KeyEvent, _: &mut Tx) -> bool {
+fn shortcut(s: &mut Workspace, path: &str, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if (ev.mods.cmd || ev.mods.ctrl)
+        && matches!(ev.key, Key::Home | Key::End)
+        && let Some(buf) = s.editor.files.get(path)
+    {
+        tx.scroll_to_y(
+            "code-one-source-scroll",
+            if matches!(ev.key, Key::Home) {
+                0.
+            } else {
+                buf.viewport.height()
+            },
+        );
+    }
     if ev.key == Key::Tab && super::inline::accept(s, path) {
         return true;
     }
@@ -611,13 +713,4 @@ fn shortcut(s: &mut Workspace, path: &str, ev: &KeyEvent, _: &mut Tx) -> bool {
     } else {
         false
     }
-}
-
-fn close_file(s: &mut Workspace, path: &str) {
-    s.editor.files.remove(path);
-    s.editor.active = None;
-    s.editor.selected = None;
-    s.editor.discard = false;
-    s.editor.lab = None;
-    s.editor.status.clear();
 }

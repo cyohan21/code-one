@@ -1,6 +1,7 @@
 //! Human editor requests only. Native grant paths originate in Rune's picker;
 //! browser clients use the host picker. The service rejects browser-originated "grant".
 mod inline;
+mod view;
 use crate::{
     notebook::{Kernel, Notebook},
     workspace::Workspace,
@@ -22,6 +23,7 @@ pub struct EditorApi {
     projects: Mutex<HashMap<String, Arc<Project>>>,
 }
 struct Project {
+    view: Option<PathBuf>,
     life: Arc<()>,
     workspace: Workspace,
     kernels: Mutex<HashMap<(usize, String), KernelSlot>>,
@@ -77,6 +79,8 @@ impl EditorApi {
                 paths
             };
             let workspace = Workspace::open(&paths)?;
+            let location = view::location(&paths).ok();
+            let previous_view = location.as_deref().and_then(view::load);
             let label = paths[0]
                 .file_name()
                 .unwrap_or(paths[0].as_os_str())
@@ -93,6 +97,7 @@ impl EditorApi {
                 id.clone(),
                 Arc::new(Project {
                     life: Arc::new(()),
+                    view: location,
                     workspace,
                     kernels: Default::default(),
                 }),
@@ -100,7 +105,7 @@ impl EditorApi {
             drop(projects);
             drop(previous);
             return Ok(
-                json!({"id":id,"name":label,"entries":entries,"roots":paths.iter().map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy()).collect::<Vec<_>>()}),
+                json!({"id":id,"name":label,"entries":entries,"view":previous_view,"roots":paths.iter().map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy()).collect::<Vec<_>>()}),
             );
         }
         let id = field(r, "workspace")?;
@@ -110,6 +115,14 @@ impl EditorApi {
             .ok_or_else(|| bad("Open a folder to grant access"))?;
         if op == "release" {
             lock(&self.projects)?.remove(id);
+            return Ok(Value::Null);
+        }
+        if op == "viewSet" {
+            let path = project
+                .view
+                .as_deref()
+                .ok_or_else(|| bad("Editor preferences unavailable"))?;
+            view::store(path, &r["layout"])?;
             return Ok(Value::Null);
         }
         let workspace = &project.workspace;

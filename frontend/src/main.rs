@@ -27,5 +27,8 @@ fn trace_launch(start: rune::time::Instant) {
 fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     trace_launch(rune::time::Instant::now());
+    #[cfg(not(target_arch = "wasm32"))]
+    code_one_frontend::run_desktop();
+    #[cfg(target_arch = "wasm32")]
     rune::run(code_one_frontend::app());
 }
