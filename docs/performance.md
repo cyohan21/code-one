@@ -6,10 +6,24 @@ Measure warm launch to input-ready separately from the first presented frame and
 
 Earlier debug observations on the reference were roughly 53 ms from click release until the editor field appeared and 7.45 ms p95 frame CPU for open/edit/save. The development preview contained 117,687,934 bytes of WASM. These are distinct from release latency and compressed download size.
 
-A release sample on this machine captured 31 launches of the reference with the Code One preview profile and a 250 ms scheduled quit. The first run is excluded. These measurements used a disposable profile while development work was active. A controlled alternating comparison is still required for a speed claim.
+A release sample on this machine captured 31 launches of the reference with the Code One preview profile and a 250 ms scheduled quit. The first run is excluded. These measurements used a disposable profile while development work was active. The paired measurement below uses a common time origin.
 
 | Milestone | Warm samples | Median | p95 |
 | --- | ---: | ---: | ---: |
 | frame.first.presented | 30 | 89.90 ms | 104.82 ms |
 | input.ready | 30 | 131.82 ms | 146.72 ms |
 | content.live | 30 | 89.94 ms | 104.85 ms |
+
+## Paired warm launch
+
+On November 30, 2026, the Apple silicon Mac ran 31 alternating pairs of native release launches in private profiles, with the first pair discarded. Both variants used their native window and Rune presentation and event-loop marks. Times below start at entry to main. The rebuilt backend was already running. This measures a warm desktop launch, including rendering. Cold backend startup, a restored file and time to first model reply are separate workloads.
+
+| Milestone | Reference median / p95 | Rebuild median / p95 |
+| --- | --- | --- |
+| First frame presented | 79.41 / 94.21 ms | 71.71 / 78.70 ms |
+| Input ready | 123.16 / 138.21 ms | 109.97 / 118.42 ms |
+| Backend handshake | — | 40.61 / 45.96 ms |
+
+The warm input p95 improved by 14.3%. The proposed 20% gate remains open. Two earlier benchmark attempts stopped when a launch did not produce a complete trace within the harness deadline. Neither contributed samples to this pair. The benchmark frontend now emits partial traces for diagnosis.
+
+A separate debug-backend fixture loaded 4,800 sessions and 10,001 messages in one conversation. Opening the latest 60 messages took 1.15 ms at p95 for 30 warm authenticated loopback requests. The test paged backward and forward and matched the records exactly. This measures backend response time. UI frame timing is a separate measurement.
