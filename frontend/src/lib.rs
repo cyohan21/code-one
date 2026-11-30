@@ -164,6 +164,14 @@ impl Workspace {
     }
     fn remember(&mut self) {
         self.request(Command::Remember {
+            pane: Some(code_one_protocol::tasks::Pane {
+                open: self.agent_panel,
+                width: if self.panel_width > 0. {
+                    self.panel_width as u16
+                } else {
+                    350
+                },
+            }),
             selected: self.current.as_ref().map(|c| c.task.id.clone()),
             editor: self.editor_layout,
         });
@@ -314,7 +322,15 @@ impl Workspace {
                             self.tasks = list;
                         }
                     }
-                    Ok(Reply::View { selected, editor }) => {
+                    Ok(Reply::View {
+                        selected,
+                        editor,
+                        pane,
+                    }) => {
+                        if let Some(pane) = pane {
+                            self.agent_panel = pane.open;
+                            self.panel_width = f32::from(pane.width);
+                        }
                         self.editor_layout = editor;
                         if let Some(id) = selected {
                             self.request(Command::Open { id });
@@ -509,16 +525,31 @@ pub fn app() -> AppSpec<Workspace> {
     }
 }
 
-
-#[cfg(not(target_arch="wasm32"))]
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run_desktop() {
-    fn defer(s:&mut Workspace,quit:bool)->bool {
-        let dirty=s.editor.defer_exit(quit);
-        if dirty {s.settings=None;s.activity=None;s.editor_layout=true;}
+    fn defer(s: &mut Workspace, quit: bool) -> bool {
+        let dirty = s.editor.defer_exit(quit);
+        if dirty {
+            s.settings = None;
+            s.activity = None;
+            s.editor_layout = true;
+        }
         dirty
     }
     rune::App::new(app())
-        .on_close_request(|s,_|if defer(s,false){rune::CloseResponse::Defer}else{rune::CloseResponse::Close})
-        .on_quit_request(|s,_|if defer(s,true){rune::QuitResponse::Defer}else{rune::QuitResponse::Quit})
+        .on_close_request(|s, _| {
+            if defer(s, false) {
+                rune::CloseResponse::Defer
+            } else {
+                rune::CloseResponse::Close
+            }
+        })
+        .on_quit_request(|s, _| {
+            if defer(s, true) {
+                rune::QuitResponse::Defer
+            } else {
+                rune::QuitResponse::Quit
+            }
+        })
         .run();
 }

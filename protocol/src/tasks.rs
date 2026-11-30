@@ -59,6 +59,8 @@ pub enum Command {
         id: Option<String>,
     },
     Remember {
+        #[serde(default)]
+        pane: Option<Pane>,
         selected: Option<String>,
         editor: bool,
     },
@@ -86,6 +88,11 @@ pub enum Command {
     },
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Pane {
+    pub open: bool,
+    pub width: u16,
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Task {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -136,6 +143,8 @@ pub enum Reply {
     Management(serde_json::Value),
     Editor(serde_json::Value),
     View {
+        #[serde(default)]
+        pane: Option<Pane>,
         selected: Option<String>,
         editor: bool,
     },

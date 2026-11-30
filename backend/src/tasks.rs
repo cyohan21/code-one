@@ -39,6 +39,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS task(id TEXT PRIMARY KEY,title TEXT NOT NULL,draft TEXT NOT NULL DEFAULT '',archived INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS message(sequence INTEGER PRIMARY KEY,task_id TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,role TEXT NOT NULL,body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS app_view(slot INTEGER PRIMARY KEY CHECK(slot=1), selected TEXT REFERENCES task(id) ON DELETE SET NULL,editor INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS app_panel(slot INTEGER PRIMARY KEY CHECK(slot=1),open INTEGER NOT NULL,width INTEGER NOT NULL);
             CREATE INDEX IF NOT EXISTS message_task ON message(task_id,sequence);")?;
         code_one_backend::skills::init(&db)?;
         code_one_backend::automations::init(&db)?;
@@ -253,10 +254,32 @@ impl Store {
                     .optional()
                     .map_err(db_error)?
                     .unwrap_or_default();
-                Ok(Reply::View { selected, editor })
+                let pane = db
+                    .query_row("SELECT open,width FROM app_panel WHERE slot=1", [], |r| {
+                        Ok(code_one_protocol::tasks::Pane {
+                            open: r.get(0)?,
+                            width: r.get(1)?,
+                        })
+                    })
+                    .optional()
+                    .map_err(db_error)?;
+                Ok(Reply::View {
+                    selected,
+                    editor,
+                    pane,
+                })
             }
-            Command::Remember { selected, editor } => {
-                db.execute("INSERT INTO app_view(slot,selected,editor) VALUES(1,?1,?2) ON CONFLICT(slot) DO UPDATE SET selected=excluded.selected, editor=excluded.editor",params![selected,editor]).map_err(db_error)?;
+            Command::Remember {
+                selected,
+                editor,
+                pane,
+            } => {
+                let tx = db.transaction().map_err(db_error)?;
+                tx.execute("INSERT INTO app_view(slot,selected,editor) VALUES(1,?1,?2) ON CONFLICT(slot) DO UPDATE SET selected=excluded.selected, editor=excluded.editor",params![selected,editor]).map_err(db_error)?;
+                if let Some(pane) = pane {
+                    tx.execute("INSERT INTO app_panel VALUES(1,?1,?2) ON CONFLICT(slot) DO UPDATE SET open=excluded.open,width=excluded.width",params![pane.open,pane.width.clamp(220,700)]).map_err(db_error)?;
+                }
+                tx.commit().map_err(db_error)?;
                 Ok(Reply::Saved)
             }
             Command::List { archived } => {

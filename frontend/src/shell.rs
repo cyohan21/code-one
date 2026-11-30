@@ -72,7 +72,10 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 },
                 "toggle-agent",
             )
-            .on_press(|s: &mut Workspace| s.agent_panel = !s.agent_panel),
+            .on_press(|s: &mut Workspace| {
+                s.agent_panel = !s.agent_panel;
+                s.remember();
+            }),
         );
     }
     let project = s.projects.selected_name().unwrap_or("All sessions");
@@ -364,7 +367,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     rune::Phase::Move => {
                         s.panel_width = (s.resize_start - drag.dx).clamp(220., 700.)
                     }
-                    rune::Phase::Up => {}
+                    rune::Phase::Up => s.remember(),
                 });
             content = content
                 .child(separator)
