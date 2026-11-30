@@ -128,3 +128,24 @@ pub(crate) fn attach(s: &mut Workspace, tx: &mut Tx) -> bool {
     tx.focus_when_shown("composer", false);
     true
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_keeps_offsets_content_and_distinct_carets() {
+        let mut b = Buffer::open("dir/file.rs", "aλz\n  ```x", "");
+        b.edit.set_carets(
+            rune::Caret::selection(3, 1),
+            [rune::Caret::selection(11, 7)],
+        );
+        let block = excerpts(&b, "").unwrap();
+        assert_eq!(
+            block,
+            "\n\nSelection: dir/file.rs:1:2–1:3 (end exclusive)\n```\nλ\n```\n\n\nSelection: dir/file.rs:2:3–2:7 (end exclusive)\n````\n```x\n````\n"
+        );
+        assert!(excerpts(&b, &block).unwrap().is_empty());
+        assert!(excerpts(&b, &"x".repeat(MAX_BYTES)).is_err());
+    }
+}
