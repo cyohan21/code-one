@@ -183,3 +183,70 @@ fn starting_in_a_secondary_folder_uses_that_folder_as_the_new_tasks_primary() {
         Some(id)
     );
 }
+
+#[test]
+fn concurrent_drafts_are_conditional_and_never_revive_archived_tasks() {
+    use code_one_protocol::tasks::TaskChange;
+    let home = tempfile::tempdir().unwrap();
+    let store = Store::open(home.path()).unwrap();
+    let id = create(&store);
+    let read = |since| match store
+        .run_from(
+            Command::Changes {
+                since,
+                current: Some(id.clone()),
+            },
+            false,
+        )
+        .unwrap()
+    {
+        Reply::Changes {
+            revision,
+            current,
+            inbox,
+        } => (revision, current, inbox),
+        _ => panic!("expected changes"),
+    };
+    let draft = |previous: &str, text: &str| {
+        store.run_from(
+            Command::Draft {
+                id: id.clone(),
+                previous: previous.into(),
+                text: text.into(),
+            },
+            false,
+        )
+    };
+    let (base, _, _) = read(0);
+    draft("", "native").unwrap();
+    assert!(draft("", "web").is_err());
+    draft("", "native").unwrap();
+    let (next, current, inbox) = read(base);
+    assert!(!inbox);
+    assert!(
+        matches!(current,Some(TaskChange::Updated{draft:Some(d),history:false,permissions:false}) if d=="native")
+    );
+    assert!(read(next).1.is_none());
+    store
+        .run_from(Command::Archive { id: id.clone() }, false)
+        .unwrap();
+    assert!(draft("native", "late web edit").is_err());
+    let (closed, current, inbox) = read(next);
+    assert!(inbox);
+    assert!(matches!(
+        current,
+        Some(TaskChange::Closed { archived: true })
+    ));
+    store
+        .run_from(
+            Command::DeleteArchived {
+                id: Some(id.clone()),
+            },
+            false,
+        )
+        .unwrap();
+    assert!(matches!(
+        read(closed).1,
+        Some(TaskChange::Closed { archived: false })
+    ));
+}
