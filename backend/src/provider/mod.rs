@@ -1,0 +1,84 @@
+//! Text providers use the local Codex login. Credentials stay with the installed client.
+mod rpc;
+
+use rpc::{Error, Rpc};
+use serde_json::{Value, json};
+use std::sync::atomic::AtomicBool;
+
+#[derive(Debug)]
+pub struct ModelInfo {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+}
+
+#[derive(Debug)]
+pub struct ProviderInfo {
+    pub plan: Option<String>,
+    pub models: Vec<ModelInfo>,
+}
+
+fn message(error: Error) -> String {
+    match error {
+        Error::Failed(reason) => reason,
+        Error::Cancelled => "Request cancelled.".into(),
+    }
+}
+
+fn account(rpc: &mut Rpc, cancel: &AtomicBool) -> Result<Value, Error> {
+    let reply = rpc.call("account/read", json!({"refreshToken":false}), cancel)?;
+    let account = &reply["account"];
+    if account["type"] != "chatgpt" {
+        return Err("Sign in to ChatGPT in your local Codex client to use this provider.".into());
+    }
+    Ok(account.clone())
+}
+
+/// Read-only probe of the existing login and its selectable provider models.
+pub fn probe() -> Result<ProviderInfo, String> {
+    let cancel = AtomicBool::new(false);
+    let mut rpc = Rpc::connect(&cancel).map_err(message)?;
+    let account = account(&mut rpc, &cancel).map_err(message)?;
+    let mut cursor = Value::Null;
+    let mut models = Vec::new();
+    loop {
+        let page = rpc
+            .call(
+                "model/list",
+                json!({"modelProvider":"openai","includeHidden":false,"cursor":cursor,"limit":100}),
+                &cancel,
+            )
+            .map_err(message)?;
+        let rows = page["data"]
+            .as_array()
+            .ok_or("Codex returned an invalid model catalog.")?;
+        for row in rows {
+            let Some(id) = row["model"].as_str().or(row["id"].as_str()) else {
+                continue;
+            };
+            if id.is_empty() || row["hidden"] == true {
+                continue;
+            }
+            models.push(ModelInfo {
+                id: id.into(),
+                name: row["displayName"].as_str().unwrap_or(id).into(),
+                is_default: row["isDefault"].as_bool().unwrap_or(false),
+            });
+        }
+        let next = &page["nextCursor"];
+        if next.is_null() {
+            break;
+        }
+        if !next.is_string() || next == &cursor || models.len() > 2048 {
+            return Err("Codex returned an invalid catalog cursor.".into());
+        }
+        cursor = next.clone();
+    }
+    if models.is_empty() {
+        return Err("Codex reports no available OpenAI chat models.".into());
+    }
+    Ok(ProviderInfo {
+        plan: account["planType"].as_str().map(str::to_owned),
+        models,
+    })
+}
