@@ -15,6 +15,7 @@ pub struct RunRequest {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Command {
+    Bootstrap,
     Permissions {
         request: serde_json::Value,
     },
@@ -128,6 +129,7 @@ pub struct Conversation {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Reply {
+    Bootstrap(Vec<Reply>),
     Permissions(serde_json::Value),
     Activity {
         id: String,
@@ -151,4 +153,15 @@ pub enum Reply {
     Tasks(Vec<Task>),
     Conversation(Conversation),
     Saved,
+}
+
+pub fn bootstrap_requests() -> [Command; 4] {
+    [
+        Command::List { archived: false },
+        Command::Restore,
+        Command::Home,
+        Command::Projects {
+            request: serde_json::json!({"action":"projects.list"}),
+        },
+    ]
 }

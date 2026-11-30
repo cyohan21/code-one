@@ -212,13 +212,8 @@ impl Workspace {
             Event::Connected(Ok(())) => {
                 self.connected = true;
                 self.status.clear();
-                self.request(Command::List { archived: false });
-                self.request(Command::Restore);
-                self.request(Command::Home);
-                let query = self.projects.open();
-                self.projects_request(query);
-                let catalog = self.providers.connections_refresh();
-                self.providers_request(catalog);
+                self.next_home = self.now + 12.;
+                self.request(Command::Bootstrap);
                 let request = self.providers.refresh();
                 self.providers_request(request);
             }
@@ -236,6 +231,14 @@ impl Workspace {
                     self.busy = false;
                 }
                 match reply {
+                    Ok(Reply::Bootstrap(replies)) => {
+                        for (request, reply) in code_one_protocol::tasks::bootstrap_requests()
+                            .into_iter()
+                            .zip(replies)
+                        {
+                            self.handle(Event::Reply(Box::new(request), Ok(reply), false));
+                        }
+                    }
                     Ok(Reply::Management(value)) => {
                         self.management.receive(value);
                         self.request(Command::Home);

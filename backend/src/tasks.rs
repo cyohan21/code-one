@@ -71,6 +71,13 @@ impl Store {
             .get_or_init(|| crate::scheduler::start(self.0.clone()));
     }
     fn run_from(&self, command: Command, native: bool) -> Result<Reply, Failure> {
+        if matches!(command, Command::Bootstrap) {
+            return code_one_protocol::tasks::bootstrap_requests()
+                .into_iter()
+                .map(|request| self.run_from(request, native))
+                .collect::<Result<Vec<_>, _>>()
+                .map(Reply::Bootstrap);
+        }
         if let Command::Permissions { request } = command {
             return self.review(request, native);
         }
@@ -158,7 +165,7 @@ impl Store {
                 };
                 result.map(Reply::Projects).map_err(|e| invalid(&e))
             }
-            Command::WatchRun { .. } => unreachable!(),
+            Command::WatchRun { .. } | Command::Bootstrap => unreachable!(),
             Command::ReadRun { id } => {
                 let run = crate::runs::snapshot(&db, &id).map_err(|e| invalid(&e))?;
                 if run.state == "awaiting_approval" {
