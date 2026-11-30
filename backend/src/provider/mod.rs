@@ -1,4 +1,6 @@
 //! Text providers use the local Codex login. Credentials stay with the installed client.
+mod chat;
+pub use chat::{ChatError, stream};
 mod rpc;
 
 use rpc::{Error, Rpc};
