@@ -25,3 +25,23 @@ This measures native scripted dispatch to the next displayed application frame. 
 The reference release binary’s SHA-256 starts with `578a1032fc9519cb`. Code: One used checkout `d484435` with the viewport change from `cd88a83` and a diagnostic startup hook that opens only the disposable benchmark folder. The hook runs before timing. The measured build’s SHA-256 starts with `99bccb7c2cc93c75`. Editor input, rendering and save use the regular app path.
 
 The individual observations are in [native-editor-input.csv](measurements/native-editor-input.csv). To analyze another run, place its native trace in `trace.jsonl`, its replay output in `window.log`, and run [analyze-editor-present.py](../scripts/analyze-editor-present.py) with one or more `LABEL=DIRECTORY` arguments.
+
+## Short-line CPU follow-up
+
+On the same Apple M5 Pro, a 1 ms process sample of the release editor during ASCII typing included the line-index rebuild below the input-change callback. Each edit split the entire document into lines and searched every line separately for tabs. Commit `494d605` scans newline and tab bytes together with `memchr2_iter` and keeps the same line starts and tab-expanded width.
+
+The table compares release builds of `caf9c8c` and the single-pass change. Times are milliseconds per accepted edit.
+
+| 1 MiB workload | Median dirty-state/index update, before → after | Median edit through field construction, before → after | p95 edit through field construction, before → after |
+| --- | ---: | ---: | ---: |
+| ASCII | 0.291 → 0.185 | 0.451 → 0.354 | 0.729 → 0.557 |
+| Unicode | 0.288 → 0.171 | 0.433 → 0.316 | 0.490 → 0.363 |
+| ASCII with tabs | 0.375 → 0.315 | 0.524 → 0.469 | 0.576 → 0.604 |
+
+The matched release binaries ran in A/B/B/A order. Each run opened three fresh copies of the 28,340-line fixture and inserted 60 characters in each. The first three edits per copy warmed caches, leaving 342 reported samples per variant per workload. The tabbed fixture replaced the space after `let` with a tab, preserving the byte count. Timers covered editing, the change callback, visible syntax spans and construction of the Rune input field. Each round verified the complete edited document and grouped undo back to the original. The tab-heavy p95 rose by 0.028 ms despite the lower median.
+
+A second experiment replayed the complete editor with the private backend and verified all 336 saved edits. Rune drew 1120 × 790 point offscreen frames at 2× scale on a 60 Hz virtual clock. In two counterbalanced pairs, the p95 CPU duration of the frame containing the edit changed from 10.110 to 9.827 ms for ASCII and from 9.996 to 6.012 ms for Unicode (84 edits per cell). Frame measurements varied between runs, and they include layout, drawing and competing desktop activity.
+
+The reference release also saved 42 ASCII and 42 Unicode edits in the offscreen harness. Its single-pass frame CPU p95 was 9.113 ms for ASCII and 6.516 ms for Unicode. Across these runs the candidate was slower than the reference on ASCII and faster on Unicode.
+
+The native presentation retry found the macOS session locked. The 120 Hz candidate window submitted one frame with zero Metal presentation timestamps. The short-line presentation gate and the physical keyboard-to-display gate remain open. [Per-pass results](measurements/short-line-editor-cpu.csv)
