@@ -26,7 +26,7 @@ impl Mode {
             Self::BuildUnrestricted => "build_unrestricted",
         }
     }
-    pub fn from_str(s: &str) -> Result<Self> {
+    pub fn parse(s: &str) -> Result<Self> {
         match s {
             "manual" => Ok(Self::Manual),
             "plan" => Ok(Self::Plan),

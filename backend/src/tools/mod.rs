@@ -69,7 +69,7 @@ pub fn mode_for_task(db: &Connection, task: &str) -> Result<Mode> {
     .optional()
     .map_err(e)?
     .as_deref()
-    .map(Mode::from_str)
+    .map(Mode::parse)
     .transpose()
     .map(Option::unwrap_or_default)
 }

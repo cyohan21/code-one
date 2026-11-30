@@ -265,7 +265,7 @@ impl Store {
             }
             Command::Create { id, prompt, mode } => {
                 let mode =
-                    code_one_backend::tools::Mode::from_str(mode.as_deref().unwrap_or("build"))
+                    code_one_backend::tools::Mode::parse(mode.as_deref().unwrap_or("build"))
                         .map_err(|e| invalid(&e))?;
                 if mode == code_one_backend::tools::Mode::BuildUnrestricted {
                     return Err(invalid(

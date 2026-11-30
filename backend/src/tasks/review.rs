@@ -36,7 +36,7 @@ impl Store {
                     self.5.set_mode(
                         &mut db,
                         task,
-                        Mode::from_str(r["mode"].as_str().unwrap_or(""))
+                        Mode::parse(r["mode"].as_str().unwrap_or(""))
                             .map_err(|e| invalid(&e))?,
                     )
                 }
