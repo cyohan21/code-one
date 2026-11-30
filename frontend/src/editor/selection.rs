@@ -9,7 +9,10 @@ fn selected(b: &Buffer) -> bool {
 }
 impl Editor {
     fn selection_buffer(&self) -> Option<&Buffer> {
-        let active = self.active.as_deref();
+        let active = self
+            .active
+            .as_deref()
+            .filter(|_| self.explorer.comparison.is_none());
         let side = self
             .explorer
             .side
