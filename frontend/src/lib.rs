@@ -21,6 +21,8 @@ use std::{
 };
 
 enum Event {
+    #[cfg(not(target_arch = "wasm32"))]
+    PreviewError(String),
     Connected(Result<(), String>),
     Reply(Box<Command>, Result<Reply, String>, bool),
 }
@@ -209,6 +211,8 @@ impl Workspace {
     }
     fn handle(&mut self, msg: Event) {
         match msg {
+            #[cfg(not(target_arch = "wasm32"))]
+            Event::PreviewError(msg) => self.status = msg,
             Event::Connected(Ok(())) => {
                 self.connected = true;
                 self.status.clear();

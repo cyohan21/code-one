@@ -79,6 +79,19 @@ fn lock_profile(root: &Path) -> io::Result<fs::File> {
     Ok(lock)
 }
 
+fn preview_directory() -> std::path::PathBuf {
+    if let Some(path) = std::env::var_os("CODE_ONE_DIST") {
+        return path.into();
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(contents) = exe.parent().and_then(Path::parent)
+        && contents.file_name().is_some_and(|name| name == "Contents")
+    {
+        return contents.join("Resources/preview");
+    }
+    "dist".into()
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
     let root = code_one_protocol::profile()?;
@@ -180,10 +193,7 @@ async fn main() -> io::Result<()> {
         .merge(task_api.layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)))
         .route_layer(middleware::from_fn_with_state(connection, authorize))
         .fallback_service(
-            tower_http::services::ServeDir::new(
-                std::env::var_os("CODE_ONE_DIST").unwrap_or_else(|| "dist".into()),
-            )
-            .precompressed_gzip(),
+            tower_http::services::ServeDir::new(preview_directory()).precompressed_gzip(),
         )
         .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
             axum::http::header::REFERRER_POLICY,

@@ -113,6 +113,29 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 }),
             ),
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    let body = if s.settings == Some(Page::General) {
+        let body = body.child(
+            button("Open browser preview", "open-browser-preview").on_press(|s: &mut Workspace| {
+                let Some((sender, wake)) = s.sender.clone().zip(s.wake.clone()) else {
+                    return;
+                };
+                std::thread::spawn(move || {
+                    if let Err(e) = crate::native::open_preview() {
+                        let _ = sender.send(crate::Event::PreviewError(e.to_string()));
+                        wake();
+                    }
+                });
+            }),
+        );
+        if s.status.is_empty() {
+            body
+        } else {
+            body.child(text(s.status.clone()).color(p.text_secondary))
+        }
+    } else {
+        body
+    };
     row()
         .w_full()
         .h_full()

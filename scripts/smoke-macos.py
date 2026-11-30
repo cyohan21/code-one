@@ -2,6 +2,7 @@
 """Open a disposable copy through LaunchServices, verify its API and close that copy."""
 import argparse
 import ctypes
+import gzip
 import json
 import os
 from pathlib import Path
@@ -57,6 +58,24 @@ def call(connection, path, body=None):
         return json.load(resp)
 
 
+def check_preview(app, connection):
+    assets = app / "Contents/Resources/preview"
+    if not assets.is_dir():
+        return
+    origin = f"http://127.0.0.1:{connection['port']}/"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(origin, timeout=3) as response:
+        assert response.read() == (assets / "index.html").read_bytes()
+    wasm, = assets.glob("*.wasm")
+    request = urllib.request.Request(origin + wasm.name, headers={"Accept-Encoding": "gzip"})
+    with opener.open(request, timeout=10) as response:
+        content = response.read()
+        if response.headers.get("Content-Encoding") == "gzip":
+            content = gzip.decompress(content)
+        assert content == wasm.read_bytes()
+    print("Served the packaged browser index and WebAssembly from the running app.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
@@ -89,6 +108,7 @@ def main():
                         pid = next(pid for pid, name in processes.items() if name == frontend)
                         if (hello.get("instance") and listing.get("kind") == "tasks" and listing["value"] == []
                                 and has_native_window(pid)):
+                            check_preview(app, connection)
                             print("LaunchServices opened a native window and started the bundled backend. Authenticated hello and empty inbox passed.")
                             return
                     except (OSError, ValueError, KeyError):

@@ -77,6 +77,9 @@ def main():
         bundle = stage / destination.name
         binaries = bundle / "Contents/MacOS"
         binaries.mkdir(parents=True)
+        preview = ROOT / "dist"
+        if (preview / "index.html").is_file():
+            shutil.copytree(preview, bundle / "Contents/Resources/preview")
         host = subprocess.check_output(["rustc", "-vV"], cwd=ROOT, text=True)
         triple = next(row.removeprefix("host: ") for row in host.splitlines() if row.startswith("host: "))
         write_notices(bundle / "Contents/Resources/Third-party notices.txt", triple)

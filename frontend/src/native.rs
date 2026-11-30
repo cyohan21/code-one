@@ -99,3 +99,26 @@ pub fn command(cmd: &code_one_protocol::tasks::Command) -> Result<code_one_proto
         .limit(128 * 1024 * 1024)
         .read_json()?)
 }
+
+pub fn open_preview() -> Result<()> {
+    let connection: Connection = serde_json::from_reader(fs::File::open(
+        code_one_protocol::profile()?.join("connection.json"),
+    )?)?;
+    client()
+        .head(format!("{}/index.html", connection.origin()))
+        .call()
+        .map_err(|_| "Browser assets unavailable. Build the web preview and reopen it.")?;
+    let mut exe = std::env::current_exe()?;
+    exe.set_file_name(format!("code-one-backend{}", std::env::consts::EXE_SUFFIX));
+    let status = Command::new(exe)
+        .arg("--open")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Could not open the local preview".into())
+    }
+}
