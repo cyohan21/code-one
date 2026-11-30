@@ -16,8 +16,11 @@ use uuid::Uuid;
 type KernelSlot = Arc<Mutex<Option<Kernel>>>;
 #[derive(Default)]
 pub struct EditorApi {
-    projects: Mutex<HashMap<String, Workspace>>,
-    kernels: Mutex<HashMap<(String, usize, String), KernelSlot>>,
+    projects: Mutex<HashMap<String, Arc<Project>>>,
+}
+struct Project {
+    workspace: Workspace,
+    kernels: Mutex<HashMap<(usize, String), KernelSlot>>,
 }
 
 impl EditorApi {
@@ -57,26 +60,31 @@ impl EditorApi {
             if projects.len() >= 64 {
                 return Err(bad("Close an existing workspace before opening another"));
             }
-            projects.insert(id.clone(), workspace);
+            // A successful re-pick replaces the grant held by this editor window.
+            let previous = r["workspace"].as_str().and_then(|old| projects.remove(old));
+            projects.insert(
+                id.clone(),
+                Arc::new(Project {
+                    workspace,
+                    kernels: Default::default(),
+                }),
+            );
+            drop(projects);
+            drop(previous);
             return Ok(
                 json!({"id":id,"name":label,"entries":entries,"roots":paths.iter().map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy()).collect::<Vec<_>>()}),
             );
         }
         let id = field(r, "workspace")?;
-        let workspace = lock(&self.projects)?
+        let project = lock(&self.projects)?
             .get(id)
             .cloned()
             .ok_or_else(|| bad("Open a folder to grant access"))?;
         if op == "release" {
             lock(&self.projects)?.remove(id);
-            // Release Jupyter servers outside the registry lock.
-            let mut kernels = lock(&self.kernels)?;
-            let keys: Vec<_> = kernels.keys().filter(|k| k.0 == id).cloned().collect();
-            let removed: Vec<_> = keys.iter().filter_map(|k| kernels.remove(k)).collect();
-            drop(kernels);
-            drop(removed);
             return Ok(Value::Null);
         }
+        let workspace = &project.workspace;
         let root = r["root"]
             .as_u64()
             .unwrap_or_default()
@@ -92,20 +100,42 @@ impl EditorApi {
                 field(r, "revision")?,
                 field(r, "text")?
             )?)),
-            "move" => {
-                workspace.move_entry(root, path, field(r, "target")?)?;
-                Ok(json!({"target":r["target"]}))
-            }
-            "trash" => {
-                workspace.trash(root, path)?;
-                Ok(Value::Null)
+            "move" | "trash" => {
+                let kernels = lock(&project.kernels)?;
+                if kernels
+                    .keys()
+                    .any(|(n, p)| *n == root && (p == path || p.starts_with(&format!("{path}/"))))
+                {
+                    return Err(bad("Shut down the notebook kernel before moving this item"));
+                }
+                let mut parents = vec![path.rsplit_once('/').map(|(d, _)| d).unwrap_or("")];
+                let mut result = json!({});
+                if op == "move" {
+                    let target = field(r, "target")?;
+                    workspace.move_entry(root, path, target)?;
+                    result["target"] = json!(target);
+                    parents.push(target.rsplit_once('/').map(|(d, _)| d).unwrap_or(""));
+                } else {
+                    workspace.trash(root, path)?;
+                }
+                for parent in parents {
+                    if let Ok(entries) = workspace.list(root, parent) {
+                        result["directories"][parent] = json!(entries);
+                    }
+                }
+                Ok(result)
             }
             "notebook" => Ok(json!(Notebook::open(&workspace, root, path)?)),
             "run" | "complete" | "interrupt" | "restart" | "lab" => {
                 let name = r["kernel"].as_str().unwrap_or("python3");
-                let key = (id.to_string(), root, path.to_string());
+                let key = (root, path.to_string());
                 let slot = {
-                    let mut slots = lock(&self.kernels)?;
+                    let mut slots = lock(&project.kernels)?;
+                    if !slots.contains_key(&key)
+                        && matches!(op, "interrupt" | "complete" | "restart")
+                    {
+                        return Err(bad("Run a notebook cell to start the kernel"));
+                    }
                     if !slots.contains_key(&key) && slots.len() >= 8 {
                         return Err(bad("Close an existing notebook kernel first"));
                     }
@@ -157,8 +187,8 @@ impl EditorApi {
                 }
             }
             "shutdown" => {
-                let key = (id.to_string(), root, path.to_string());
-                let removed = lock(&self.kernels)?.remove(&key);
+                let key = (root, path.to_string());
+                let removed = lock(&project.kernels)?.remove(&key);
                 drop(removed);
                 Ok(Value::Null)
             }
