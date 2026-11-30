@@ -18,6 +18,17 @@ impl Store {
         };
         match action {
             "tools.list" => return snapshot(),
+            "tools.preview" => {
+                let id = r["id"]
+                    .as_str()
+                    .ok_or_else(|| invalid("Choose a pending edit"))?;
+                let db = self.0.lock().map_err(|_| invalid("Storage unavailable"))?;
+                return self
+                    .5
+                    .preview_edit(&db, task, id, native)
+                    .map(Reply::Permissions)
+                    .map_err(|e| invalid(&e));
+            }
             "tools.set_mode" | "tools.arm" => {
                 if action == "tools.arm" && !native {
                     return Err(invalid("Use the native app to enable unrestricted mode"));

@@ -1,5 +1,6 @@
 mod buffer;
 mod data;
+pub(crate) mod diff;
 mod drag;
 mod exit;
 mod history;
@@ -110,6 +111,15 @@ impl Editor {
                     }
                 }
             }
+            "readDisk" => {
+                if let Some(buf) = self.files.get_mut(path)
+                    && value["text"].is_string()
+                    && value["revision"].is_string()
+                {
+                    buf.conflict = (value["revision"] != buf.revision).then(|| value.clone());
+                    buf.compare(diff::Kind::DiskToWorking);
+                }
+            }
             "save" => {
                 let close_after = self.close_on_save.as_deref() == Some(path);
                 if close_after {
@@ -118,6 +128,7 @@ impl Editor {
                 if let Some(buf) = self.files.get_mut(path) {
                     if value["status"] == "conflict" {
                         buf.conflict = Some(value["current"].clone());
+                        buf.compare(diff::Kind::DiskToWorking);
                         self.status = "File changed on disk. Your edits are still open.".into();
                     } else if let (Some(rev), Some(text)) =
                         (value["revision"].as_str(), request["text"].as_str())
@@ -126,6 +137,7 @@ impl Editor {
                         buf.revision = rev.into();
                         buf.changed();
                         buf.conflict = None;
+                        buf.review = None;
                         self.status = "Saved".into();
                         if close_after && !buf.dirty {
                             self.close_file(path);

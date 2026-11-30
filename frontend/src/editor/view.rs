@@ -304,6 +304,23 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             }),
         );
     }
+    let saved_path = path.to_owned();
+    let disk_path = path.to_owned();
+    bar = bar
+        .child(
+            button("Review edits", "editor-review-edits").on_press(move |s: &mut Workspace| {
+                if let Some(b) = s.editor.files.get_mut(&saved_path) {
+                    b.compare(super::diff::Kind::Saved);
+                }
+            }),
+        )
+        .child(
+            button("Compare disk", "editor-compare-disk")
+                .disabled(e.busy(path, "readDisk"))
+                .on_press(move |s: &mut Workspace| {
+                    request(s, json!({"op":"readDisk","path":disk_path}));
+                }),
+        );
     bar = bar.child(
         button("Save", "editor-save")
             .disabled(!b.dirty || e.busy(path, "save"))
@@ -370,6 +387,61 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                     ),
                 ),
         );
+    }
+    if let Some(review) = &b.review {
+        use super::diff::Kind;
+        let id = path.to_owned();
+        let mut controls = row().w_full().gap(5.).px(8.).child(
+            button("Back to file", "editor-back-from-diff").on_press(move |s: &mut Workspace| {
+                if let Some(b) = s.editor.files.get_mut(&id) {
+                    b.review = None;
+                }
+            }),
+        );
+        if b.conflict.is_some() {
+            for (kind, label, key) in [
+                (Kind::SavedToDisk, "Disk edits", "editor-incoming-diff"),
+                (
+                    Kind::DiskToWorking,
+                    "My edits over disk",
+                    "editor-rebase-diff",
+                ),
+            ] {
+                let path = path.to_owned();
+                controls =
+                    controls.child(button(label, key).disabled(review.kind == kind).on_press(
+                        move |s: &mut Workspace| {
+                            if let Some(b) = s.editor.files.get_mut(&path) {
+                                b.compare(kind);
+                            }
+                        },
+                    ));
+            }
+            if review.kind == Kind::DiskToWorking {
+                let id = path.to_owned();
+                controls=controls.child(button("Keep my version for next save","editor-rebase").on_press(move |s:&mut Workspace|{
+                    if let Some(b)=s.editor.files.get_mut(&id) && let Some(disk)=b.conflict.take(){
+                        b.saved=disk["text"].as_str().unwrap_or_default().to_owned();
+                        b.revision=disk["revision"].as_str().unwrap_or_default().to_owned();
+                        b.review=None;b.changed();
+                        s.editor.status="Working copy kept. Save to write it against the reviewed disk revision.".into();
+                    }
+                }));
+            }
+        }
+        let title = match review.kind {
+            Kind::Saved => "Saved → Working copy",
+            Kind::DiskToWorking => "Disk → Working copy",
+            Kind::SavedToDisk => "Saved → Disk",
+        };
+        let k = path.to_owned();
+        return pane
+            .child(controls)
+            .child(review.diff.view(title, review.page, move |s, n| {
+                if let Some(v) = s.editor.files.get_mut(&k).and_then(|b| b.review.as_mut()) {
+                    v.page = n;
+                }
+            }));
     }
     if b.preview
         && let Some(data) = &b.data

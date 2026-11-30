@@ -10,6 +10,7 @@ pub struct Permissions {
     expanded: bool,
     busy: bool,
     reviews: Vec<Value>,
+    diff: Option<(String, crate::editor::diff::ChangeSet, usize)>,
     error: String,
 }
 impl Default for Permissions {
@@ -20,6 +21,7 @@ impl Default for Permissions {
             expanded: false,
             busy: false,
             reviews: vec![],
+            diff: None,
             error: String::new(),
         }
     }
@@ -36,6 +38,7 @@ impl Permissions {
         self.task = Some(task.to_owned());
         self.mode = "build".into();
         self.reviews.clear();
+        self.diff = None;
         self.error.clear();
         self.expanded = false;
         self.busy = true;
@@ -57,6 +60,22 @@ impl Permissions {
             return;
         }
         self.error.clear();
+        if v["action"] == "tools.preview" {
+            if let (Some(id), Some(before), Some(after)) =
+                (v["id"].as_str(), v["before"].as_str(), v["after"].as_str())
+                && self
+                    .reviews
+                    .iter()
+                    .any(|r| r["id"] == id && r["state"] == "pending")
+            {
+                self.diff = Some((
+                    id.into(),
+                    crate::editor::diff::ChangeSet::new(before, after),
+                    0,
+                ));
+            }
+            return;
+        }
         self.mode = v["mode"].as_str().unwrap_or("build").into();
         self.reviews = v["reviews"].as_array().cloned().unwrap_or_default();
     }
@@ -137,6 +156,9 @@ impl Permissions {
                 area = area.child(card.child(note("Running…")));
                 continue;
             }
+            if let Some(destination) = r["destination"].as_str() {
+                card = card.child(note(format!("Result goes to {destination}")));
+            }
             let op = &r["proposal"];
             if let Some(name) = op["name"].as_str() {
                 card = card.child(note(format!(".opencode/skills/{name}/SKILL.md")));
@@ -175,6 +197,33 @@ impl Permissions {
                                     .w_full(),
                             ),
                     );
+            }
+            if op["tool"] == "edit_file"
+                && let Some(task) = &task
+            {
+                if let Some((current, diff, page)) = &self.diff
+                    && current == &id
+                {
+                    card = card.child(col().h(250.).w_full().child(diff.view(
+                        "Saved → Agent proposal",
+                        *page,
+                        |s, n| {
+                            if let Some((_, _, page)) = &mut s.permissions.diff {
+                                *page = n;
+                            }
+                        },
+                    )));
+                } else {
+                    let task = task.clone();
+                    let review = id.clone();
+                    card = card.child(
+                        btn("Review changes", &format!("review-changes/{id}"))
+                            .disabled(self.busy)
+                            .on_press(move |s: &mut Workspace| {
+                                send(s, json!({"action":"tools.preview","task":task,"id":review}))
+                            }),
+                    );
+                }
             }
             let allow =
                 self.busy || (r["mode"] == "build_unrestricted" && cfg!(target_arch = "wasm32"));

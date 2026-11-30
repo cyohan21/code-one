@@ -3,6 +3,7 @@
 mod command;
 mod execute;
 mod policy;
+mod preview;
 use crate::projects;
 pub use execute::{Completed, Execution};
 pub use policy::{Mode, Proposal};

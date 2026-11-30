@@ -140,7 +140,7 @@ impl EditorApi {
                 self.inline.complete(op, r)
             }
             "list" => Ok(json!(workspace.list(root, path)?)),
-            "read" => Ok(json!(workspace.read(root, path)?)),
+            "read" | "readDisk" => Ok(json!(workspace.read(root, path)?)),
             "save" => Ok(json!(workspace.save(
                 root,
                 path,
