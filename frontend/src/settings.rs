@@ -5,6 +5,7 @@ use rune::{Cx, El, ScrollSpec, col, row, text, tok};
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
     General,
+    Editor,
     Projects,
     Usage,
     Connections,
@@ -44,7 +45,7 @@ impl Workspace {
                 let req = self.projects.open();
                 self.projects_request(req);
             }
-            Page::General => {}
+            Page::General | Page::Editor => {}
         }
     }
 }
@@ -59,6 +60,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .child(button("Back", "back").on_press(|s: &mut Workspace| s.settings = None));
     for (label, page) in [
         ("General", Page::General),
+        ("Editor", Page::Editor),
         ("Providers", Page::Connections),
         ("Usage", Page::Usage),
         ("Skills", Page::Skills),
@@ -70,6 +72,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .child(button(label, label).on_press(move |s: &mut Workspace| s.open_settings(page)));
     }
     let body = match s.settings {
+        Some(Page::Editor) => s.editor.settings(cx),
         Some(Page::Skills | Page::Automations) => s.management.view(cx),
         Some(Page::Projects) => s.projects.view(cx),
         Some(Page::Connections) => s.providers.connections_view(cx),

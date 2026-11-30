@@ -18,6 +18,7 @@ type KernelSlot = Arc<Mutex<Option<Kernel>>>;
 #[derive(Default)]
 pub struct EditorApi {
     inline: inline::Inline,
+    terminals: crate::terminal::TerminalApi,
     projects: Mutex<HashMap<String, Arc<Project>>>,
 }
 struct Project {
@@ -41,6 +42,13 @@ impl EditorApi {
         Ok((dir, cwd, Arc::downgrade(&project.life)))
     }
     pub fn dispatch(&self, request: Value) -> Result<Value, String> {
+        // This route is reachable only through the authenticated human editor API.
+        // Agent tools never accept terminal or editor protocol requests.
+        if request["op"] == "terminal" {
+            let mut result = self.terminals.dispatch(self, request["action"].clone())?;
+            result["domain"] = json!("terminal");
+            return Ok(result);
+        }
         let op = field(&request, "op").map_err(|e| e.to_string())?;
         let mut reply = json!({"op":op,"workspace":request["workspace"],"root":request["root"],
             "path":request["path"],"ticket":request["ticket"]});

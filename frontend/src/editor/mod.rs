@@ -34,6 +34,10 @@ pub struct Editor {
 }
 
 impl Editor {
+    pub fn grant(&self) -> Option<(&str, usize)> {
+        (!self.workspace.is_empty()).then_some((self.workspace.as_str(), self.root))
+    }
+
     pub fn view(&self, _cx: &mut Cx<Workspace>) -> El {
         view::editor(self)
     }
