@@ -2,6 +2,8 @@
 //! reaches this API. No old credential, executable job, directory grant or permission is reused.
 //! Reuse the same source_key for subsequent snapshots from the same logical service/profile.
 mod desktop;
+mod handoff;
+pub use handoff::{Handoff, activate_schedule, review_schedule};
 mod personal;
 mod result_sources;
 mod service;
@@ -19,6 +21,7 @@ pub fn init(db: &Connection) -> Result<()> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS legacy_import(source TEXT NOT NULL,kind TEXT NOT NULL,original TEXT NOT NULL,local_id TEXT NOT NULL,fingerprint TEXT NOT NULL,PRIMARY KEY(source,kind,original));
  CREATE TABLE IF NOT EXISTS legacy_archive(source TEXT NOT NULL,kind TEXT NOT NULL,original TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(source,kind,original));
  CREATE TABLE IF NOT EXISTS legacy_thread_target(source TEXT NOT NULL,record TEXT NOT NULL,server TEXT NOT NULL,kind TEXT NOT NULL,original TEXT NOT NULL,task TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,PRIMARY KEY(source,record));
+ CREATE TABLE IF NOT EXISTS legacy_handoff(source TEXT NOT NULL,original TEXT NOT NULL,destination TEXT NOT NULL,review TEXT NOT NULL,PRIMARY KEY(source,original));
  CREATE INDEX IF NOT EXISTS import_local ON legacy_import(local_id,kind);
  CREATE TABLE IF NOT EXISTS deleted_import_session(source TEXT NOT NULL, original TEXT NOT NULL, PRIMARY KEY(source,original));
  CREATE TRIGGER IF NOT EXISTS forget_imported_session AFTER DELETE ON task BEGIN
@@ -159,4 +162,17 @@ fn run(dst: &Connection, src: &Connection, key: &str, apply: bool) -> Result<Rep
         return Err("Unrecognized source schema. Select an OpenCode v2 service or Rune desktop state SQLite snapshot.".into());
     }
     Ok(c.report)
+}
+
+/// Inspect destination receipts through a private snapshot, without starting Code: One,
+/// initializing a destination profile or touching running scheduler state.
+pub fn inspect_profile<T>(root: &Path, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+    let path = root.join("code-one.sqlite");
+    if path.try_exists().map_err(e)? {
+        let snapshot = source::Snapshot::open(&path)?;
+        f(&snapshot.db)
+    } else {
+        let db = Connection::open_in_memory().map_err(e)?;
+        f(&db)
+    }
 }
