@@ -20,6 +20,8 @@ pub(super) struct Buffer {
     pub(super) path: String,
 }
 pub(super) struct Book {
+    pub(super) selected: Option<usize>,
+    pub(super) more: bool,
     pub(super) editing_markdown: Option<usize>,
     pub(super) images:
         std::cell::RefCell<std::collections::HashMap<(usize, usize), Option<rune::Image>>>,
@@ -38,13 +40,16 @@ pub(super) fn multiline(v: &Value) -> String {
         .unwrap_or_default()
 }
 impl Book {
-    fn parse(text: &str) -> Option<Self> {
+    pub(super) fn parse(text: &str) -> Option<Self> {
         let doc: Value = serde_json::from_str(text).ok()?;
         if doc["nbformat"] != 4 {
             return None;
         }
-        let cells = doc["cells"]
-            .as_array()?
+        let nodes = doc["cells"].as_array()?;
+        if nodes.iter().any(|node| !node.is_object()) {
+            return None;
+        }
+        let cells = nodes
             .iter()
             .map(|c| TextEdit::new(multiline(&c["source"])))
             .collect();
@@ -52,6 +57,8 @@ impl Book {
             doc,
             cells,
             editing_markdown: None,
+            selected: None,
+            more: false,
             images: Default::default(),
         })
     }
@@ -118,6 +125,9 @@ impl Buffer {
             self.data = Some(super::data::Preview::new(&self.path, &self.edit.text));
         }
         self.preview = !self.preview;
+        if !self.preview {
+            self.highlight();
+        }
         Ok(())
     }
     pub(super) fn update_cell(&mut self, index: usize) {
@@ -126,22 +136,29 @@ impl Buffer {
             self.sync();
         }
     }
-    fn sync(&mut self) {
+    pub(super) fn sync(&mut self) {
         if let Some(book) = self.book.as_ref() {
-            self.edit = TextEdit::new(serde_json::to_string_pretty(&book.doc).unwrap() + "\n");
+            let serialized = serde_json::to_string_pretty(&book.doc).unwrap() + "\n";
+            self.edit.undo_group(|edit| {
+                edit.set_selection(0, edit.text.len());
+                edit.insert(&serialized);
+            });
             self.dirty = self.edit.text != self.saved;
             self.version = self.version.wrapping_add(1);
         }
     }
     pub(super) fn apply_results(&mut self, results: &Value) -> Result<(), String> {
-        let mut book = Book::parse(&self.edit.text).ok_or("Invalid notebook")?;
+        if !self.preview {
+            self.book = Book::parse(&self.edit.text);
+        }
+        let book = self.book.as_mut().ok_or("Invalid notebook")?;
+        book.images.get_mut().clear();
         for cell in results.as_array().ok_or("Invalid kernel result")? {
             let i = cell["index"].as_u64().ok_or("Invalid cell index")? as usize;
             let dst = book.doc["cells"].get_mut(i).ok_or("Cell was removed")?;
             dst["outputs"] = cell["outputs"].clone();
             dst["execution_count"] = cell["execution_count"].clone();
         }
-        self.book = Some(book);
         self.sync();
         self.highlight();
         Ok(())
