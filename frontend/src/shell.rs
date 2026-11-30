@@ -42,38 +42,10 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             8.
         })
         .fill(kit().c.bg_deep)
-        .leading(
-            tool(&glyph::SETTINGS_GEAR, "Settings", "settings").on_press(|s: &mut Workspace| {
-                if s.settings.is_some() {
-                    s.settings = None;
-                } else {
-                    s.open_settings(crate::settings::Page::General);
-                }
-            }),
-        );
-    if s.providers.remaining().is_some() {
-        bar = bar.leading(usage_ring(s));
-    }
-    bar = bar.leading(brand::wordmark(brand::Size::Compact));
-    if !s.editor_layout {
-        bar = bar.leading(
-            tool(
-                if (!s.narrow_window && !s.inbox_hidden) || s.inbox_drawer {
-                    &glyph::LAYOUT_LEFT_FULL
-                } else {
-                    &glyph::LAYOUT_LEFT
-                },
-                "Toggle inbox",
-                "toggle-inbox",
-            )
-            .on_press(|s: &mut Workspace| {
-                if s.narrow_window {
-                    s.inbox_drawer = !s.inbox_drawer;
-                } else {
-                    s.inbox_hidden = !s.inbox_hidden;
-                }
-            }),
-        );
+        .leading(brand::wordmark(brand::Size::Compact));
+    let drawer = !s.editor_layout && s.narrow_window && s.inbox_drawer;
+    if !s.editor_layout && s.narrow_window && !drawer {
+        bar = bar.leading(inbox_toggle(false));
     }
     let switch = if s.editor_layout {
         "Switch to Agent"
@@ -147,7 +119,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             content = content.child(card(primary));
         }
         if s.panel_open() {
-            let max = (s.window_width - 16. - 320. - 8.).max(280.);
+            let max = (s.window_width - 16. - 40. - 320. - 8.).max(280.);
             let width = if s.panel_width > 0. {
                 s.panel_width
             } else {
@@ -264,6 +236,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         )
     };
     let show_inbox = !s.editor_layout && !s.narrow_window && !s.inbox_hidden;
+    let show_rail = !show_inbox && (s.editor_layout || !s.narrow_window);
     let main = row()
         .w_full()
         .grow(1.)
@@ -274,6 +247,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         .pr(8.)
         .pl(if show_inbox { 0. } else { 8. })
         .children(show_inbox.then(|| inbox(s)))
+        .children(show_rail.then(|| sidebar_rail(s)))
         .child(panel);
     let mut root = col()
         .w_full()
@@ -293,14 +267,19 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 tx.live_only();
             }
         });
-    if s.narrow_window && s.inbox_drawer && !s.editor_layout {
+    if drawer {
         root = root
             .child(
                 el().pin(Some(0.), Some(36.), Some(0.), Some(0.))
                     .fill(kit().c.scrim)
                     .on_press(|s: &mut Workspace| s.inbox_drawer = false),
             )
-            .child(inbox(s).pin(Some(0.), Some(36.), None, Some(0.)));
+            .child(
+                col()
+                    .w(248.)
+                    .pin(Some(0.), Some(36.), None, Some(0.))
+                    .child(inbox(s)),
+            );
     }
     if s.editor_layout && s.settings.is_none() {
         root = root.children(s.editor.context_layers());
@@ -410,6 +389,58 @@ fn recents_header() -> El {
         )
 }
 
+fn inbox_toggle(open: bool) -> El {
+    tool(
+        if open {
+            &glyph::LAYOUT_LEFT_FULL
+        } else {
+            &glyph::LAYOUT_LEFT
+        },
+        "Toggle inbox",
+        "toggle-inbox",
+    )
+    .expanded(open)
+    .on_press(|s: &mut Workspace| {
+        if s.narrow_window {
+            s.inbox_drawer = !s.inbox_drawer;
+        } else {
+            s.inbox_hidden = !s.inbox_hidden;
+        }
+    })
+}
+
+fn settings_controls(s: &Workspace, compact: bool) -> El {
+    let controls = if compact { col() } else { row().center_y() };
+    let settings =
+        tool(&glyph::SETTINGS_GEAR, "Settings", "settings").on_press(|s: &mut Workspace| {
+            s.inbox_drawer = false;
+            if s.settings.is_some() {
+                s.settings = None;
+            } else {
+                s.open_settings(crate::settings::Page::General);
+            }
+        });
+    if compact {
+        controls
+            .children(s.providers.remaining().map(|_| usage_ring(s)))
+            .child(settings)
+    } else {
+        controls
+            .child(settings)
+            .children(s.providers.remaining().map(|_| usage_ring(s)))
+    }
+}
+
+fn sidebar_rail(s: &Workspace) -> El {
+    col()
+        .w(40.)
+        .h_full()
+        .pt(16.)
+        .children((!s.editor_layout).then(|| inbox_toggle(false)))
+        .child(el().grow(1.))
+        .child(settings_controls(s, true))
+}
+
 fn inbox(s: &Workspace) -> El {
     let c = &kit().c;
     let mut inbox = col()
@@ -420,7 +451,19 @@ fn inbox(s: &Workspace) -> El {
         .pr(19.)
         .gap(3.)
         .fill(c.bg_deep)
-        .child(inbox_action(&glyph::EDIT, "New session", "new").on_press(new_session))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .child(
+                    inbox_action(&glyph::EDIT, "New session", "new")
+                        .grow(1.)
+                        .shrink()
+                        .min_w(0.)
+                        .on_press(new_session),
+                )
+                .child(inbox_toggle(true)),
+        )
         .child(
             inbox_action(&CLOCK, "Automations", "automations")
                 .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::Automations)),
@@ -441,9 +484,13 @@ fn inbox(s: &Workspace) -> El {
         .w_full()
         .gap(2.)
         .scroll(ScrollSpec::default())
+        .shrink()
+        .min_h(0.)
         .grow(1.);
     let items = crate::new_drafts::cards(s, items.child(s.projects.sidebar(s)));
-    inbox.child(session_list(s, items, None))
+    inbox
+        .child(session_list(s, items, None))
+        .child(settings_controls(s, false))
 }
 
 pub(super) fn session_list(s: &Workspace, mut items: El, project: Option<&str>) -> El {
