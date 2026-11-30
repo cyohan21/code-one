@@ -1,13 +1,16 @@
 #[path = "shell_brand.rs"]
 mod brand;
-#[path = "shell_icons.rs"]
-mod icons;
+#[path = "shell_inbox_menu.rs"]
+mod session_actions;
 use super::Workspace;
 
-use rune::{Cx, El, ScrollSpec, col, el, row, text, text_input, tok};
+use crate::appearance::{kit, palette};
+use rune::{Cx, El, ScrollSpec, TextStyle, col, el, icon, row, text, tok};
+use rune_kit::shell::WindowTitlebar;
+use rune_theme_opencode::icons as glyph;
 
 pub(super) fn button(label: &str, key: &str) -> El {
-    let p = tok::theme(true);
+    let p = palette();
     el().key(key)
         .role("button")
         .label(label)
@@ -21,77 +24,98 @@ pub(super) fn button(label: &str, key: &str) -> El {
 }
 
 pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
-    let p = tok::theme(true);
-    if s.settings.is_some() {
-        return crate::settings::view(s, _cx);
+    crate::appearance::set_dark(_cx.system_dark());
+    let p = palette();
+    let insets = _cx.chrome_insets();
+    let mac = cfg!(target_os = "macos") && insets.leading > 0.;
+    let mut bar = WindowTitlebar::from_insets(insets)
+        .height(36.)
+        .top_padding(if mac { 8. } else { 0. })
+        .leading_padding(if mac {
+            (74. - insets.leading).max(0.) + 4.
+        } else {
+            8.
+        })
+        .fill(kit().c.bg_deep)
+        .leading(
+            tool(&glyph::SETTINGS_GEAR, "Settings", "settings").on_press(|s: &mut Workspace| {
+                if s.settings.is_some() {
+                    s.settings = None;
+                } else {
+                    s.open_settings(crate::settings::Page::General);
+                }
+            }),
+        );
+    if s.providers.remaining().is_some() {
+        bar = bar.leading(usage_ring(s));
+    }
+    bar = bar.leading(brand::wordmark(brand::Size::Compact));
+    if !s.editor_layout {
+        bar = bar.leading(
+            tool(&glyph::LAYOUT_LEFT, "Toggle inbox", "toggle-inbox").on_press(
+                |s: &mut Workspace| {
+                    if s.narrow_window {
+                        s.inbox_drawer = !s.inbox_drawer;
+                    } else {
+                        s.inbox_hidden = !s.inbox_hidden;
+                    }
+                },
+            ),
+        );
     }
     let switch = if s.editor_layout {
         "Switch to Agent"
     } else {
         "Switch to Editor"
     };
-    let mut bar = row()
-        .child(
-            icons::control(&icons::SETTINGS, "Settings", "settings")
-                .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::General)),
-        )
-        .child(usage_ring(s))
-        .w_full()
-        .center_y()
-        .gap(8.)
-        .padding(9.)
-        .child(
-            text("Code: One")
-                .font(tok::type_::LABEL)
-                .color(p.text)
-                .grow(1.),
-        )
-        .child(button(switch, "layout").on_press(|s: &mut Workspace| {
+    if s.settings.is_none() {
+        bar = bar.trailing(ghost(switch, "layout").on_press(|s: &mut Workspace| {
             s.editor_layout = !s.editor_layout;
+            s.inbox_drawer = false;
             s.remember();
         }));
-    if s.editor_layout {
-        bar = bar.child(
-            button(
-                if s.terminal_panel {
-                    "Hide terminal"
-                } else {
-                    "Terminal"
-                },
-                "toggle-terminal",
-            )
-            .on_press(|s: &mut Workspace| s.terminal_panel = !s.terminal_panel),
-        );
-        bar = bar.child(
-            icons::control(
-                &icons::PANEL,
-                if s.agent_panel {
-                    "Hide agent"
-                } else {
-                    "Show agent"
-                },
-                "toggle-agent",
-            )
-            .on_press(|s: &mut Workspace| {
-                s.agent_panel = !s.agent_panel;
-                s.remember();
-            }),
-        );
+        if s.editor_layout {
+            bar = bar.trailing(
+                tool(
+                    &glyph::TERMINAL,
+                    if s.terminal_panel {
+                        "Hide terminal"
+                    } else {
+                        "Terminal"
+                    },
+                    "toggle-terminal",
+                )
+                .on_press(|s: &mut Workspace| s.terminal_panel = !s.terminal_panel),
+            );
+            bar = bar.trailing(
+                tool(
+                    &glyph::LAYOUT_RIGHT,
+                    if s.agent_panel {
+                        "Hide agent"
+                    } else {
+                        "Show agent"
+                    },
+                    "toggle-agent",
+                )
+                .on_press(|s: &mut Workspace| {
+                    s.agent_panel = !s.agent_panel;
+                    s.remember();
+                }),
+            );
+        }
+        if let Some(task) = &s.current {
+            let id = task.task.id.clone();
+            bar = bar.trailing(
+                ghost("Activity", "activity").on_press(move |s: &mut Workspace| {
+                    s.request(code_one_protocol::tasks::Command::Activity { id: id.clone() })
+                }),
+            );
+        }
     }
-    let project = s.projects.selected_name().unwrap_or("All sessions");
-    bar = bar.child(
-        button(project, "project-selection")
-            .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::Projects)),
-    );
-    if let Some(task) = &s.current {
-        let id = task.task.id.clone();
-        bar = bar.child(
-            button("Activity", "activity").on_press(move |s: &mut Workspace| {
-                s.request(code_one_protocol::tasks::Command::Activity { id: id.clone() })
-            }),
-        );
-    }
-    if let Some((_, log)) = &s.activity {
+    let bar = bar.build(kit());
+    if s.settings.is_none()
+        && let Some((_, log)) = &s.activity
+    {
         return col()
             .w_full()
             .h_full()
@@ -115,7 +139,9 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     ),
             );
     }
-    let surface = if s.editor_layout {
+    let surface = if s.settings.is_some() {
+        crate::settings::view(s, _cx)
+    } else if s.editor_layout {
         let mut primary = col().grow(1.).shrink().h_full().child(
             col()
                 .grow(1.)
@@ -154,30 +180,174 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         }
         content
     } else {
-        row()
-            .w_full()
+        conversation(s, _cx)
+    };
+    let panel = kit().elevate(
+        col()
+            .key("workspace-panel")
             .grow(1.)
             .shrink()
-            .child(inbox(s))
-            .child(conversation(s, _cx))
-    };
-    col().w_full().h_full().fill(p.bg).child(bar).child(surface)
+            .min_w(0.)
+            .h_full()
+            .fill(p.bg)
+            .radius(10.)
+            .clip_soft(0.)
+            .child(surface),
+        &kit().elevation.raised,
+    );
+    let show_inbox = !s.editor_layout && !s.narrow_window && !s.inbox_hidden;
+    let main = row()
+        .w_full()
+        .grow(1.)
+        .shrink()
+        .min_h(0.)
+        .pt(8.)
+        .pb(8.)
+        .pr(8.)
+        .pl(if show_inbox { 0. } else { 8. })
+        .children(show_inbox.then(|| inbox(s)))
+        .child(panel);
+    let mut root = col()
+        .w_full()
+        .h_full()
+        .fill(kit().c.bg_deep)
+        .child(bar)
+        .child(main)
+        .on_layout_tx(|s: &mut Workspace, bounds, tx| {
+            let narrow = bounds[2] < 680.;
+            if s.narrow_window != narrow {
+                s.narrow_window = narrow;
+                s.inbox_drawer = false;
+            } else {
+                tx.live_only();
+            }
+        });
+    if s.narrow_window && s.inbox_drawer && !s.editor_layout {
+        root = root
+            .child(
+                el().pin(Some(0.), Some(36.), Some(0.), Some(0.))
+                    .fill(kit().c.scrim)
+                    .on_press(|s: &mut Workspace| s.inbox_drawer = false),
+            )
+            .child(inbox(s).pin(Some(0.), Some(36.), None, Some(0.)));
+    }
+    if s.editor_layout && s.settings.is_none() {
+        root = root.children(s.editor.context_layers());
+    }
+    session_actions::layer(s, root)
+}
+
+pub(super) fn ghost(label: &str, key: &str) -> El {
+    rune_kit::Button::new(label)
+        .variant(rune_kit::ButtonVariant::Ghost)
+        .control_size(rune_kit::ControlSize::Regular)
+        .build(kit())
+        .key(key)
+}
+
+fn tool(glyph: &'static rune::Icon, label: &str, key: &str) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .help(label)
+        .focusable(true)
+        .size(36., 28.)
+        .radius(6.)
+        .center()
+        .hover(kit().c.hover)
+        .press(kit().c.pressed)
+        .child(icon(glyph, 16.).color(kit().c.icon_muted))
+}
+
+const CLOCK: rune::Icon = rune::Icon {
+    name: "clock",
+    view: 16.,
+    body: r#"<g fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="8" cy="8" r="6.5"/><path d="M8 4v4l3 2"/></g>"#,
+};
+
+fn inbox_action(glyph: &'static rune::Icon, label: &str, key: &str) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .h(28.)
+        .w_full()
+        .px(8.)
+        .gap(8.)
+        .center_y()
+        .radius(6.)
+        .hover(kit().c.hover)
+        .press(kit().c.pressed)
+        .child(icon(glyph, 16.).color(kit().c.icon_faint))
+        .child(
+            text(label)
+                .font(TextStyle::new(13., 440.).lh(16.))
+                .color(kit().c.text_faint)
+                .truncate(),
+        )
+}
+
+fn section(label: &str) -> El {
+    text(label)
+        .pl(8.)
+        .pt(12.)
+        .pb(6.)
+        .font(TextStyle::new(13., 500.).lh(16.))
+        .color(kit().c.text_muted)
 }
 
 fn inbox(s: &Workspace) -> El {
-    let p = tok::theme(true);
+    let c = &kit().c;
     let mut inbox = col()
-        .w(216.)
+        .w(248.)
         .h_full()
-        .padding(10.)
-        .gap(7.)
-        .fill(p.card)
-        .child(button("New task", "new").on_press(|s: &mut Workspace| s.navigate(None)));
+        .pl(11.)
+        .pr(19.)
+        .gap(3.)
+        .fill(c.bg_deep)
+        .child(
+            inbox_action(&glyph::EDIT, "New session", "new").on_press(|s: &mut Workspace| {
+                s.inbox_drawer = false;
+                s.navigate(None);
+            }),
+        )
+        .child(
+            inbox_action(&CLOCK, "Automations", "automations")
+                .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::Automations)),
+        );
+    if !s.unread.is_empty() {
+        let n = s.unread.len();
+        let label = if n == 1 {
+            "1 unread run".to_string()
+        } else {
+            format!("{n} unread runs")
+        };
+        inbox = inbox.child(
+            inbox_action(&CLOCK, &label, "unread-runs")
+                .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::Automations)),
+        );
+    }
     let mut items = col()
         .w_full()
-        .gap(4.)
+        .gap(2.)
         .scroll(ScrollSpec::default())
         .grow(1.);
+    if s.current.is_none() {
+        let project = s.projects.selected_name().unwrap_or("Personal");
+        let label = s
+            .composer
+            .text
+            .lines()
+            .next()
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or("New session");
+        items = items.child(section("Drafts")).child(
+            inbox_card(label, project, "current-draft", true)
+                .on_press(|s: &mut Workspace| s.inbox_drawer = false),
+        );
+    }
     let selected = s.projects.selected();
     let filtered = s
         .tasks
@@ -185,25 +355,61 @@ fn inbox(s: &Workspace) -> El {
         .filter(|task| selected.is_none() || task.project == selected);
     let count = filtered.clone().count();
     let offset = s.inbox_offset.min(count.saturating_sub(1) / 40 * 40);
+    let mut group = None;
     for item in filtered.skip(offset).take(40) {
+        if group != Some(item.pinned) {
+            items = items.child(section(if item.pinned { "Pinned" } else { "Recent" }));
+            group = Some(item.pinned);
+        }
+        let menu_id = item.id.clone();
         let id = item.id.clone();
         let archive = id.clone();
+        let project = s
+            .projects
+            .name_for(item.project.as_deref())
+            .unwrap_or("Personal");
+        let active = s
+            .current
+            .as_ref()
+            .is_some_and(|current| current.task.id == item.id);
         items = items.child(
             row()
                 .w_full()
-                .hover_group()
-                .gap(4.)
+                .hover_group_focus()
+                .center_y()
+                .radius(6.)
+                .fill(if active {
+                    c.pressed
+                } else {
+                    rune::Color::TRANSPARENT
+                })
+                .hover(c.hover)
+                .on_secondary_press(move |s: &mut Workspace, point, _| {
+                    s.session_menu = Some((menu_id.clone(), point))
+                })
                 .child(
-                    button(&item.title, &format!("task-{}", item.id))
+                    inbox_card(&item.title, project, &format!("task-{id}"), false)
                         .grow(1.)
-                        .on_press(move |s: &mut Workspace| s.navigate(Some(id.clone()))),
+                        .shrink()
+                        .min_w(0.)
+                        .on_press(move |s: &mut Workspace| {
+                            s.inbox_drawer = false;
+                            s.navigate(Some(id.clone()));
+                        }),
                 )
+                .children(item.unread.then(|| {
+                    el().size(6., 6.)
+                        .radius(3.)
+                        .fill(c.icon_accent)
+                        .label("Unread")
+                }))
                 .child(
-                    icons::control(
-                        &icons::ARCHIVE,
+                    tool(
+                        &glyph::ARCHIVE,
                         "Archive task",
-                        &format!("archive-{}", item.id),
+                        &format!("archive-{archive}"),
                     )
+                    .w(26.)
                     .group_opacity(0., 1.)
                     .on_press(move |s: &mut Workspace| s.archive(archive.clone())),
                 ),
@@ -225,8 +431,65 @@ fn inbox(s: &Workspace) -> El {
     inbox
 }
 
+fn inbox_card(title: &str, project: &str, key: &str, selected: bool) -> El {
+    let c = &kit().c;
+    let initial = project
+        .chars()
+        .next()
+        .unwrap_or('·')
+        .to_uppercase()
+        .to_string();
+    let badge = el()
+        .size(16., 16.)
+        .radius(4.)
+        .center()
+        .fill(c.layer_03)
+        .child(
+            text(initial)
+                .font(TextStyle::new(10., 500.))
+                .color(c.text_base),
+        );
+    row()
+        .key(key)
+        .role("button")
+        .label(title)
+        .focusable(true)
+        .h(54.)
+        .w_full()
+        .min_w(0.)
+        .padding(8.)
+        .gap(8.)
+        .radius(6.)
+        .hover(c.hover)
+        .fill(if selected {
+            c.pressed
+        } else {
+            rune::Color::TRANSPARENT
+        })
+        .child(badge)
+        .child(
+            col()
+                .grow(1.)
+                .shrink()
+                .min_w(0.)
+                .gap(6.)
+                .child(
+                    text(title)
+                        .truncate()
+                        .font(TextStyle::new(13., 500.).lh(16.))
+                        .color(c.text_base),
+                )
+                .child(
+                    text(project)
+                        .truncate()
+                        .font(TextStyle::new(13., 440.).lh(16.))
+                        .color(c.text_muted),
+                ),
+        )
+}
+
 fn conversation_message(role: &str, source: &str) -> El {
-    let p = tok::theme(true);
+    let p = palette();
     let author = match role {
         "user" => "You",
         "assistant" => "Assistant",
@@ -239,7 +502,7 @@ fn conversation_message(role: &str, source: &str) -> El {
             .selectable(true)
             .scroll_wide(true)
             .tasks_read_only()
-            .build(&rune_kit::Kit::neutral(true))
+            .build(kit())
     } else {
         text(source.to_owned())
             .selectable(true)
@@ -259,88 +522,15 @@ fn conversation_message(role: &str, source: &str) -> El {
 }
 
 fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
-    let p = tok::theme(true);
-    let field = text_input(&s.composer, tok::type_::BODY)
-        .spans(crate::composer::spans(s))
-        .key("composer")
-        .label("Task prompt")
-        .placeholder("Ask anything…", p.text_secondary)
-        .h(52.)
-        .w_full()
-        .padding(12.)
-        .color(p.text)
-        .fill(p.card)
-        .radius(8.)
-        .on_edit(|s: &mut Workspace| &mut s.composer)
-        .on_submit(|s: &mut Workspace, _| s.create());
-    let mut compose = col()
-        .w_full()
-        .max_w(740.)
-        .padding(8.)
-        .gap(4.)
-        .fill(p.card)
-        .radius(12.)
-        .child(field);
-    if s.saved_alternative.is_some() {
-        compose = compose
-            .child(
-                text("Another client saved a different draft.")
-                    .role("alert")
-                    .color(p.text),
-            )
-            .child(
-                row()
-                    .gap(6.)
-                    .child(
-                        button("Use my draft", "draft-keep-local")
-                            .on_press(|s: &mut Workspace| s.resolve_draft(true)),
-                    )
-                    .child(
-                        button("Use saved draft", "draft-keep-saved")
-                            .on_press(|s: &mut Workspace| s.resolve_draft(false)),
-                    ),
-            );
-    }
-    if let Some(popup) = crate::composer::popup(s) {
-        compose = compose.child(popup);
-    }
-    let mut toolbar = row()
-        .w_full()
-        .center_y()
-        .gap(6.)
-        .child(s.permissions.mode_view(_cx))
-        .child(s.providers.chat_picker());
-    if s.current.is_none() {
-        toolbar = toolbar.child(
-            icons::control(
-                &rune_kit::glyphs::FOLDER_OPEN,
-                "Start in folder",
-                "start-in-folder",
-            )
-            .on_press(|s: &mut Workspace| {
-                s.projects_request(serde_json::json!({"action":"projects.start_in_folder"}))
-            }),
-        );
-    }
-    let toolbar = toolbar.child(el().grow(1.)).child(
-        icons::control(&icons::SEND, "Send", "send")
-            .fill(p.control_off)
-            .disabled(
-                !s.connected
-                    || s.busy
-                    || s.saved_alternative.is_some()
-                    || s.composer.text.trim().is_empty()
-                    || s.running(),
-            )
-            .on_press(Workspace::create),
-    );
-    let compose = compose.child(s.permissions.review_view(_cx)).child(toolbar);
+    let p = palette();
+    let compose = crate::composer::view(s, _cx);
     let mut body = col()
         .grow(1.)
         .shrink()
         .h_full()
-        .padding(18.)
-        .gap(16.)
+        .px(24.)
+        .py(12.)
+        .gap(12.)
         .fill(p.bg);
     if let Some(task) = &s.current {
         let mut messages = col().w_full().gap(10.);
@@ -410,7 +600,20 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             )
             .child(compose);
     } else {
-        body = body.center().child(brand::wordmark()).child(compose);
+        let draft = col()
+            .w_full()
+            .max_w(720.)
+            .gap(4.)
+            .child(compose)
+            .child(crate::composer::location(s));
+        body = if s.editor_layout {
+            body.child(el().grow(1.)).child(draft)
+        } else {
+            body.center()
+                .gap(24.)
+                .child(brand::wordmark(brand::Size::Display))
+                .child(draft)
+        };
     }
     if s.current.is_none() && !s.unread.is_empty() {
         let mut runs = col()
@@ -434,23 +637,16 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     }
     if s.running() {
         if let Some(run) = &s.run {
-            let id = run.id.clone();
-            body = body
-                .child(
-                    text(if run.state == "awaiting_approval" {
-                        "Waiting for your approval…".into()
-                    } else if run.text.is_empty() {
-                        "Working…".into()
-                    } else {
-                        run.text.clone()
-                    })
-                    .color(p.text_secondary),
-                )
-                .child(
-                    button("Stop", "stop-run").on_press(move |s: &mut Workspace| {
-                        s.request(code_one_protocol::tasks::Command::CancelRun { id: id.clone() })
-                    }),
-                );
+            body = body.child(
+                text(if run.state == "awaiting_approval" {
+                    "Waiting for your approval…".into()
+                } else if run.text.is_empty() {
+                    "Working…".into()
+                } else {
+                    run.text.clone()
+                })
+                .color(p.text_secondary),
+            );
         }
     } else if let Some(run) = &s.run
         && s.current.as_ref().is_some_and(|c| c.task.id == run.task)
@@ -470,7 +666,7 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
 
 fn usage_ring(s: &Workspace) -> El {
     use rune::{LineCap, Shape, canvas};
-    let p = tok::theme(true);
+    let p = palette();
     let left = s.providers.remaining();
     let path = |fraction: f32| {
         (0..=48)

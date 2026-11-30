@@ -1,6 +1,8 @@
 use super::{Workspace, shell::button};
+use crate::appearance::kit;
 use code_one_protocol::tasks::Command;
-use rune::{Cx, El, ScrollSpec, col, row, text, tok};
+use rune::{Cx, El, ScrollSpec, TextStyle, col, el, icon, row, text, text_input, tok};
+use rune_theme_opencode::icons as glyph;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
@@ -17,6 +19,9 @@ pub enum Page {
 impl Workspace {
     pub fn open_settings(&mut self, page: Page) {
         self.settings = Some(page);
+        self.settings_filter.clear();
+        self.settings_menu = false;
+        self.inbox_drawer = false;
         self.confirm_delete = None;
         self.management.set_project(
             self.current
@@ -51,28 +56,75 @@ impl Workspace {
     }
 }
 pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
-    let p = tok::theme(true);
-    let mut nav = col()
-        .w(186.)
-        .h_full()
-        .gap(6.)
-        .padding(12.)
-        .fill(p.card)
-        .child(button("Back", "back").on_press(|s: &mut Workspace| s.settings = None));
-    for (label, page) in [
-        ("General", Page::General),
-        ("Editor", Page::Editor),
-        ("Providers", Page::Connections),
-        ("Usage", Page::Usage),
-        ("Skills", Page::Skills),
-        ("Projects", Page::Projects),
-        ("Automations", Page::Automations),
-        ("Archived sessions", Page::Archive),
-        ("About", Page::About),
-    ] {
-        nav = nav
-            .child(button(label, label).on_press(move |s: &mut Workspace| s.open_settings(page)));
+    let p = crate::appearance::palette();
+    let page = s.settings.unwrap_or(Page::General);
+    let pages = [
+        ("Preferences", Page::General, &glyph::SLIDERS),
+        ("Editor", Page::Editor, &glyph::SLIDERS),
+        ("Archived sessions", Page::Archive, &glyph::ARCHIVE),
+        ("Providers", Page::Connections, &glyph::SERVER),
+        ("Usage", Page::Usage, &glyph::INFO),
+        ("Skills", Page::Skills, &glyph::CODE_LINES),
+        ("Projects", Page::Projects, &glyph::FOLDER),
+        ("Automations", Page::Automations, &glyph::TERMINAL),
+        ("About", Page::About, &glyph::INFO),
+    ];
+    let current = pages.iter().find(|(_, p, _)| *p == page).unwrap().0;
+    let back = nav_button("Back to app", "back", &glyph::ARROW_LEFT, false)
+        .on_press(|s: &mut Workspace| s.settings = None);
+    let search = row()
+        .w_full()
+        .h(28.)
+        .center_y()
+        .gap(8.)
+        .px(8.)
+        .child(icon(&glyph::MAGNIFYING_GLASS, 14.).color(kit().c.icon_faint))
+        .child(
+            text_input(&s.settings_filter, tok::type_::BODY)
+                .key("settings-search")
+                .label("Search settings")
+                .placeholder("Search", kit().c.text_faint)
+                .color(p.text)
+                .grow(1.)
+                .shrink()
+                .min_w(0.)
+                .on_edit(|s: &mut Workspace| &mut s.settings_filter),
+        );
+    let mut list = col().w_full().gap(4.);
+    let query = s.settings_filter.text.trim().to_lowercase();
+    let mut found = false;
+    for (label, destination, glyph) in pages {
+        if !label.to_lowercase().contains(&query)
+            && !(destination == Page::General && "general interface layout".contains(&query))
+        {
+            continue;
+        }
+        found = true;
+        list = list.child(
+            nav_button(label, label, glyph, page == destination)
+                .on_press(move |s: &mut Workspace| s.open_settings(destination)),
+        );
     }
+    if !found {
+        list = list.child(
+            text("No matching settings")
+                .padding(8.)
+                .color(p.text_secondary),
+        );
+    }
+    let nav = |list| {
+        col()
+            .w(204.)
+            .gap(16.)
+            .pt(50.)
+            .pl(24.)
+            .pr(8.)
+            .child(back)
+            .child(el().h(12.))
+            .child(search)
+            .child(list)
+            .scroll(ScrollSpec::default())
+    };
     let body = match s.settings {
         Some(Page::Editor) => s.editor.settings(cx),
         Some(Page::Skills) => s.management.view(cx),
@@ -95,22 +147,52 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             )
             .child(text("Built with Rune").color(p.text_secondary)),
         _ => col()
-            .gap(14.)
-            .padding(18.)
+            .gap(8.)
             .child(
-                text("Interface layout")
-                    .font(tok::type_::TITLE)
+                text("Preferences")
+                    .font(TextStyle::new(16., 600.).lh(20.))
                     .color(p.text),
             )
             .child(
-                button(
-                    if s.editor_layout { "Editor" } else { "Agent" },
-                    "setting-layout",
-                )
-                .on_press(|s: &mut Workspace| {
-                    s.editor_layout = !s.editor_layout;
-                    s.remember();
-                }),
+                text("Customize preferences and theme and default behavior")
+                    .color(p.text_secondary),
+            )
+            .child(el().h(20.))
+            .child(
+                text("General")
+                    .font(TextStyle::new(13., 530.).lh(20.))
+                    .color(p.text),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .padding(16.)
+                    .gap(10.)
+                    .radius(8.)
+                    .fill(kit().c.layer_01)
+                    .child(
+                        col()
+                            .grow(1.)
+                            .shrink()
+                            .min_w(0.)
+                            .gap(4.)
+                            .child(text("Interface layout").color(p.text))
+                            .child(
+                                text("Switch between the agent conversation and the file editor.")
+                                    .color(p.text_secondary),
+                            ),
+                    )
+                    .child(
+                        super::shell::ghost(
+                            if s.editor_layout { "Editor" } else { "Agent" },
+                            "setting-layout",
+                        )
+                        .on_press(|s: &mut Workspace| {
+                            s.editor_layout = !s.editor_layout;
+                            s.remember();
+                        }),
+                    ),
             ),
     };
     #[cfg(not(target_arch = "wasm32"))]
@@ -136,15 +218,84 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     } else {
         body
     };
+    let content = if s.compact_settings {
+        let mut compact = col().w_full().h_full().padding(12.).gap(8.).child(
+            row()
+                .w_full()
+                .center_y()
+                .child(
+                    nav_button("Back to app", "back", &glyph::ARROW_LEFT, false)
+                        .on_press(|s: &mut Workspace| s.settings = None),
+                )
+                .child(el().grow(1.))
+                .child(
+                    super::shell::ghost(current, "settings-menu")
+                        .on_press(|s: &mut Workspace| s.settings_menu = !s.settings_menu),
+                ),
+        );
+        if s.settings_menu {
+            compact = compact.child(list);
+        }
+        compact.child(col().grow(1.).min_h(0.).w_full().child(body))
+    } else {
+        row()
+            .w_full()
+            .h_full()
+            .px(16.)
+            .gap(28.)
+            .justify_center()
+            .child(nav(list))
+            .child(
+                col()
+                    .grow(1.)
+                    .min_w(0.)
+                    .shrink()
+                    .max_w(728.)
+                    .h_full()
+                    .pt(48.)
+                    .pr(12.)
+                    .child(body),
+            )
+    };
+    content.fill(p.bg).on_layout_tx(|s: &mut Workspace, r, tx| {
+        let compact = r[2] < 800.;
+        if s.compact_settings != compact {
+            s.compact_settings = compact;
+            s.settings_menu = false;
+        } else {
+            tx.live_only();
+        }
+    })
+}
+
+fn nav_button(label: &str, key: &str, glyph: &'static rune::Icon, selected: bool) -> El {
+    let c = &kit().c;
     row()
-        .w_full()
-        .h_full()
-        .fill(p.bg)
-        .child(nav)
-        .child(col().grow(1.).shrink().h_full().child(body))
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .h(28.)
+        .px(8.)
+        .gap(8.)
+        .center_y()
+        .radius(6.)
+        .hover(c.hover)
+        .press(c.pressed)
+        .fill(if selected {
+            c.pressed
+        } else {
+            rune::Color::TRANSPARENT
+        })
+        .child(icon(glyph, 14.).color(c.icon_muted))
+        .child(
+            text(label)
+                .font(TextStyle::new(13., if selected { 530. } else { 440. }).lh(16.))
+                .color(if selected { c.text_base } else { c.text_muted }),
+        )
 }
 fn archive(s: &Workspace) -> El {
-    let p = tok::theme(true);
+    let p = crate::appearance::palette();
     let mut list = col()
         .padding(16.)
         .w_full()

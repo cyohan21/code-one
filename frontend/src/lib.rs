@@ -1,3 +1,4 @@
+mod appearance;
 mod composer;
 mod editor;
 mod management;
@@ -22,6 +23,7 @@ use std::{
 };
 
 enum Event {
+    FileContext(composer::PickedText),
     #[cfg(not(target_arch = "wasm32"))]
     PreviewError(String),
     Connected(Result<Option<Reply>, String>),
@@ -35,6 +37,15 @@ pub struct Workspace {
     wake: Option<Waker>,
     tasks: Vec<Task>,
     inbox_offset: usize,
+    session_menu: Option<(String, rune::PointerPress)>,
+    rename_session: Option<String>,
+    session_name: TextEdit,
+    settings_filter: TextEdit,
+    settings_menu: bool,
+    compact_settings: bool,
+    inbox_hidden: bool,
+    narrow_window: bool,
+    inbox_drawer: bool,
     archived: Vec<Task>,
     settings: Option<settings::Page>,
     providers: providers::Providers,
@@ -47,6 +58,7 @@ pub struct Workspace {
     confirm_delete: Option<Option<String>>,
     current: Option<Conversation>,
     composer: TextEdit,
+    composer_options: composer::Suggestions,
     saved_alternative: Option<String>,
     pending_archive: Option<String>,
     draft_retry_at: f64,
@@ -216,6 +228,7 @@ impl Workspace {
     }
     fn handle(&mut self, msg: Event) {
         match msg {
+            Event::FileContext(file) => file.apply(self),
             #[cfg(not(target_arch = "wasm32"))]
             Event::PreviewError(msg) => self.status = msg,
             Event::Connected(Ok(initial)) => {
@@ -348,6 +361,21 @@ impl Workspace {
                         if matches!(cmd.as_ref(), Command::List { archived: true }) {
                             self.archived = list;
                         } else {
+                            if let Some((id, _)) = &self.session_menu
+                                && !list.iter().any(|t| &t.id == id)
+                            {
+                                self.session_menu = None;
+                            }
+                            if let Some(id) = &self.rename_session
+                                && !list.iter().any(|t| &t.id == id)
+                            {
+                                self.rename_session = None;
+                            }
+                            if let Some(current) = &mut self.current
+                                && let Some(task) = list.iter().find(|t| t.id == current.task.id)
+                            {
+                                current.task = task.clone();
+                            }
                             self.tasks = list;
                         }
                     }
@@ -429,6 +457,9 @@ impl Workspace {
                     }
                     Ok(Reply::Saved) => {
                         match cmd.as_ref() {
+                            Command::Organize { .. } => {
+                                self.request(Command::List { archived: false })
+                            }
                             Command::Archive { id } => {
                                 if self.current.as_ref().is_some_and(|c| c.task.id == *id) {
                                     self.close_task();
@@ -615,9 +646,11 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
 
 pub fn app() -> AppSpec<Workspace> {
     AppSpec {
+        fonts: appearance::FONTS,
+        families: ("Manrope, Inter", "OpenMono"),
         setup: Some(setup),
         poll: Some(poll),
-        ..AppSpec::new("Code: One", (1120., 760.), Workspace::default, shell::view)
+        ..AppSpec::new("Code: One", (1280., 800.), Workspace::default, shell::view)
     }
 }
 
@@ -653,6 +686,12 @@ pub fn run_desktop() {
         native::prefetch();
     }
     rune::App::new(app())
+        .titlebar(rune::Titlebar::new(44.))
+        .chrome(rune::Chrome {
+            full_size_content: true,
+            traffic_lights: Some((20., 25.)),
+            drag_regions: true,
+        })
         .tab_visits_controls(true)
         .on_close_request(|s, _| {
             if defer(s, false) {
