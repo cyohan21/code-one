@@ -48,6 +48,7 @@ pub struct Workspace {
     rename_session: Option<String>,
     session_name: TextEdit,
     settings_filter: TextEdit,
+    shortcuts: settings::shortcuts::Shortcuts,
     command_palette: Option<(TextEdit, usize)>,
     appearance: appearance_preferences::Preferences,
     settings_menu: bool,

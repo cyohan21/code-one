@@ -97,20 +97,19 @@ fn run(s: &mut Workspace, action: Action, tx: &mut Tx) {
 }
 
 pub(crate) fn shortcut(s: &mut Workspace, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if !event.mods.primary() || event.mods.alt {
-        return false;
+    use crate::settings::shortcuts::Global;
+    if s.settings == Some(Page::Shortcuts) && s.shortcuts.record(event) {
+        return true;
     }
-    if (!event.mods.shift && event.is_command('k')) || (event.mods.shift && event.is_command('p')) {
-        s.command_palette = Some((TextEdit::default(), 0));
-        tx.focus_when_shown("command-search", true);
-    } else if !event.mods.shift && event.is_command(',') {
-        s.open_settings(Page::General);
-    } else if !event.mods.shift && event.is_command('p') {
-        run(s, Action::Open, tx);
-    } else if !event.mods.shift && event.is_command('n') {
-        run(s, Action::New, tx);
-    } else {
-        return false;
+    match s.shortcuts.action(event) {
+        Some(Global::Palette) => {
+            s.command_palette = Some((TextEdit::default(), 0));
+            tx.focus_when_shown("command-search", true);
+        }
+        Some(Global::Settings) => s.open_settings(Page::General),
+        Some(Global::Open) => run(s, Action::Open, tx),
+        Some(Global::New) => run(s, Action::New, tx),
+        None => return false,
     }
     true
 }
