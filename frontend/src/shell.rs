@@ -420,14 +420,11 @@ fn settings_controls(s: &Workspace, compact: bool) -> El {
                 s.open_settings(crate::settings::Page::General);
             }
         });
+    let usage = s.providers.remaining().map(usage_ring);
     if compact {
-        controls
-            .children(s.providers.remaining().map(|_| usage_ring(s)))
-            .child(settings)
+        controls.children(usage).child(settings)
     } else {
-        controls
-            .child(settings)
-            .children(s.providers.remaining().map(|_| usage_ring(s)))
+        controls.child(settings).children(usage)
     }
 }
 
@@ -1082,6 +1079,10 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
 }
 
 pub(super) fn meter_ring(fraction: f32, color: rune::Color) -> El {
+    ring_with_track(fraction, color, palette().control_off)
+}
+
+fn ring_with_track(fraction: f32, color: rune::Color, track: rune::Color) -> El {
     use rune::{LineCap, Shape, canvas};
     let path = |fraction: f32| {
         (0..=48)
@@ -1091,29 +1092,24 @@ pub(super) fn meter_ring(fraction: f32, color: rune::Color) -> El {
             })
             .collect::<Vec<_>>()
     };
-    let mut ring =
-        Shape::new().stroke_with(path(1.), true, 2., LineCap::Round, palette().control_off);
+    let mut ring = Shape::new().stroke_with(path(1.), true, 2., LineCap::Round, track);
     if fraction > 0. {
         ring = ring.stroke_with(path(fraction.min(1.)), false, 2., LineCap::Round, color);
     }
     canvas(ring).size(20., 20.)
 }
-fn usage_ring(s: &Workspace) -> El {
-    let left = s.providers.remaining();
-    let color = if left.is_some_and(|n| n <= 10) {
+fn usage_ring(left: u8) -> El {
+    let c = &kit().c;
+    let color = if left <= 10 {
         rune::Color::p3(0.9, 0.27, 0.27)
     } else {
-        palette().text
+        c.icon_base
     };
-    let label = left
-        .map(|v| format!("Usage: {v}% remaining"))
-        .unwrap_or_else(|| "Usage: limits unavailable".into());
-    el().key("usage")
-        .role("button")
-        .label(label)
-        .focusable(true)
-        .size(30., 30.)
-        .center()
-        .child(meter_ring(left.unwrap_or(0) as f32 / 100., color))
+    tool_button(&format!("Usage: {left}% remaining"), "usage")
+        .hover_group()
+        .child(
+            ring_with_track(f32::from(left) / 100., color, c.icon_muted.alpha(0.55))
+                .group_opacity(0.72, 1.),
+        )
         .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::Usage))
 }
