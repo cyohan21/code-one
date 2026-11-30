@@ -10,6 +10,7 @@ crate-type = ["rlib", "cdylib"]
 [dependencies]
 rune.workspace = true
 code-one-protocol.workspace = true
+uuid = { version = "1", features = ["v4", "js"] }
 serde_json.workspace = true
 
 [lints]

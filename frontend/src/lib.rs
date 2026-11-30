@@ -1,70 +1,174 @@
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
+mod shell;
 #[cfg(target_arch = "wasm32")]
 mod web;
-use rune::{AppSpec, Cx, El, col, text, tok};
-use std::sync::mpsc::{self, Receiver};
 
+use code_one_protocol::tasks::{Command, Conversation, Reply, Task};
+use rune::{AppSpec, TextEdit, Tx, Waker};
+use std::{
+    collections::VecDeque,
+    sync::mpsc::{self, Receiver, Sender},
+    time::Duration,
+};
+
+enum Event {
+    Connected(Result<(), String>),
+    Reply(Box<Command>, Result<Reply, String>),
+}
 #[derive(Default)]
 pub struct Workspace {
     status: String,
-    handshake: Option<Receiver<String>>,
+    sender: Option<Sender<Event>>,
+    inbox: Option<Receiver<Event>>,
+    wake: Option<Waker>,
+    tasks: Vec<Task>,
+    current: Option<Conversation>,
+    composer: TextEdit,
+    editor_layout: bool,
+    queue: VecDeque<Command>,
+    busy: bool,
+    connected: bool,
 }
-fn setup(s: &mut Workspace, wake: rune::Waker) {
-    let (reply, receive) = mpsc::channel();
-    s.handshake = Some(receive);
+impl Workspace {
+    fn request(&mut self, cmd: Command) {
+        self.queue.push_back(cmd);
+        self.dispatch();
+    }
+    fn dispatch(&mut self) {
+        if self.busy || !self.connected {
+            return;
+        }
+        let (Some(tx), Some(wake)) = (self.sender.clone(), self.wake.clone()) else {
+            return;
+        };
+        let Some(cmd) = self.queue.pop_front() else {
+            return;
+        };
+        self.busy = true;
+        #[cfg(not(target_arch = "wasm32"))]
+        std::thread::spawn(move || {
+            let reply = native::command(&cmd).map_err(|e| e.to_string());
+            let _ = tx.send(Event::Reply(Box::new(cmd), reply));
+            wake();
+        });
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(async move {
+            let reply = web::command(&cmd).await;
+            let _ = tx.send(Event::Reply(Box::new(cmd), reply));
+            wake();
+        });
+    }
+    fn create(&mut self) {
+        if !self.connected
+            || self.busy
+            || self.composer.text.trim().is_empty()
+            || self.current.is_some()
+        {
+            return;
+        }
+        self.request(Command::Create {
+            id: uuid::Uuid::new_v4().to_string(),
+            prompt: self.composer.text.clone(),
+        });
+    }
+    fn save_draft(&mut self) {
+        let Some(task) = self.current.as_ref() else {
+            return;
+        };
+        if self.busy || task.draft == self.composer.text {
+            return;
+        }
+        self.request(Command::Draft {
+            id: task.task.id.clone(),
+            previous: task.draft.clone(),
+            text: self.composer.text.clone(),
+        });
+    }
+    fn new_task(&mut self) {
+        self.save_draft();
+        self.current = None;
+        self.composer.clear();
+    }
+    fn handle(&mut self, msg: Event) {
+        match msg {
+            Event::Connected(Ok(())) => {
+                self.connected = true;
+                self.status.clear();
+                self.request(Command::List { archived: false });
+            }
+            Event::Connected(Err(e)) => self.status = e,
+            Event::Reply(cmd, reply) => {
+                self.busy = false;
+                match reply {
+                    Ok(Reply::Tasks(list)) => self.tasks = list,
+                    Ok(Reply::Conversation(conversation)) => {
+                        if matches!(cmd.as_ref(), Command::Create { .. })
+                            && !self.tasks.iter().any(|t| t.id == conversation.task.id)
+                        {
+                            self.tasks.insert(0, conversation.task.clone());
+                        }
+                        self.composer = TextEdit::new(&conversation.draft);
+                        self.current = Some(conversation);
+                    }
+                    Ok(Reply::Saved) => {
+                        if let Command::Draft { id, text, .. } = *cmd
+                            && let Some(task) = self.current.as_mut()
+                            && task.task.id == id
+                        {
+                            task.draft = text;
+                        }
+                    }
+                    Err(e) => self.status = e,
+                }
+                self.dispatch();
+            }
+        }
+    }
+}
+
+fn setup(s: &mut Workspace, wake: Waker) {
+    let (tx, rx) = mpsc::channel();
+    s.inbox = Some(rx);
+    s.sender = Some(tx.clone());
+    s.wake = Some(wake.clone());
     s.status = "Connecting…".into();
     #[cfg(not(target_arch = "wasm32"))]
     std::thread::spawn(move || {
-        let result = native::connect()
-            .map(|_| "Connected".to_string())
-            .unwrap_or_else(|e| e.to_string());
-        let _ = reply.send(result);
+        let result = native::connect().map(|_| ()).map_err(|e| e.to_string());
+        let _ = tx.send(Event::Connected(result));
         wake();
     });
     #[cfg(target_arch = "wasm32")]
     wasm_bindgen_futures::spawn_local(async move {
-        let result = web::connect()
-            .await
-            .map(|_| "Connected".to_string())
-            .unwrap_or_else(|error| error);
-        let _ = reply.send(result);
+        let _ = tx.send(Event::Connected(web::connect().await));
         wake();
     });
 }
 
-fn view(s: &Workspace, _: &mut Cx<Workspace>) -> El {
-    let palette = tok::theme(true);
-    col()
-        .w_full()
-        .h_full()
-        .center()
-        .gap(12.)
-        .fill(palette.bg)
-        .child(
-            text("Code: One")
-                .font(tok::type_::TITLE)
-                .color(palette.text),
-        )
-        .child(
-            text(s.status.clone())
-                .font(tok::type_::BODY)
-                .color(palette.text_secondary),
-        )
+fn poll(s: &mut Workspace, _: f64, tx: &mut Tx) -> bool {
+    let mut changed = false;
+    while let Some(event) = s.inbox.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        s.handle(event);
+        changed = true;
+    }
+    if s.current
+        .as_ref()
+        .is_some_and(|task| task.draft != s.composer.text)
+        && s.status.is_empty()
+    {
+        s.save_draft();
+        if s.busy {
+            tx.wake_after(Duration::from_millis(250));
+        }
+    }
+    changed
 }
 
 pub fn app() -> AppSpec<Workspace> {
     AppSpec {
         setup: Some(setup),
-        poll: Some(|s, _, _| {
-            if let Some(status) = s.handshake.as_ref().and_then(|rx| rx.try_recv().ok()) {
-                s.status = status;
-                s.handshake = None;
-                true
-            } else {
-                false
-            }
-        }),
-        ..AppSpec::new("Code: One", (1120., 760.), Workspace::default, view)
+        poll: Some(poll),
+        ..AppSpec::new("Code: One", (1120., 760.), Workspace::default, shell::view)
     }
 }

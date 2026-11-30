@@ -48,3 +48,22 @@ pub async fn connect() -> Result<(), String> {
 pub fn start() {
     rune::run(super::app());
 }
+
+pub async fn command(
+    cmd: &code_one_protocol::tasks::Command,
+) -> Result<code_one_protocol::tasks::Reply, String> {
+    let response = Request::post(code_one_protocol::tasks::COMMAND)
+        .header("Authorization", &format!("Bearer {}", token()?))
+        .json(cmd)
+        .map_err(|e| e.to_string())?
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !response.ok() {
+        return Err(response
+            .text()
+            .await
+            .unwrap_or_else(|_| "Request failed".into()));
+    }
+    response.json().await.map_err(|e| e.to_string())
+}

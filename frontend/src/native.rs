@@ -54,3 +54,25 @@ pub fn connect() -> Result<String> {
     }
     Ok(handshake.instance)
 }
+
+pub fn command(cmd: &code_one_protocol::tasks::Command) -> Result<code_one_protocol::tasks::Reply> {
+    let connection: Connection = serde_json::from_reader(fs::File::open(
+        code_one_protocol::profile()?.join("connection.json"),
+    )?)?;
+    let mut response = ureq::post(format!(
+        "{}{}",
+        connection.origin(),
+        code_one_protocol::tasks::COMMAND
+    ))
+    .config()
+    .timeout_global(Some(Duration::from_secs(45)))
+    .max_redirects(0)
+    .http_status_as_error(false)
+    .build()
+    .header("Authorization", format!("Bearer {}", connection.token))
+    .send_json(cmd)?;
+    if !response.status().is_success() {
+        return Err(response.body_mut().read_to_string()?.into());
+    }
+    Ok(response.body_mut().read_json()?)
+}
