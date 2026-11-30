@@ -204,6 +204,15 @@ impl Store {
                 Ok(Reply::Saved)
             }
             Command::DeleteArchived { id } => {
+                let mut jobs=db.prepare("SELECT r.id FROM agent_run r JOIN task t ON t.id=r.task_id WHERE t.archived=1 AND (?1 IS NULL OR t.id=?1) AND r.state IN ('running','awaiting_approval')").map_err(db_error)?;
+                let jobs = jobs
+                    .query_map([&id], |r| r.get::<_, String>(0))
+                    .map_err(db_error)?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .map_err(db_error)?;
+                for job in jobs {
+                    self.2.cancel(&job);
+                }
                 let mut q = db
                     .prepare("SELECT id FROM task WHERE archived=1 AND (?1 IS NULL OR id=?1)")
                     .map_err(db_error)?;
