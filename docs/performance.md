@@ -51,6 +51,12 @@ On November 30, the reference service and rebuilt service each loaded 4,800 synt
 | Backend | 400.8 MiB | 9.9 MiB | 239 | 2 |
 | Frontend | 158.3 MiB | 89.4 MiB | 22 | 22 |
 
-The same idle workload on the final macOS package measured 747.5 MiB backend and 193.8 MiB frontend for the reference, against 17.4 MiB backend and 107.0 MiB frontend for Code: One. That is **941.3 MiB versus 124.4 MiB combined** in this observation. Interrupt wakeups were 217 and 22 for the reference, and 1 and 176 for the rebuild. The rebuilt frontend woke more often in this run. Combined counts were 239 and 177, with zero package-idle wakeups for every process. These are individual 15-second observations on a shared workstation.
+The same idle workload on the earlier packaged macOS build measured 747.5 MiB backend and 193.8 MiB frontend for the reference, against 17.4 MiB backend and 107.0 MiB frontend for Code: One. That is **941.3 MiB versus 124.4 MiB combined** in this observation. Interrupt wakeups were 217 and 22 for the reference, and 1 and 176 for the rebuild. The rebuilt frontend woke more often in this run. Combined counts were 239 and 177, with zero package-idle wakeups for every process. These are individual 15-second observations on a shared workstation.
 
 A separate 10,000-message chat mixed Markdown, Rust code blocks and plain user questions. Rendering the entire 60-message page while typing cost 3.18 ms p95 of frame CPU. Rendering only the rows around the viewport reduced the same replay to 0.94 ms p95. All 198 measured frames after startup completed below 16.67 ms. Paging backward and forward preserved the unsent draft and the expected message boundary.
+
+## Matched package at `8cfacbf`
+
+Across 30 alternating measured launches of the two packaged native apps, input-ready p95 was 134.759 ms for the reference and 112.239 ms for the rebuild (16.7% faster). First frame p95 was 109.175 ms and 88.687 ms (18.8% faster). The target is a 20% reduction. Input-ready medians were 106.4 and 94.9 ms. The optimized browser module was 14,111,554 bytes, or 5,480,453 bytes with gzip.
+
+On the same matched idle workload described above, the reference backend and frontend used 720.7 and 187.7 MiB. The rebuilt processes used 19.0 and 102.8 MiB. The combined totals were 908.4 and 121.8 MiB. The 15-second sample recorded 259 combined interrupt wakeups for the reference and 74 for the rebuild, with zero and one package-idle wakeups respectively.

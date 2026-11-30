@@ -229,6 +229,8 @@ pub enum Reply {
     Activity {
         id: String,
         text: String,
+        #[serde(default)]
+        details: Option<crate::response_usage::RunDetails>,
     },
     Home {
         skills: Vec<String>,

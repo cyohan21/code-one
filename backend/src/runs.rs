@@ -21,6 +21,7 @@ pub fn init(db: &Connection) -> rusqlite::Result<()> {
         id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
         state TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT '',
         model TEXT, submitted TEXT, created INTEGER NOT NULL DEFAULT (unixepoch()));
+        CREATE INDEX IF NOT EXISTS agent_run_task ON agent_run(task_id);
         CREATE INDEX IF NOT EXISTS agent_run_waiting ON agent_run(task_id) WHERE state='awaiting_approval';
         CREATE UNIQUE INDEX IF NOT EXISTS agent_run_active ON agent_run(task_id) WHERE state='running';
         CREATE TABLE IF NOT EXISTS run_connection(id TEXT PRIMARY KEY REFERENCES agent_run(id) ON DELETE CASCADE,provider TEXT NOT NULL,host TEXT);
@@ -34,11 +35,30 @@ pub fn init(db: &Connection) -> rusqlite::Result<()> {
     if !db.column_exists(None, "agent_run", "revision")? {
         db.execute_batch("ALTER TABLE agent_run ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")?;
     }
+    if !db.column_exists(None, "agent_run", "response_usage")? {
+        db.execute_batch("ALTER TABLE agent_run ADD COLUMN response_usage TEXT")?;
+    }
     init_tool_transcript(db)?;
     db.execute_batch(
         "CREATE TRIGGER IF NOT EXISTS run_revision AFTER UPDATE OF state,body,error ON agent_run
         BEGIN UPDATE agent_run SET revision=revision+1 WHERE id=NEW.id; END;",
     )
+}
+
+/// Latest run selection plus its most recent completed provider response, including tool continuations.
+pub(crate) fn details(
+    db: &Connection,
+    task: &str,
+) -> rusqlite::Result<Option<code_one_protocol::response_usage::RunDetails>> {
+    db.query_row(
+       "SELECT c.provider,a.model,a.response_usage FROM agent_run a LEFT JOIN run_connection c ON c.id=a.id
+       WHERE a.task_id=?1 ORDER BY a.rowid DESC LIMIT 1", [task], |row| {
+           let receipt: Option<String> = row.get(2)?;
+           Ok(code_one_protocol::response_usage::RunDetails {
+               provider: row.get(0)?, selected_model: row.get(1)?,
+               response: receipt.as_deref().map(serde_json::from_str).transpose().map_err(|e|rusqlite::Error::FromSqlConversionFailure(2,rusqlite::types::Type::Text,Box::new(e)))?,
+           })
+       }).optional()
 }
 
 /// A terminal review and its task transcript entry commit together. A restart may
@@ -373,7 +393,7 @@ impl Jobs {
                     Some(_) => Err("The original provider account could not be verified. The tool result is saved in this task. Select an account and send a message to continue.".into())
                 }
             };
-            let result = provider::stream_bound(
+            let result = provider::stream_metered(
                 &which,
                 model.as_deref(),
                 host.as_deref(),
@@ -383,8 +403,12 @@ impl Jobs {
                 collect,
             );
             if let Ok(mut db) = store.lock() {
+                let receipt = result
+                    .as_ref()
+                    .ok()
+                    .and_then(|usage| serde_json::to_string(usage).ok());
                 let (state, error) = match result {
-                    Ok(()) if !cancel.load(Ordering::Acquire) => {
+                    Ok(_) if !cancel.load(Ordering::Acquire) => {
                         let body = db
                             .query_row("SELECT body FROM agent_run WHERE id=?1", [&id], |r| {
                                 r.get::<_, String>(0)
@@ -400,7 +424,7 @@ impl Jobs {
                     _ => ("cancelled", String::new()),
                 };
                 if let Ok(tx) = db.transaction() {
-                    let wrote=tx.execute("UPDATE agent_run SET state=?2,error=?3,body=CASE WHEN ?2='awaiting_approval' THEN '' ELSE body END WHERE id=?1 AND state='running'",params![id,state,error]);
+                    let wrote=tx.execute("UPDATE agent_run SET state=?2,error=?3,response_usage=COALESCE(?4,response_usage),body=CASE WHEN ?2='awaiting_approval' THEN '' ELSE body END WHERE id=?1 AND state='running'",params![id,state,error,receipt]);
                     if wrote==Ok(1) && (state!="completed" || tx.execute("INSERT INTO message(task_id,role,body) SELECT ?2,'assistant',body FROM agent_run WHERE id=?1",params![id,task]).is_ok()){let _=tx.commit();}
                 }
                 let _ = crate::activity::sync(&db, &logs, &task);

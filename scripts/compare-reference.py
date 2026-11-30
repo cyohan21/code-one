@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import tempfile
 
@@ -19,7 +20,11 @@ def render(binary, args, env, directory, screen, theme, action):
         "--snap", frame.with_suffix(".png"), "--tree", frame.with_suffix(".json"),
     ], env=env, capture_output=True, check=True, timeout=45)
     tree = json.loads(frame.with_suffix(".json").read_text())
-    return {item["key"]: item for item in tree["elements"] if item.get("key")}
+    elements = {}
+    for item in tree["elements"]:
+        if item.get("key"):
+            elements.setdefault(item["key"], item)
+    return elements
 
 
 def compare(reference, candidate, pairs):
@@ -49,11 +54,29 @@ EDITOR = [
 ]
 
 
+def seed_reference_chat(fixture, profile):
+    session_id = "ses_fx0004aaaaaaaaaaaaaaaaaa"
+    data = json.loads(fixture.read_text())
+    session = next(s for s in data["sessions"] if s["id"] == session_id)
+    project = next(p for p in data["projects"] if p["id"] == session["projectID"])
+    with sqlite3.connect(profile / "code-one.sqlite") as db:
+        db.execute("INSERT INTO task(id,title) VALUES(?,?)", (session_id, session["title"]))
+        db.execute("INSERT INTO local_project VALUES(?,?)", (project["id"], project.get("name") or Path(project["canonical"]).name))
+        db.execute("INSERT INTO task_project VALUES(?,?)", (session_id, project["id"]))
+        for msg in data["messages"][session_id]:
+            body = msg.get("text") or "".join(
+                part["text"] for part in msg["content"] if part["type"] == "text")
+            db.execute("INSERT INTO message(task_id,role,body) VALUES(?,?,?)",
+                       (session_id, msg["type"], body))
+    return session_id
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path, help="Customized opencode-desktop binary")
     parser.add_argument("rebuild", type=Path, help="code-one-frontend next to code-one-backend")
     parser.add_argument("--output", type=Path, default=Path("target/parity"))
+    parser.add_argument("--fixture", type=Path, help="Reference desktop fixture.json for the paired conversation")
     args = parser.parse_args()
     reference, rebuild = args.reference.resolve(), args.rebuild.resolve()
     with tempfile.TemporaryDirectory(prefix="code-one-reference-") as scratch:
@@ -73,6 +96,19 @@ def main():
                 b = render(rebuild, [], env, args.output / "rebuild", "home", theme, None)
                 compare(a, b, HOME)
                 print(f"{theme} home matched six reference bounds and both surface fills.", flush=True)
+            if args.fixture:
+                session = seed_reference_chat(args.fixture, root)
+                for theme in ("dark", "light"):
+                    a = render(reference, ["--code-one-preview"], env, args.output / "reference",
+                               "session", theme, "ib-" + session)
+                    b = render(rebuild, [], env, args.output / "rebuild",
+                               "session", theme, "task-" + session)
+                    compare(a, b, [("location-project", "location-project"), ("header-more", "session-menu-trigger"),
+                                   ("bubble", "user-bubble"), ("b0", "b0"), ("composer", "prompt-form")])
+                    print(f"{theme} conversation matched project, menu, messages and composer.", flush=True)
+                # The empty Editor comparison begins on a new task in both apps.
+                with sqlite3.connect(root / "code-one.sqlite") as db:
+                    db.execute("UPDATE app_view SET selected=NULL, editor=0 WHERE slot=1")
             for screen, old_key, new_key in [("settings", "titlebar-settings", "settings"),
                                              ("editor", "switch-task-layout", "layout")]:
                 a = render(reference, ["--code-one-preview"], env, args.output / "reference", screen, "dark", old_key)

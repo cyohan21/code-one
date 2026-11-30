@@ -12,16 +12,27 @@ The replacement uses an independent profile. Live cutover requires distribution,
 | Editor and notebooks | Exercised save/conflict, grouped undo, syntax-colored large-file tail, file icons, Markdown, cell execution, shared-kernel output, JupyterLab handoff, exports, persistent clean tabs, dirty-close protection and PTY. After force-killing the client, recovered a 1 MiB source file and a notebook edit, reviewed an external modification, then verified save and discard against disk. Only completed checkpoints are durable. | Bash and Python shared-kernel journeys passed. JupyterLab reused the Bash kernel and its save triggered the expected editor conflict. Physical keyboard/display timing, widgets and additional kernels remain open. [Notebook evidence](notebook-kernel-qualification.md) |
 | Migration | Rehearsed using copies of both old preview databases. Service dry-run and import agreed on 118 added records, repeat import added zero. Desktop added two records, then zero. Raw payloads remained in the archive for 31 messages without display text in that rehearsal. Two legacy activity files matched imported sessions, contributing two entries. Three more files lacked a verified session match and remain in the source. The final snapshot contained ten tasks and zero scheduled jobs. Tested deletion followed by reimport. | Reconcile live counts and manual/scheduled state immediately before any cutover. See [migration coverage](../backend/src/migration/REPORT.md). |
 | Linux and Windows | Linux X11 and Wayland rendered the packaged x86_64 desktop in a Debian VM, including editing, PTY and folder selection. The Windows PE rendered and accepted input under Wine 11. Wine passed revisioned existing-file saves, native command consent and child-process cleanup. [Distribution checks](native-distribution.md) | Native Windows hardware, Explorer Recycle Bin and restore, physical Linux GPUs, and installer qualification. Wine returned E_NOTIMPL for recycling and preserved the original file. |
-| Performance | Warm startup improved and the release editor stayed below 16.67 ms of frame CPU on the measured edit workload. | The 8,192-column native editor case improved 23.3%. Final warm input-ready p95 improved 15.8%. Short-line editing and warm startup remain below the target. Physical key-to-photon latency remains unmeasured. See [performance measurements](performance.md). |
+| Performance | Warm startup improved and the release editor stayed below 16.67 ms of frame CPU on the measured edit workload. | The 8,192-column native editor case improved 23.3%. At `c741f73`, warm input-ready p95 improved 15.8%. Short-line editing and warm startup remain below the target. Physical key-to-photon latency remains unmeasured. See [performance measurements](performance.md). |
 
 The RustSec advisory database at commit `8cfccd2c20916f01964332b40623bc7cb8e1f211` reported zero known vulnerabilities in the audited workspace lockfile on November 30, 2026. It flagged five unmaintained packages (`chrono`, `chrono-tz`, `zbus_names`, `zvariant`, `zvariant_derive`). The check used the packaged revision’s lockfile. Source review separately exercised host/origin authentication, manual-mode tool denial, stale file revisions, proposal approval and private session deletion.
 
-The final Linux tarball and Windows ZIP each include all 21 browser resources. Freshly extracted packages launched outside the installation directory, served the authenticated v2 API, and opened Terminal via keyboard. Debian also launched Chromium from Settings and served all three Inter fonts. Windows rendered typed text under Wine. Both archives were checked against the release binaries, web assets and notices.
+The Linux tarball and Windows ZIP at `c741f73` each included all 21 browser resources. Freshly extracted packages launched outside the installation directory, served the authenticated v2 API, and opened Terminal via keyboard. Debian also launched Chromium from Settings and served all three Inter fonts. Windows rendered typed text under Wine. Both archives were checked against the release binaries, web assets and notices.
 
 | Archive | SHA-256 |
 | --- | --- |
 | `code-one-linux-x86_64.tar.gz` | `4729751004e5bcb4d207c4e6c8061451d05ee02c97bf82a3ee943056e1f2b6a1` |
 | `code-one-windows-x86_64-dev.zip` | `e56208690afea85eb98e14239aa34bda1583e14b0d8750ede9245600a02c1caf` |
+
+## Packaged checkpoint at `8cfacbf`
+
+The macOS bundle passed strict ad-hoc signature verification, launched through LaunchServices, and served its authenticated backend and optimized preview. Chromium, Firefox and WebKit exercised the release web build. The Linux and Windows archives contained matching copies of all 21 preview assets and the notices. Both extracted apps reached input-ready, authenticated to protocol v3, opened a session, exported its history and recalled a submitted prompt. Debian also opened the selected file in Mousepad, selected it in Thunar, exported the full activity text and navigated via the command palette. Wine 11 accepted desktop input, although its host title bar covered part of the app header. Physical Windows, Developer ID signing and notarization remain outstanding.
+
+| Portable archive at this revision | SHA-256 |
+| --- | --- |
+| Linux x86-64 | `ac2b45792af20a2b88968fde7aecca37f8852c379063e55db212f5b6425aaf8a` |
+| Windows x86-64 | `7a2fb38ca5ea1a63a375391da77ceb5057ad45db002c0d32ccd60859f80100ce` |
+
+A subsequent macOS package with the updated transcript and line index passed LaunchServices startup, strict ad-hoc signature verification and a copied-profile rollback to the previous bundle. The repeated imports added zero records after 118 service and two desktop records. After exercising Archive in the upgraded copy, restoring the cold backup reproduced the earlier inbox and the exact prelaunch backup bytes.
 
 ## Later platform journeys
 

@@ -5,6 +5,7 @@ use super::{
     account,
     rpc::{Error, Rpc},
 };
+use code_one_protocol::response_usage::ResponseUsage;
 use serde_json::json;
 use std::{
     fs,
@@ -58,6 +59,7 @@ impl Drop for Scratch {
 struct SampleThread {
     rpc: Rpc,
     id: String,
+    model: Option<String>,
     _scratch: Scratch,
 }
 impl SampleThread {
@@ -87,6 +89,7 @@ impl SampleThread {
         Ok(Self {
             rpc,
             id,
+            model: super::receipt::model(&created["model"]),
             _scratch: scratch,
         })
     }
@@ -131,7 +134,7 @@ impl SampleThread {
         (prompt, pictures): (&str, &[code_one_protocol::images::Picture]),
         cancel: &AtomicBool,
         bind: impl FnOnce(Option<String>) -> Result<(), String>,
-    ) -> Result<String, Error> {
+    ) -> Result<(String, ResponseUsage), Error> {
         let turn = self.seed(cancel)?;
         let owner = account(&mut self.rpc, cancel)?;
         let user = owner["userId"]
@@ -170,10 +173,12 @@ impl SampleThread {
             if reply.get("error").is_some() {
                 return Err("Codex could not complete the tool-free sample. Check the selected model, connection and plan limits.".into());
             }
+            let mut usage = super::receipt::sample(&reply["result"]);
+            usage.model = self.model.clone();
             return reply["result"]["text"]
                 .as_str()
                 .filter(|s| !s.trim().is_empty())
-                .map(str::to_owned)
+                .map(|s| (s.to_owned(), usage))
                 .ok_or("Codex returned no text for this tool-free request.".into());
         }
     }
@@ -196,7 +201,7 @@ pub fn stream(
     cancel: &AtomicBool,
     on_text: impl FnMut(&str),
 ) -> Result<(), ChatError> {
-    stream_bound((prompt, &[]), model, cancel, |_| Ok(()), on_text)
+    stream_bound((prompt, &[]), model, cancel, |_| Ok(()), on_text).map(|_| ())
 }
 
 pub(super) fn stream_bound(
@@ -205,7 +210,7 @@ pub(super) fn stream_bound(
     cancel: &AtomicBool,
     bind: impl FnOnce(Option<String>) -> Result<(), String>,
     mut on_text: impl FnMut(&str),
-) -> Result<(), ChatError> {
+) -> Result<ResponseUsage, ChatError> {
     if input.0.trim().is_empty() || input.0.len() > 512 * 1024 {
         return Err(ChatError::Unavailable(
             "Send between 1 byte and 512 KiB of conversation text.".into(),
@@ -215,10 +220,10 @@ pub(super) fn stream_bound(
         return Err(ChatError::Cancelled);
     }
     let mut thread = SampleThread::start(model, cancel)?;
-    let reply = thread.sample(input, cancel, bind)?;
+    let (reply, usage) = thread.sample(input, cancel, bind)?;
     if cancel.load(Ordering::Acquire) {
         return Err(ChatError::Cancelled);
     }
     on_text(&reply);
-    Ok(())
+    Ok(usage)
 }

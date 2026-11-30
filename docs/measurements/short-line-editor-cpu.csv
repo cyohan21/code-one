@@ -1,0 +1,35 @@
+build,workload,pass,stage,samples,median_ms,p95_ms
+base,ascii,1,dirty and index,171,0.332500,0.489417
+base,ascii,1,edit through field construction,171,0.494375,0.789292
+base,tabbed,1,dirty and index,171,0.374000,0.404792
+base,tabbed,1,edit through field construction,171,0.524375,0.583167
+base,unicode,1,dirty and index,171,0.288041,0.311042
+base,unicode,1,edit through field construction,171,0.433750,0.498417
+base,ascii,2,dirty and index,171,0.282417,0.301291
+base,ascii,2,edit through field construction,171,0.431166,0.471959
+base,tabbed,2,dirty and index,171,0.376125,0.403875
+base,tabbed,2,edit through field construction,171,0.524416,0.570333
+base,unicode,2,dirty and index,171,0.287833,0.312125
+base,unicode,2,edit through field construction,171,0.433292,0.469375
+indexed,ascii,1,dirty and index,171,0.211458,0.305041
+indexed,ascii,1,edit through field construction,171,0.387583,0.660583
+indexed,tabbed,1,dirty and index,171,0.323042,0.413875
+indexed,tabbed,1,edit through field construction,171,0.496917,0.665125
+indexed,unicode,1,dirty and index,171,0.173625,0.183458
+indexed,unicode,1,edit through field construction,171,0.315958,0.355834
+indexed,ascii,2,dirty and index,171,0.174000,0.187959
+indexed,ascii,2,edit through field construction,171,0.323042,0.373375
+indexed,tabbed,2,dirty and index,171,0.299792,0.323125
+indexed,tabbed,2,edit through field construction,171,0.442833,0.504083
+indexed,unicode,2,dirty and index,171,0.169542,0.181625
+indexed,unicode,2,edit through field construction,171,0.316333,0.365417
+base,ascii,a,offscreen edit frame,42,8.897626,10.366042
+base,ascii,b,offscreen edit frame,42,3.963355,9.316958
+base,unicode,a,offscreen edit frame,42,4.718667,10.110000
+base,unicode,b,offscreen edit frame,42,6.940104,9.282542
+indexed,ascii,a,offscreen edit frame,42,6.833813,10.157875
+indexed,ascii,b,offscreen edit frame,42,3.496166,4.405667
+indexed,unicode,a,offscreen edit frame,42,3.217791,3.988708
+indexed,unicode,b,offscreen edit frame,42,3.536479,6.665084
+reference,ascii,a,offscreen edit frame,42,4.981,9.113
+reference,unicode,a,offscreen edit frame,42,4.484,6.516

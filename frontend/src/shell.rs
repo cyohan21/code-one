@@ -451,7 +451,7 @@ fn inbox(s: &Workspace) -> El {
                 })
                 .hover(c.hover)
                 .on_secondary_press(move |s: &mut Workspace, point, _| {
-                    s.session_menu = Some((menu_id.clone(), point))
+                    s.session_menu = Some((menu_id.clone(), Some(point)))
                 })
                 .child(
                     inbox_card(&item.title, project, &format!("task-{id}"), false)
@@ -503,7 +503,7 @@ fn inbox(s: &Workspace) -> El {
     inbox
 }
 
-pub(super) fn inbox_card(title: &str, project: &str, key: &str, selected: bool) -> El {
+fn project_badge(project: &str) -> El {
     let c = &kit().c;
     let initial = project
         .chars()
@@ -511,8 +511,7 @@ pub(super) fn inbox_card(title: &str, project: &str, key: &str, selected: bool) 
         .unwrap_or('·')
         .to_uppercase()
         .to_string();
-    let badge = el()
-        .size(16., 16.)
+    el().size(16., 16.)
         .radius(4.)
         .center()
         .fill(c.layer_03)
@@ -520,7 +519,11 @@ pub(super) fn inbox_card(title: &str, project: &str, key: &str, selected: bool) 
             text(initial)
                 .font(TextStyle::new(10., 500.))
                 .color(c.text_base),
-        );
+        )
+}
+
+pub(super) fn inbox_card(title: &str, project: &str, key: &str, selected: bool) -> El {
+    let c = &kit().c;
     row()
         .key(key)
         .role("button")
@@ -538,7 +541,7 @@ pub(super) fn inbox_card(title: &str, project: &str, key: &str, selected: bool) 
         } else {
             rune::Color::TRANSPARENT
         })
-        .child(badge)
+        .child(project_badge(project))
         .child(
             col()
                 .grow(1.)
@@ -560,37 +563,75 @@ pub(super) fn inbox_card(title: &str, project: &str, key: &str, selected: bool) 
         )
 }
 
+fn reply_markdown(source: &str, streaming: bool) -> El {
+    let k = kit();
+    let style = rune_kit::MarkdownStyle::from_kit(k)
+        .inline_code_font(1., 530.)
+        .inline_code_pad(4.)
+        .list(32., 8.)
+        .list_markers_outside(true)
+        .list_nested_indent(16., 28.);
+    rune_kit::Markdown::new(source)
+        .style(style)
+        .selectable(true)
+        .streaming(streaming)
+        .scroll_wide(true)
+        .wrap_anywhere(true)
+        .tasks_read_only()
+        .on_link_tx(|s: &mut Workspace, url: &str, tx| {
+            if (url.starts_with("https://") || url.starts_with("http://"))
+                && let Err(error) = tx.open_url(url)
+            {
+                s.status = error.to_string();
+            }
+        })
+        .build(k)
+}
+
 fn conversation_message(role: &str, source: &str) -> El {
     let p = palette();
     match role {
-        "user" => row().w_full().justify_end().child(
-            text(source.to_owned())
-                .role("note")
-                .label("Your message")
-                .selectable(true)
-                .shrink()
-                .min_w(0.)
-                .max_w(688.)
-                .px(12.)
-                .py(8.)
-                .radius(10.)
-                .fill(kit().c.layer_02)
-                .font(TextStyle::new(14., 440.).lh(21.))
-                .color(p.text),
-        ),
+        "user" => {
+            let copy = source.to_owned();
+            col()
+                .w_full()
+                .items_end()
+                .pt(8.)
+                .hover_group_focus()
+                .child(
+                    row().w_full().justify_end().child(
+                        text(source.to_owned())
+                            .key("user-bubble")
+                            .role("note")
+                            .label("Your message")
+                            .selectable(true)
+                            .shrink()
+                            .min_w(0.)
+                            .max_w(688.)
+                            .px(12.)
+                            .py(8.)
+                            .radius(10.)
+                            .fill(kit().c.layer_02)
+                            .font(TextStyle::new(14., 440.).lh(21.))
+                            .color(p.text),
+                    ),
+                )
+                .child(
+                    row().h(48.).center_y().child(
+                        tool(&glyph::COPY, "Copy message", "copy-message")
+                            .size(24., 24.)
+                            .group_opacity(0., 1.)
+                            .on_press_tx(move |_: &mut Workspace, tx| tx.copy(&copy)),
+                    ),
+                )
+        }
         "assistant" => {
             let copy = source.to_owned();
             col()
                 .w_full()
                 .gap(8.)
                 .items_start()
-                .child(
-                    rune_kit::Markdown::new(source)
-                        .selectable(true)
-                        .scroll_wide(true)
-                        .tasks_read_only()
-                        .build(kit()),
-                )
+                .child(reply_markdown(source, false))
                 .child(
                     tool(&glyph::COPY, "Copy response", "copy-response")
                         .size(24., 24.)
@@ -608,14 +649,7 @@ fn conversation_message(role: &str, source: &str) -> El {
 fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     let p = palette();
     let compose = crate::composer::view(s, _cx);
-    let mut body = col()
-        .grow(1.)
-        .shrink()
-        .h_full()
-        .px(24.)
-        .py(12.)
-        .gap(12.)
-        .fill(p.bg);
+    let mut body = col().grow(1.).shrink().h_full().fill(p.bg);
     if let Some(task) = s.current.as_ref().filter(|c| !c.task.parked) {
         let mut messages = col().w_full().max_w(720.).px(12.).gap(10.);
         if let Some(anchor) = task.older {
@@ -663,7 +697,7 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                         }
                         rune::memo(
                             format!("transcript-row-{index}"),
-                            (&message.role, &message.text),
+                            (kit().dark, &message.role, &message.text),
                             || conversation_message(&message.role, &message.text),
                         )
                     },
@@ -693,11 +727,7 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     })
                     .color(p.text_secondary)
                 } else {
-                    rune_kit::Markdown::new(&run.text)
-                        .selectable(true)
-                        .scroll_wide(true)
-                        .tasks_read_only()
-                        .build(kit())
+                    reply_markdown(&run.text, true)
                 });
             } else if !run.error.is_empty() {
                 messages = messages.child(text(&run.error).role("alert").color(p.text_secondary));
@@ -707,23 +737,51 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             .projects
             .name_for(task.task.project.as_deref())
             .unwrap_or("Personal");
+        let id = task.task.id.clone();
+        let rename = id.clone();
+        let crumb = TextStyle::new(13., 500.).lh(16.);
         let header = row()
             .w_full()
-            .h(36.)
+            .h(48.)
+            .px(16.)
             .center_y()
-            .gap(8.)
-            .child(text(project).color(p.text_secondary))
-            .child(text("/").color(p.text_secondary))
+            .child(project_badge(project))
+            .child(
+                text(project)
+                    .key("location-project")
+                    .ml(8.)
+                    .font(crumb)
+                    .color(p.text_secondary),
+            )
+            .child(text("/").ml(7.).font(crumb).color(p.text_secondary))
             .child(
                 text(&task.task.title)
+                    .key("session-title")
+                    .role("button")
+                    .label("Rename session")
+                    .focusable(true)
+                    .on_press_tx(move |s: &mut Workspace, tx| {
+                        session_actions::begin_rename(s, &rename, tx)
+                    })
+                    .ml(7.)
                     .truncate()
-                    .grow(1.)
                     .shrink()
                     .min_w(0.)
+                    .font(crumb)
                     .color(p.text),
             )
+            .child(
+                tool(&glyph::OUTLINE_DOTS, "More options", "session-menu-trigger")
+                    .ml(6.)
+                    .size(28., 28.)
+                    .on_press(move |s: &mut Workspace| {
+                        s.session_menu = Some((id.clone(), None));
+                    }),
+            )
+            .child(el().grow(1.))
             .child(ghost("Activity", "activity").on_press(crate::activity::open));
         body = body
+            .pb(12.)
             .items_center()
             .child(header)
             .child(
@@ -732,12 +790,15 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     .shrink()
                     .min_h(0.)
                     .w_full()
+                    .px(24.)
+                    .pt(8.)
                     .items_center()
                     .scroll(ScrollSpec { stick_bottom: true })
                     .child(messages),
             )
-            .child(compose);
+            .child(col().w_full().items_center().px(24.).pt(12.).child(compose));
     } else {
+        body = body.px(24.).py(12.).gap(12.);
         let draft = col()
             .w_full()
             .max_w(720.)
