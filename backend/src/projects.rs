@@ -123,6 +123,29 @@ fn identity(p: &Path) -> Result<String> {
         Ok(format!("{}", created.as_nanos()))
     }
 }
+/// Called only with a directory returned by the host folder picker.
+pub fn start_in_folder(db: &mut Connection, picked: &Path) -> Result<Value> {
+    let path = picked.canonicalize().map_err(err)?;
+    let tx = db.transaction().map_err(err)?;
+    let current = selected(&tx)?;
+    let prior=tx.query_row("SELECT project FROM project_folder WHERE path=?1 AND identity IS NOT NULL ORDER BY (project IS ?2) DESC,position,id LIMIT 1",
+        params![path.to_str().ok_or("Choose a UTF-8 directory")?,current],|r|r.get::<_,String>(0)).optional().map_err(err)?;
+    let id = match prior {
+        Some(id) => id,
+        None => create(
+            &tx,
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("Workspace"),
+        )?,
+    };
+    grant_selected(&tx, &id, &path)?;
+    select(&tx, Some(&id))?;
+    let mut value = snapshot(&tx)?;
+    value["action"] = json!("projects.select");
+    tx.commit().map_err(err)?;
+    Ok(value)
+}
 pub fn grant_selected(db: &Connection, project: &str, picked: &Path) -> Result<()> {
     exists(db, project)?;
     let p = picked.canonicalize().map_err(err)?;

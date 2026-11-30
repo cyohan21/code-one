@@ -196,21 +196,30 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     if let Some(popup) = crate::composer::popup(s) {
         compose = compose.child(popup);
     }
-    let toolbar = row()
+    let mut toolbar = row()
         .w_full()
         .center_y()
         .gap(6.)
         .child(s.permissions.mode_view(_cx))
-        .child(s.providers.chat_picker())
-        .child(el().grow(1.))
-        .child(
-            icons::control(&icons::SEND, "Send", "send")
-                .fill(p.control_off)
-                .disabled(
-                    !s.connected || s.busy || s.composer.text.trim().is_empty() || s.running(),
-                )
-                .on_press(Workspace::create),
+        .child(s.providers.chat_picker());
+    if s.current.is_none() {
+        toolbar = toolbar.child(
+            icons::control(
+                &rune_kit::glyphs::FOLDER_OPEN,
+                "Start in folder",
+                "start-in-folder",
+            )
+            .on_press(|s: &mut Workspace| {
+                s.projects_request(serde_json::json!({"action":"projects.start_in_folder"}))
+            }),
         );
+    }
+    let toolbar = toolbar.child(el().grow(1.)).child(
+        icons::control(&icons::SEND, "Send", "send")
+            .fill(p.control_off)
+            .disabled(!s.connected || s.busy || s.composer.text.trim().is_empty() || s.running())
+            .on_press(Workspace::create),
+    );
     let compose = compose.child(s.permissions.review_view(_cx)).child(toolbar);
     let mut body = col()
         .grow(1.)
