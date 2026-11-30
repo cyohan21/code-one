@@ -11,7 +11,7 @@ open "target/package/Code One.app"
 
 The release bundle includes the Rune frontend and its loopback Rust backend. Finder launches the frontend, which starts or reconnects to the service for your profile. Python and Cargo are build tools. The packaged app can launch without either. Individual features can require external programs, such as Codex or Jupyter.
 
-Pass `--output /path/to/builds` to choose a destination or `--debug` to package a debug build. The script checks for unbundled dynamic libraries, signs the bundled backend and application ad hoc, and verifies the assembled signature. Each build targets its host architecture. The local signature is suitable for local testing. Distribution to other Macs requires a separate Developer ID signing and notarization process.
+Pass `--output /path/to/builds` to choose a destination or `--debug` to package a debug build. The script checks for unbundled dynamic libraries, signs the bundled backend and application ad hoc, and verifies the assembled signature. Each build targets its host architecture. The local signature is suitable for local testing. For distribution, pass `--sign-identity` with a valid Developer ID Application identity. Adding `--notary-profile` submits the staged archive to Apple using an existing Keychain profile, waits for acceptance, and verifies the stapled app before replacing the previous build. The default command stays local. [Apple’s notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
 
 The release bundle and Finder smoke test were verified on Apple silicon. Run the native smoke test from a logged-in desktop session.
 
