@@ -132,6 +132,11 @@ impl Store {
         if let Command::ExportSession { id } = &command {
             return export_session(&self.4.with_file_name("code-one.sqlite"), id);
         }
+        if let Command::Checkouts { project } = &command {
+            return code_one_backend::projects::checkouts::list(&self.0, project)
+                .map(Reply::Checkouts)
+                .map_err(|e| invalid(&e));
+        }
         if let Command::FileMention { request } = command {
             return code_one_backend::file_mentions::handle(&self.0, &self.1, &request)
                 .map(Reply::FileMention)
@@ -289,6 +294,7 @@ impl Store {
                     .map(Reply::Run)
                     .map_err(|e| invalid(&e))
             }
+            Command::Checkouts { .. } => unreachable!(),
             Command::Park {
                 id,
                 text,

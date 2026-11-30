@@ -24,6 +24,9 @@ pub const STALE_SEND: &str =
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Command {
+    Checkouts {
+        project: String,
+    },
     FindText {
         id: String,
         query: String,
@@ -183,6 +186,12 @@ pub enum TaskChange {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+pub struct Checkout {
+    pub id: String,
+    pub path: String,
+    pub branch: Option<String>,
+}
+#[derive(Clone, Serialize, Deserialize)]
 pub struct CreateScope {
     pub project: Option<String>,
 }
@@ -256,6 +265,7 @@ pub struct ForkPoint {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Reply {
+    Checkouts(Vec<Checkout>),
     DeleteWindow {
         remaining_ms: i64,
     },

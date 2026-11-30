@@ -368,7 +368,8 @@ impl Workspace {
                 }
                 match reply {
                     Ok(
-                        Reply::TextMatch(_)
+                        Reply::Checkouts(_)
+                        | Reply::TextMatch(_)
                         | Reply::ForkPoints { .. }
                         | Reply::PictureSaved
                         | Reply::Picture(_)
