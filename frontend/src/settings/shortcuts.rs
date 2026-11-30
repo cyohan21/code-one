@@ -1,9 +1,6 @@
 //! The editable rows and window-wide dispatcher share this shortcut table.
 use super::{Workspace, button, kit};
-use rune::{
-    El, Key, KeyEvent, KeyPlatform, ScrollSpec, TextEdit, TextStyle, col, row, text, text_input,
-    tok,
-};
+use rune::{El, Key, KeyEvent, KeyPlatform, TextEdit, TextStyle, col, row, text, text_input, tok};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -303,23 +300,13 @@ fn row_entry(label: &str, keys: El) -> El {
 pub(super) fn view(s: &Workspace) -> El {
     let k = kit();
     let state = &s.shortcuts;
-    let mut body = col()
-        .key("settings-shortcuts-page")
-        .w_full()
-        .h_full()
-        .gap(12.)
-        .scroll(ScrollSpec::default());
+    let mut body = col().key("settings-shortcuts-page").w_full().gap(12.);
     body = body.child(
         row()
             .center_y()
             .w_full()
             .gap(6.)
-            .child(
-                text("Keyboard shortcuts")
-                    .font(TextStyle::new(20., 560.))
-                    .color(k.c.text_base)
-                    .grow(1.),
-            )
+            .child(super::page_title("Keyboard shortcuts").grow(1.))
             .child(
                 button("Reset to defaults", "settings-shortcuts-reset")
                     .disabled(state.bindings.is_empty())

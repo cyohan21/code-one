@@ -139,7 +139,8 @@ impl Preferences {
                     .child(
                         text(description)
                             .font(TextStyle::new(13., 440.))
-                            .color(c.text_muted),
+                            .color(c.text_muted)
+                            .wrap(),
                     ),
             )
             .child(select)
@@ -168,11 +169,7 @@ impl Preferences {
         let mut page = col()
             .w_full()
             .gap(12.)
-            .child(
-                text("Appearance")
-                    .font(TextStyle::new(16., 560.).lh(20.))
-                    .color(c.text_base),
-            )
+            .child(crate::settings::page_title("Appearance"))
             .child(group);
         if let Some(error) = &self.error {
             page = page.child(text(error).role("alert").color(c.text_base));

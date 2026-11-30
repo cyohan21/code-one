@@ -4,7 +4,7 @@ pub(crate) mod shortcuts;
 use super::{Workspace, shell::button};
 use crate::appearance::kit;
 use code_one_protocol::tasks::Command;
-use rune::{Cx, El, ScrollSpec, TextStyle, col, el, icon, row, text, text_input, tok};
+use rune::{Cx, El, ScrollSpec, TextStyle, col, el, icon, row, text, text_input};
 use rune_theme_opencode::icons as glyph;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -76,6 +76,12 @@ const PAGES: &[(&str, Page, &rune::Icon)] = &[
     ("Automations", Page::Automations, &glyph::TERMINAL),
     ("About", Page::About, &glyph::INFO),
 ];
+pub(crate) fn page_title(label: &str) -> El {
+    text(label.to_owned())
+        .font(TextStyle::new(16., 600.).lh(20.))
+        .color(kit().c.text_base)
+}
+
 pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let p = crate::appearance::palette();
     let page = s.settings.unwrap_or(Page::General);
@@ -167,20 +173,15 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         Some(Page::Shortcuts) => shortcuts::view(s),
         Some(Page::Appearance) => s.appearance.view(&mut overlays),
         Some(Page::Editor) => s.editor.settings(cx),
-        Some(Page::Skills) => s.management.view(cx),
-        Some(Page::Automations) => col()
-            .w_full()
-            .h_full()
-            .child(s.providers.chat_picker())
-            .child(s.management.view(cx)),
+        Some(Page::Skills) => s.management.view(None),
+        Some(Page::Automations) => s.management.view(Some(s.providers.chat_picker())),
         Some(Page::Projects) => s.projects.view(cx),
         Some(Page::Connections) => s.providers.connections_view(cx),
         Some(Page::Usage) => s.providers.view(cx),
         Some(Page::Archive) => archive(s),
         Some(Page::About) => col()
-            .padding(20.)
             .gap(8.)
-            .child(text("Code: One").font(tok::type_::TITLE).color(p.text))
+            .child(page_title("Code: One"))
             .child(
                 text(format!("Version {} · by Openly", env!("CARGO_PKG_VERSION")))
                     .color(p.text_secondary),
@@ -188,11 +189,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .child(text("Built with Rune").color(p.text_secondary)),
         _ => col()
             .gap(8.)
-            .child(
-                text("Preferences")
-                    .font(TextStyle::new(16., 600.).lh(20.))
-                    .color(p.text),
-            )
+            .child(page_title("Preferences"))
             .child(
                 text("Customize preferences and theme and default behavior")
                     .font(TextStyle::new(13., 440.).lh(20.))
@@ -209,17 +206,19 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     #[cfg(not(target_arch = "wasm32"))]
     let body = if s.settings == Some(Page::General) {
         let body = body.child(
-            button("Open browser preview", "open-browser-preview").on_press(|s: &mut Workspace| {
-                let Some((sender, wake)) = s.sender.clone().zip(s.wake.clone()) else {
-                    return;
-                };
-                std::thread::spawn(move || {
-                    if let Err(e) = crate::native::open_preview() {
-                        let _ = sender.send(crate::Event::PreviewError(e.to_string()));
-                        wake();
-                    }
-                });
-            }),
+            button("Open browser preview", "open-browser-preview")
+                .self_start()
+                .on_press(|s: &mut Workspace| {
+                    let Some((sender, wake)) = s.sender.clone().zip(s.wake.clone()) else {
+                        return;
+                    };
+                    std::thread::spawn(move || {
+                        if let Err(e) = crate::native::open_preview() {
+                            let _ = sender.send(crate::Event::PreviewError(e.to_string()));
+                            wake();
+                        }
+                    });
+                }),
         );
         if s.status.is_empty() {
             body
@@ -228,6 +227,18 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         }
     } else {
         body
+    };
+    // The archive pins its header above a virtual list with its own scroll viewport.
+    let body = if page == Page::Archive {
+        body
+    } else {
+        col()
+            .key(format!("settings-content-{current}"))
+            .w_full()
+            .h_full()
+            .min_h(0.)
+            .scroll(ScrollSpec::default())
+            .child(col().w_full().pb(24.).child(body))
     };
     let content = if s.compact_settings {
         let mut compact = col().w_full().h_full().padding(12.).gap(8.).child(
@@ -312,17 +323,12 @@ fn nav_button(label: &str, key: &str, glyph: &'static rune::Icon, selected: bool
 }
 fn archive(s: &Workspace) -> El {
     let p = crate::appearance::palette();
-    let mut list = col().padding(16.).w_full().h_full().gap(8.).child(
+    let mut list = col().w_full().h_full().gap(12.).child(
         row()
             .w_full()
             .center_y()
             .gap(8.)
-            .child(
-                text("Archived sessions")
-                    .grow(1.)
-                    .font(tok::type_::TITLE)
-                    .color(p.text),
-            )
+            .child(page_title("Archived sessions").grow(1.))
             .child(
                 super::shell::ghost("Refresh", "refresh-archive")
                     .on_press(|s: &mut Workspace| s.request(Command::List { archived: true })),
@@ -335,12 +341,18 @@ fn archive(s: &Workspace) -> El {
         return list
             .child(text("Permanently delete the selected archived history?").color(p.text))
             .child(
-                button("Cancel", "cancel-delete")
-                    .on_press(|s: &mut Workspace| s.confirm_delete = None),
-            )
-            .child(button("Delete permanently", "confirm-delete").on_press(
-                move |s: &mut Workspace| s.request(Command::DeleteArchived { id: target.clone() }),
-            ));
+                row()
+                    .gap(8.)
+                    .child(
+                        button("Cancel", "cancel-delete")
+                            .on_press(|s: &mut Workspace| s.confirm_delete = None),
+                    )
+                    .child(button("Delete permanently", "confirm-delete").on_press(
+                        move |s: &mut Workspace| {
+                            s.request(Command::DeleteArchived { id: target.clone() })
+                        },
+                    )),
+            );
     }
     list = list.child(
         row()

@@ -3,7 +3,7 @@ use super::{
     view::{button, small},
 };
 use rune::time::Instant;
-use rune::{Cx, El, Tx, col, text, tok};
+use rune::{Cx, El, Tx, col};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -46,16 +46,19 @@ impl Editor {
     pub fn settings(&self, _: &mut Cx<Workspace>) -> El {
         let i = &self.inline;
         let mut out = col()
-            .grow(1.)
-            .h_full()
-            .padding(20.)
+            .w_full()
+            .items_start()
             .gap(8.)
-            .child(text("Inline suggestions").font(tok::type_::TITLE));
+            .child(crate::settings::page_title("Inline suggestions"));
         if i.model.is_empty() {
             out = out.child(small("Off"));
         } else {
             out = out
-                .child(small(&format!("{} · {}", i.model, i.origin)))
+                .child(
+                    small(&format!("{} · {}", i.model, i.origin))
+                        .w_full()
+                        .wrap(),
+                )
                 .child(
                     button("Turn off", "editor-inline-off").on_press(|s: &mut Workspace| {
                         s.editor.inline.stop();
@@ -66,13 +69,13 @@ impl Editor {
         out = out
             .child(small(
                 "Choose an Ollama model to send nearby code as you type. Tab accepts a suggestion.",
-            ))
+            ).w_full().wrap())
             .child(
                 button("Choose Ollama model", "editor-inline-models")
                     .on_press(|s: &mut Workspace| request(s, json!({"op":"inlineModels"}))),
             );
         if !i.choice_origin.is_empty() {
-            out = out.child(small(&i.choice_origin));
+            out = out.child(small(&i.choice_origin).w_full().wrap());
         }
         for model in &i.choices {
             let origin = i.choice_origin.clone();

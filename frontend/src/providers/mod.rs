@@ -1,6 +1,6 @@
 mod connections;
 use crate::{Workspace, unix_seconds as now};
-use rune::{Cx, El, ScrollSpec, col, el, row, text, tok};
+use rune::{Cx, El, col, el, row, text, tok};
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -98,7 +98,6 @@ impl Providers {
             .map(|v| v as u8)
     }
     pub fn view(&self, _: &mut Cx<Workspace>) -> El {
-        let p = crate::appearance::palette();
         let refresh = button("Refresh", "refresh-usage")
             .disabled(self.loading)
             .on_press(|s: &mut Workspace| {
@@ -109,7 +108,7 @@ impl Providers {
             row()
                 .w_full()
                 .center_y()
-                .child(text("Usage").font(tok::type_::TITLE).color(p.text).grow(1.))
+                .child(crate::settings::page_title("Usage").grow(1.))
                 .child(refresh),
         );
         body = body.child(label("Local Codex account"));
@@ -187,13 +186,7 @@ impl Providers {
         if self.fresh() && self.state["controls"]["ticket"].is_string() {
             body = body.child(self.reset_controls());
         }
-        col()
-            .w_full()
-            .h_full()
-            .padding(24.)
-            .fill(p.bg)
-            .scroll(ScrollSpec::default())
-            .child(body)
+        body
     }
     fn reset_controls(&self) -> El {
         let enabled = self.state["controls"]["enabled"] == true;
@@ -318,7 +311,11 @@ fn button(title: &str, key: &str) -> El {
         .center()
         .radius(6.)
         .fill(crate::appearance::palette().control_off)
-        .child(heading(title))
+        .child(
+            text(title.to_owned())
+                .font(tok::type_::LABEL)
+                .color(crate::appearance::palette().text),
+        )
 }
 fn limit(window: &Value) -> El {
     let p = crate::appearance::palette();

@@ -4,7 +4,7 @@ mod schedules;
 mod skill_library;
 
 use crate::Workspace;
-use rune::{Cx, El, ScrollSpec, TextEdit, col, el, row, text, text_input, tok};
+use rune::{El, TextEdit, col, el, row, text, text_input, tok};
 use serde_json::{Value, json};
 
 #[derive(Default, PartialEq)]
@@ -102,7 +102,7 @@ impl Management {
         }
         self.snapshot = reply;
     }
-    pub fn view(&self, _cx: &mut Cx<Workspace>) -> El {
+    pub fn view(&self, model_picker: Option<El>) -> El {
         let p = crate::appearance::palette();
         let title = match self.page {
             Page::Skills => "Skills",
@@ -112,7 +112,13 @@ impl Management {
             .w_full()
             .center_y()
             .gap(8.)
-            .child(text(title).font(tok::type_::TITLE).color(p.text).grow(1.))
+            .child(
+                crate::settings::page_title(title)
+                    .grow(1.)
+                    .shrink()
+                    .min_w(0.),
+            )
+            .children(model_picker)
             .child(
                 button("Refresh", "management-refresh")
                     .disabled(self.busy)
@@ -131,14 +137,7 @@ impl Management {
             Page::Skills => self.skills_view(),
             Page::Automations => self.schedules_view(),
         });
-        col()
-            .w_full()
-            .h_full()
-            .padding(16.)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .child(scroll)
+        scroll
     }
 }
 fn send(s: &mut Workspace, req: Value) {
@@ -153,6 +152,7 @@ fn button(label: &str, key: &str) -> El {
         .role("button")
         .label(label)
         .focusable(true)
+        .w_fit()
         .center()
         .h(32.)
         .px(10.)
@@ -173,8 +173,8 @@ fn title(value: impl Into<String>) -> El {
 fn card() -> El {
     col()
         .w_full()
-        .padding(12.)
-        .gap(7.)
+        .padding(16.)
+        .gap(12.)
         .radius(8.)
         .fill(crate::appearance::palette().card)
 }
@@ -187,14 +187,15 @@ fn field(
     get: fn(&mut Management) -> &mut TextEdit,
 ) -> El {
     let p = crate::appearance::palette();
-    col().w_full().gap(3.).child(label(caption)).child(
+    col().w_full().gap(6.).child(label(caption)).child(
         text_input(state, tok::type_::BODY)
             .key(key)
             .label(caption)
             .placeholder(hint, p.text_secondary)
             .w_full()
-            .h(36.)
-            .px(8.)
+            .min_h(36.)
+            .px(10.)
+            .py(8.)
             .color(p.text)
             .fill(p.control_off)
             .radius(5.)

@@ -195,7 +195,7 @@ impl Providers {
             row()
                 .w_full()
                 .center_y()
-                .child(heading("Providers").grow(1.))
+                .child(crate::settings::page_title("Providers").grow(1.))
                 .child(
                     button("Refresh", "provider-connections-refresh")
                         .disabled(c.busy)
@@ -282,13 +282,7 @@ impl Providers {
             }
             body = body.child(card);
         }
-        col()
-            .w_full()
-            .h_full()
-            .padding(24.)
-            .fill(p.bg)
-            .scroll(ScrollSpec::default())
-            .child(body)
+        body
     }
     fn connection_form(&self, row: &Value) -> El {
         let c = &self.connections;

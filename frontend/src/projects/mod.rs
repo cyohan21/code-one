@@ -152,7 +152,7 @@ impl Projects {
     }
     pub fn view(&self, _cx: &mut Cx<Workspace>) -> El {
         let mut content=col().w_full().gap(12.)
-    .child(row().w_full().center_y().child(text("Projects").grow(1.).font(tok::type_::TITLE).color(crate::appearance::palette().text))
+    .child(row().w_full().center_y().child(crate::settings::page_title("Projects").grow(1.))
       .child(button("Refresh","projects-refresh").disabled(self.busy).on_press(|s:&mut Workspace|send(s,json!({"action":"projects.list"})))))
     .child(card().child(label("New project")).child(input(&self.name,"project-name","Project name","Name",self.busy,|p|&mut p.name))
       .child(button("Create project","project-create").disabled(self.busy||self.name.text.trim().is_empty())
@@ -231,14 +231,7 @@ impl Projects {
             }
             content = content.child(item);
         }
-        col()
-            .w_full()
-            .h_full()
-            .padding(16.)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .child(content)
+        content
     }
     fn details(&self, p: &Value) -> El {
         let id = string(p, "id");
@@ -354,6 +347,7 @@ fn button(caption: &str, key: &str) -> El {
         .label(caption)
         .role("button")
         .focusable(true)
+        .w_fit()
         .center()
         .h(32.)
         .px(10.)
@@ -378,8 +372,8 @@ fn label(s: impl Into<String>) -> El {
 fn card() -> El {
     col()
         .w_full()
-        .gap(7.)
-        .padding(12.)
+        .gap(12.)
+        .padding(16.)
         .radius(8.)
         .fill(crate::appearance::palette().card)
 }
@@ -398,7 +392,8 @@ fn input(
         .placeholder(hint, p.text_secondary)
         .w_full()
         .h(36.)
-        .px(8.)
+        .px(10.)
+        .py(8.)
         .fill(p.control_off)
         .radius(5.)
         .color(p.text)
