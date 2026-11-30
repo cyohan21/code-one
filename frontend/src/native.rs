@@ -52,6 +52,7 @@ pub fn connect() -> Result<String> {
     if handshake.version != VERSION {
         return Err("Incompatible backend version. Restart Code: One after updating.".into());
     }
+    rune::marks::mark("workspace.connected");
     Ok(handshake.instance)
 }
 
