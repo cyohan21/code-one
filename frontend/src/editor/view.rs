@@ -602,7 +602,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                     row().child(
                         button("▶", &format!("run/{i}"))
                             .label(format!("Run cell {}", i + 1))
-                            .disabled(e.busy(path, "run"))
+                            .disabled(e.busy(path, "run") || e.busy(path, "shutdown"))
                             .on_press(move |s: &mut Workspace| kernel(s, &run, "run", Some(i))),
                     ),
                 );
@@ -829,6 +829,7 @@ fn notebook_bar(e: &Editor, path: &str, b: &Buffer) -> El {
         .map(String::as_str)
         .unwrap_or("checking");
     let running = e.busy(path, "run");
+    let switching = e.busy(path, "shutdown");
     use super::notebook::{CellEdit, edit_button, more_actions};
     let book = b.book.as_ref().expect("notebook toolbar");
     let mut bar = row()
@@ -862,7 +863,7 @@ fn notebook_bar(e: &Editor, path: &str, b: &Buffer) -> El {
     bar = bar
         .child(
             button("Run All", "nb/run")
-                .disabled(running || state == "unavailable")
+                .disabled(running || switching || state == "unavailable")
                 .on_press(move |s: &mut Workspace| kernel(s, &run, "run", None)),
         )
         .child(edit_button(
@@ -926,7 +927,9 @@ fn notebook_bar(e: &Editor, path: &str, b: &Buffer) -> El {
         button("Export…", "nb/export")
             .on_press(|s: &mut Workspace| s.editor.export_menu = !s.editor.export_menu),
     );
-    let status = if running {
+    let status = if switching {
+        "Closing previous kernel…"
+    } else if running {
         "Kernel running"
     } else {
         match state {
