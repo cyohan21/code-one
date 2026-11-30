@@ -781,6 +781,20 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     s.now = now;
     changed |= session_delete::tick(s, tx);
     while let Some(event) = s.inbox.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        // Project selection arrives from the service after the click transaction has ended.
+        if let Event::Reply(_, Ok(Reply::Projects(value)), _) = &event
+            && value["action"] == "projects.select"
+            && !s.editor_layout
+        {
+            let previous = s.projects.selected();
+            let next = value["selected"].as_str();
+            if next != previous.as_deref() {
+                tx.animated();
+                if let Some(id) = next.or(previous.as_deref()) {
+                    tx.keep_on_screen(format!("project-row-{id}"));
+                }
+            }
+        }
         s.handle(event);
         changed = true;
     }

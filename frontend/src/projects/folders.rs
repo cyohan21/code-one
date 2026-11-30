@@ -13,24 +13,30 @@ const PENCIL: rune::Icon = rune::Icon {
 impl Projects {
     pub(crate) fn sidebar(&self, s: &Workspace) -> El {
         let folders = entries(&self.snapshot, "projects");
-        let mut list = col().w_full().gap(2.).child(
-            row()
-                .w_full()
-                .center_y()
-                .child(shell::section("Projects").grow(1.))
-                .child(
-                    shell::tool_button("New project", "new-session-folder")
-                        .size(36., 36.)
-                        .hover_group()
-                        .child(
-                            rune::icon(&glyph::PLUS, 20.)
-                                .color(kit().c.icon_muted)
-                                .group_color(kit().c.icon_base),
-                        )
-                        .disabled(self.busy)
-                        .on_press_tx(Projects::begin_create),
-                ),
-        );
+        let mut list = col()
+            .key("project-tree")
+            .w_full()
+            .gap(2.)
+            .growth(rune::GrowthSpec::default())
+            .child(
+                row()
+                    .key("projects-header")
+                    .w_full()
+                    .center_y()
+                    .child(shell::section("Projects").grow(1.))
+                    .child(
+                        shell::tool_button("New project", "new-session-folder")
+                            .size(36., 36.)
+                            .hover_group()
+                            .child(
+                                rune::icon(&glyph::PLUS, 20.)
+                                    .color(kit().c.icon_muted)
+                                    .group_color(kit().c.icon_base),
+                            )
+                            .disabled(self.busy)
+                            .on_press_tx(Projects::begin_create),
+                    ),
+            );
         for project in folders {
             let Some(id) = project["id"].as_str() else {
                 continue;
@@ -65,22 +71,33 @@ impl Projects {
                         s.projects.rename = TextEdit::new(&name);
                     }
                 });
-            list = list.child(
-                el().key(format!("project-row-{id}"))
-                    .w_full()
-                    .radius(6.)
-                    .hover(kit().c.hover)
-                    .hover_group()
-                    .child(folder)
-                    .child(edit),
-            );
+            let mut branch = col()
+                .key(format!("project-branch-{id}"))
+                .w_full()
+                .gap(2.)
+                .fold_glide(rune::Spring::new(0.20, 0.))
+                .fold_feather(4.)
+                .child(
+                    el().key(format!("project-row-{id}"))
+                        .w_full()
+                        .radius(6.)
+                        .hover(kit().c.hover)
+                        .hover_group()
+                        .child(folder)
+                        .child(edit),
+                );
             if selected {
-                list = list.child(shell::session_list(
+                branch = branch.child(shell::session_list(
                     s,
-                    col().w_full().pl(16.).gap(2.),
+                    col()
+                        .key(format!("project-sessions-{id}"))
+                        .w_full()
+                        .pl(16.)
+                        .gap(2.),
                     Some(id),
                 ));
             }
+            list = list.child(branch);
         }
         list
     }
