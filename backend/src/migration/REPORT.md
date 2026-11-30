@@ -64,6 +64,17 @@ In the browser tab with the original Rune workspace open, run this one-time snip
 })();
 ```
 
+## Recover task activity
+
+After importing sessions, select the original desktop `activity` folder. Supply the same import source key and the original Rune server identifier. Offline samples use `"Code One offline preview"`. Each original log folder is named with a digest of the server and session identity. Inspect the matched and unmatched file counts before applying.
+
+```sh
+code-one-backend --dry-run-activity <activity-folder> <source-key> <legacy-server-id>
+code-one-backend --import-activity <activity-folder> <source-key> <legacy-server-id>
+```
+
+Completed entries retain their original text and order in the task’s Activity view and exported log. Stable entry identifiers deduplicate repeated imports. Unmatched folders and incomplete entries are counted. Removing an imported task permanently removes its recovered entries as well. Each selected file is limited to 16 MiB.
+
 ## Scheduler handoff
 
 Ordinary import creates zero executable schedules. Review a single original schedule against a selected source snapshot.
@@ -82,7 +93,7 @@ The destination runs a text prompt independently and places its result in the au
 
 ## Coverage gaps
 
-Browser IndexedDB blobs, queued outbox records and caches, binary attachments, editor buffers and undo, tool widgets, exact fork timelines, old v1 service schemas, provider credentials, spending/reset settings, private activity files and unknown application settings require separate recovery. Rich draft references remain unavailable until their original blobs can be resolved. Source-side shell/code automations, interval and event triggers, multi-time or monthly cron expressions, session delivery, retries and expiring schedules require deliberate recreation. Archive snapshots cannot reconstruct executions they never recorded.
+Browser IndexedDB blobs, queued outbox records and caches, binary attachments, editor buffers and undo, tool widgets, exact fork timelines, old v1 service schemas, provider credentials, spending/reset settings, unknown application settings require separate recovery. Rich draft references remain unavailable until their original blobs can be resolved. Source-side shell/code automations, interval and event triggers, multi-time or monthly cron expressions, session delivery, retries and expiring schedules require deliberate recreation. Archive snapshots cannot reconstruct executions they never recorded.
 
 ## Validation
 

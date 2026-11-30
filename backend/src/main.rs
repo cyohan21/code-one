@@ -113,7 +113,9 @@ async fn main() -> io::Result<()> {
         ));
     }
     if let Some(
-        action @ ("--import"
+        action @ ("--dry-run-activity"
+        | "--import-activity"
+        | "--import"
         | "--dry-run-import"
         | "--review-schedule-handoff"
         | "--resume-imported-schedule"),
@@ -133,6 +135,28 @@ async fn main() -> io::Result<()> {
                 .ok_or_else(|| io::Error::other("Supply the original schedule ID"))
         };
         let json = match action {
+            "--dry-run-activity" | "--import-activity" => {
+                let scope = std::env::args().nth(4).ok_or_else(|| {
+                    io::Error::other(
+                        "Supply the original server identifier or Code One offline preview",
+                    )
+                })?;
+                let result = if action == "--dry-run-activity" {
+                    migration::inspect_profile(&root, |db| {
+                        migration::activity_logs::recover(db, source, &key, &scope, false)
+                    })
+                    .map_err(io::Error::other)?
+                } else {
+                    let _lock = lock_profile(&root)?;
+                    let mut db = tasks::Store::open_database(&root).map_err(io::Error::other)?;
+                    let tx = db.transaction().map_err(io::Error::other)?;
+                    let report = migration::activity_logs::recover(&tx, source, &key, &scope, true)
+                        .map_err(io::Error::other)?;
+                    tx.commit().map_err(io::Error::other)?;
+                    report
+                };
+                serde_json::to_value(result)?
+            }
             "--dry-run-import" => serde_json::to_value(
                 migration::inspect_profile(&root, |db| migration::dry_run(db, source, &key))
                     .map_err(io::Error::other)?,

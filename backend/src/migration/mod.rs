@@ -1,6 +1,7 @@
 //! Copy selected OpenCode service or desktop SQLite records. Only a human-selected source
 //! reaches this API. No old credential, executable job, directory grant or permission is reused.
 //! Reuse the same source_key for subsequent snapshots from the same logical service/profile.
+pub mod activity_logs;
 mod desktop;
 mod handoff;
 pub use handoff::{Handoff, activate_schedule, review_schedule};
@@ -24,6 +25,7 @@ pub fn init(db: &Connection) -> Result<()> {
  CREATE TABLE IF NOT EXISTS legacy_handoff(source TEXT NOT NULL,original TEXT NOT NULL,destination TEXT NOT NULL,review TEXT NOT NULL,PRIMARY KEY(source,original));
  CREATE INDEX IF NOT EXISTS import_local ON legacy_import(local_id,kind);
  CREATE TABLE IF NOT EXISTS deleted_import_session(source TEXT NOT NULL, original TEXT NOT NULL, PRIMARY KEY(source,original));
+ CREATE TABLE IF NOT EXISTS legacy_activity(task TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,entry TEXT NOT NULL,line TEXT NOT NULL,UNIQUE(task,entry));
  CREATE TABLE IF NOT EXISTS legacy_preview_session(source TEXT NOT NULL,original TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(source,original));
  CREATE TRIGGER IF NOT EXISTS forget_preview_metadata BEFORE DELETE ON task BEGIN
    DELETE FROM legacy_preview_session WHERE (source,original) IN

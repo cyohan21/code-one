@@ -39,16 +39,10 @@ pub fn init(db: &Connection, root: &Path) -> Result<Vec<String>, String> {
 }
 pub fn read(db: &Connection, id: &str) -> Result<String, String> {
     let mut q = db
-        .prepare("SELECT at,detail FROM activity WHERE task_id=?1 ORDER BY sequence")
+        .prepare("SELECT line FROM (SELECT 0 AS imported,rowid AS seq,line FROM legacy_activity WHERE task=?1 UNION ALL SELECT 1,sequence,at || '  ' || detail FROM activity WHERE task_id=?1) ORDER BY imported,seq")
         .map_err(|e| e.to_string())?;
     let rows = q
-        .query_map([id], |r| {
-            Ok(format!(
-                "{}  {}\n",
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?
-            ))
-        })
+        .query_map([id], |r| Ok(format!("{}\n", r.get::<_, String>(0)?)))
         .map_err(|e| e.to_string())?;
     let mut text = String::new();
     for row in rows {
