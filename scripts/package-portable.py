@@ -45,6 +45,17 @@ def collect_preview(directory, files, stage):
         files["preview/third-party-notices.txt"] = notices
 
 
+def source_timestamp():
+    override = os.environ.get("SOURCE_DATE_EPOCH")
+    if override is not None:
+        return int(override)
+    try:
+        return int(subprocess.check_output(
+            ["git", "log", "-1", "--format=%ct"], cwd=ROOT, stderr=subprocess.DEVNULL))
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return int((ROOT / "Cargo.lock").stat().st_mtime)
+
+
 def make_archive(archive, files, executables, windows):
     # Normalize timestamps, owner and modes so identical inputs yield identical archive bytes.
     if windows:
@@ -57,11 +68,13 @@ def make_archive(archive, files, executables, windows):
                 with path.open("rb") as src, out.open(entry, "w") as dst:
                     shutil.copyfileobj(src, dst)
     else:
+        timestamp = source_timestamp()
         with archive.open("wb") as raw, gzip.GzipFile(
             filename="", mode="wb", fileobj=raw, mtime=0, compresslevel=6
         ) as gz, tarfile.open(fileobj=gz, mode="w|") as out:
             for name, path in sorted(files.items()):
                 entry = tarfile.TarInfo(name)
+                entry.mtime = timestamp
                 entry.mode = 0o755 if name in executables else 0o644
                 entry.size = path.stat().st_size
                 with path.open("rb") as src:
