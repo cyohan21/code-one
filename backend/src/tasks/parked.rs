@@ -41,6 +41,7 @@ pub(super) fn park(
     text: &str,
     mode: &str,
     project: Option<&str>,
+    folder: Option<&str>,
 ) -> Result<Reply, Failure> {
     if uuid::Uuid::parse_str(id).is_err()
         || text.is_empty()
@@ -76,6 +77,7 @@ pub(super) fn park(
         )
         .map_err(db_error)?;
         code_one_backend::projects::bind_task(&tx, id, project).map_err(|e| invalid(&e))?;
+        code_one_backend::projects::set_checkout(&tx, id, folder).map_err(|e| invalid(&e))?;
     } else {
         let existing: bool = tx
             .query_row(

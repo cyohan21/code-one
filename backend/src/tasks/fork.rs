@@ -84,6 +84,7 @@ pub(super) fn create(
         params![id, source],
     )
     .map_err(db_error)?;
+    tx.execute("INSERT INTO task_checkout(task,folder,identity) SELECT ?1,folder,identity FROM task_checkout WHERE task=?2",params![id,source]).map_err(db_error)?;
     tx.execute("INSERT INTO task_tool_mode(task,mode) SELECT ?1,CASE WHEN mode='build_unrestricted' THEN 'build' ELSE mode END FROM task_tool_mode WHERE task=?2",params![id,source]).map_err(db_error)?;
     tx.execute("INSERT INTO message(task_id,role,body) SELECT ?1,role,body FROM message WHERE task_id=?2 AND sequence<?3 ORDER BY sequence",params![id,source,point]).map_err(db_error)?;
     tx.execute("INSERT INTO fork_request(id,source,point,copied_through) SELECT ?1,?2,?3,coalesce(max(sequence),0) FROM message WHERE task_id=?1",params![id,source,point]).map_err(db_error)?;

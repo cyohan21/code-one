@@ -21,6 +21,7 @@ pub fn init(db: &Connection) -> Result<()> {
  CREATE INDEX IF NOT EXISTS project_folder_order ON project_folder(project,position,id);
  CREATE TABLE IF NOT EXISTS project_selection(slot INTEGER PRIMARY KEY CHECK(slot=1),project TEXT REFERENCES local_project(id) ON DELETE SET NULL);
  CREATE TABLE IF NOT EXISTS task_project(task TEXT PRIMARY KEY REFERENCES task(id) ON DELETE CASCADE,project TEXT NOT NULL REFERENCES local_project(id) ON DELETE CASCADE);
+ CREATE TABLE IF NOT EXISTS task_checkout(task TEXT PRIMARY KEY REFERENCES task(id) ON DELETE CASCADE, folder TEXT NOT NULL, identity TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS task_project_by_project ON task_project(project);").map_err(err)
 }
 #[derive(Serialize)]
@@ -103,6 +104,36 @@ pub fn bind_task(db: &Connection, task: &str, project: Option<&str>) -> Result<(
             .map_err(err)?;
     }
     Ok(())
+}
+pub fn checkout_id(db: &Connection, task: &str) -> Result<Option<String>> {
+    db.query_row(
+        "SELECT folder FROM task_checkout WHERE task=?",
+        [task],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(err)
+}
+pub fn set_checkout(db: &Connection, task: &str, folder: Option<&str>) -> Result<()> {
+    let Some(folder) = folder else {
+        db.execute("DELETE FROM task_checkout WHERE task=?", [task])
+            .map_err(err)?;
+        return Ok(());
+    };
+    let (path,id):(String,String)=db.query_row("SELECT f.path,f.identity FROM project_folder f JOIN task_project p ON p.project=f.project WHERE p.task=?1 AND f.id=?2 AND f.enabled=1 AND f.identity IS NOT NULL",params![task,folder],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)?.ok_or("The chosen folder is no longer approved for this project.")?;
+    verified(path, id.clone())?;
+    db.execute("INSERT INTO task_checkout(task,folder,identity)VALUES(?1,?2,?3) ON CONFLICT(task) DO UPDATE SET folder=excluded.folder,identity=excluded.identity",params![task,folder,id]).map_err(err)?;
+    Ok(())
+}
+pub fn checkout_root(db: &Connection, task: &str) -> Result<Option<PathBuf>> {
+    let row:Option<(Option<String>,String)>=db.query_row("SELECT f.path,c.identity FROM task_checkout c LEFT JOIN task_project p ON p.task=c.task LEFT JOIN project_folder f ON f.id=c.folder AND f.project=p.project AND f.enabled=1 AND f.identity=c.identity WHERE c.task=?",[task],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)?;
+    row.map(|(p, i)| {
+        verified(
+            p.ok_or("The chosen starting folder is no longer granted.")?,
+            i,
+        )
+    })
+    .transpose()
 }
 fn identity(p: &Path) -> Result<String> {
     let meta = fs::metadata(p).map_err(err)?;

@@ -292,12 +292,39 @@ impl Store {
                     .map_err(|e| invalid(&e))
             }
             Command::Checkouts { .. } => unreachable!(),
+            Command::DraftCheckout {
+                id,
+                previous,
+                folder,
+            } => {
+                let tx = db.transaction().map_err(db_error)?;
+                let parked=tx.query_row("SELECT EXISTS(SELECT 1 FROM new_draft d JOIN task t ON t.id=d.task WHERE d.task=? AND t.archived=0)",[&id],|r|r.get::<_,bool>(0)).map_err(db_error)?;
+                let saved =
+                    code_one_backend::projects::checkout_id(&tx, &id).map_err(|e| invalid(&e))?;
+                if !parked || (saved != previous && saved != folder) {
+                    return Err(invalid(
+                        "The draft location changed. Reopen the draft and try again.",
+                    ));
+                }
+                code_one_backend::projects::set_checkout(&tx, &id, folder.as_deref())
+                    .map_err(|e| invalid(&e))?;
+                tx.commit().map_err(db_error)?;
+                conversation(&db, &id, None)
+            }
             Command::Park {
+                folder,
                 id,
                 text,
                 mode,
                 project,
-            } => parked::park(&mut db, &id, &text, &mode, project.as_deref()),
+            } => parked::park(
+                &mut db,
+                &id,
+                &text,
+                &mode,
+                project.as_deref(),
+                folder.as_deref(),
+            ),
             Command::Promote { id, previous, text } => {
                 let reply = parked::promote(&mut db, &id, &previous, &text)?;
                 crate::activity::sync(&db, &self.4, &id).map_err(|e| invalid(&e))?;
@@ -546,6 +573,12 @@ impl Store {
                     };
                     code_one_backend::projects::bind_task(&tx, &id, project.as_deref())
                         .map_err(|e| invalid(&e))?;
+                    code_one_backend::projects::set_checkout(
+                        &tx,
+                        &id,
+                        scope.as_ref().and_then(|s| s.folder.as_deref()),
+                    )
+                    .map_err(|e| invalid(&e))?;
                     tx.execute(
                         "INSERT INTO message(task_id,role,body) VALUES(?1,'user',?2)",
                         params![id, prompt],
@@ -729,6 +762,7 @@ fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<
         )
         .map_err(db_error)?;
     Ok(Reply::Conversation(Box::new(Conversation {
+        checkout: code_one_backend::projects::checkout_id(db, id).map_err(|e| invalid(&e))?,
         last_user,
         latest_run,
         response,

@@ -136,3 +136,84 @@ pub fn list(db: &Mutex<Connection>, project: &str) -> Result<Vec<Checkout>> {
     }
     Ok(result)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::projects;
+    use std::fs;
+    #[test]
+    fn linked_heads_require_both_grants_and_a_matching_backlink() {
+        let scratch = tempfile::tempdir().unwrap();
+        let base = scratch.path().canonicalize().unwrap();
+        let root = base.join("repo");
+        let linked = base.join("linked");
+        let admin = root.join(".git/worktrees/linked");
+        fs::create_dir_all(&admin).unwrap();
+        fs::create_dir(&linked).unwrap();
+        fs::write(root.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(
+            linked.join(".git"),
+            format!("gitdir: {}\n", admin.display()),
+        )
+        .unwrap();
+        fs::write(
+            admin.join("gitdir"),
+            format!("{}\n", linked.join(".git").display()),
+        )
+        .unwrap();
+        fs::write(admin.join("commondir"), "../..\n").unwrap();
+        fs::write(
+            admin.join("HEAD"),
+            "8738ae9d8738ae9d8738ae9d8738ae9d8738ae9d\n",
+        )
+        .unwrap();
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE task(id TEXT PRIMARY KEY);")
+            .unwrap();
+        projects::init(&db).unwrap();
+        let pid = projects::create(&db, "Repo").unwrap();
+        projects::grant_selected(&db, &pid, &root).unwrap();
+        projects::grant_selected(&db, &pid, &linked).unwrap();
+        let id = |p: &Path| {
+            db.query_row(
+                "SELECT id FROM project_folder WHERE path=?",
+                [p.to_str().unwrap()],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap()
+        };
+        let (main, extra) = (id(&root), id(&linked));
+        let db = Mutex::new(db);
+        let rows = list(&db, &pid).unwrap();
+        assert_eq!(
+            rows.iter().map(|c| c.branch.as_deref()).collect::<Vec<_>>(),
+            [Some("main"), Some("Detached · 8738ae9")]
+        );
+        {
+            let db = db.lock().unwrap();
+            db.execute("INSERT INTO task VALUES('t')", []).unwrap();
+            projects::bind_task(&db, "t", Some(&pid)).unwrap();
+            projects::set_checkout(&db, "t", Some(&extra)).unwrap();
+            assert_eq!(
+                projects::checkout_root(&db, "t").unwrap().unwrap(),
+                linked.canonicalize().unwrap()
+            );
+            db.execute("UPDATE project_folder SET enabled=0 WHERE id=?", [&extra])
+                .unwrap();
+            assert!(projects::checkout_root(&db, "t").is_err());
+        }
+        assert_eq!(list(&db, &pid).unwrap().len(), 1);
+        db.lock()
+            .unwrap()
+            .execute("UPDATE project_folder SET enabled=1 WHERE id=?", [&extra])
+            .unwrap();
+        fs::write(admin.join("gitdir"), "/unrelated/.git").unwrap();
+        assert_eq!(list(&db, &pid).unwrap().len(), 1);
+        db.lock()
+            .unwrap()
+            .execute("UPDATE project_folder SET enabled=0 WHERE id=?", [&main])
+            .unwrap();
+        assert!(list(&db, &pid).unwrap().is_empty());
+    }
+}

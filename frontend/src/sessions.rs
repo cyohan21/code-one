@@ -152,6 +152,7 @@ mod tests {
     fn open_draft(saved: &str) -> Workspace {
         let mut s = Workspace::default();
         let task = Conversation {
+            checkout: None,
             last_user: Some(1),
             project: None,
             latest_run: None,
