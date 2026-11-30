@@ -324,10 +324,13 @@ pub(super) fn ghost(label: &str, key: &str) -> El {
 }
 
 pub(super) fn tool(glyph: &'static rune::Icon, label: &str, key: &str) -> El {
-    tool_sized(glyph, 16., label, key)
+    tool_button(label, key)
+        .hover(kit().c.hover)
+        .press(kit().c.pressed)
+        .child(icon(glyph, 16.).color(kit().c.icon_muted))
 }
 
-pub(super) fn tool_sized(glyph: &'static rune::Icon, icon_size: f32, label: &str, key: &str) -> El {
+pub(super) fn tool_button(label: &str, key: &str) -> El {
     row()
         .key(key)
         .role("button")
@@ -337,9 +340,6 @@ pub(super) fn tool_sized(glyph: &'static rune::Icon, icon_size: f32, label: &str
         .size(36., 28.)
         .radius(6.)
         .center()
-        .hover(kit().c.hover)
-        .press(kit().c.pressed)
-        .child(icon(glyph, icon_size).color(kit().c.icon_muted))
 }
 
 const CLOCK: rune::Icon = rune::Icon {
