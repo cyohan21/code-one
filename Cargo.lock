@@ -723,6 +723,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "code-one-protocol",
+ "croner",
  "imagesize",
  "open",
  "portable-pty",
@@ -936,6 +937,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2b929dd2a135771f40afabd1073f85eed59c800b7c61901e5c254270497dad64"
 dependencies = [
  "cfg-if",
+]
+
+[[package]]
+name = "croner"
+version = "5.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ecc2cf2521b1ad228da5c87b135855eb146b4aed7a2da389afc682c540e5d515"
+dependencies = [
+ "chrono",
 ]
 
 [[package]]
