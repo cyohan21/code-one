@@ -1,7 +1,8 @@
+pub(crate) mod commands;
 mod context;
 pub(crate) mod history;
 pub(crate) mod mentions;
-use crate::{Workspace, appearance::kit, settings::Page, shell::button};
+use crate::{Workspace, appearance::kit, shell::button};
 pub(crate) use context::PickedText;
 use rune::{
     Align, Color, Cx, El, Key, KeyEvent, ScrollSpec, Side, Span, TextStyle, Tx, col, el, icon, row,
@@ -11,25 +12,6 @@ use rune_theme_opencode::icons;
 const FONT: TextStyle = TextStyle::new(13., 440.).lh(20.);
 use code_one_protocol::mentions::MAX_BYTES as MAX_DRAFT;
 
-const COMMANDS: &[(&str, Page)] = &[
-    ("/automation", Page::Automations),
-    ("/skills", Page::Skills),
-    ("/projects", Page::Projects),
-    ("/usage", Page::Usage),
-    ("/settings", Page::General),
-    ("/archive", Page::Archive),
-];
-pub fn execute(s: &mut Workspace) -> bool {
-    if let Some((_, page)) = COMMANDS
-        .iter()
-        .find(|(cmd, _)| *cmd == s.composer.text.trim())
-    {
-        s.composer.clear();
-        s.open_settings(*page);
-        return true;
-    }
-    false
-}
 pub fn spans(s: &Workspace) -> Vec<Span> {
     let mut spans = Vec::new();
     let text = &history::field(s).text;
@@ -39,7 +21,7 @@ pub fn spans(s: &Workspace) -> Vec<Span> {
             && s.skill_names.iter().any(|n| n == &word[2..word.len() - 1])
         {
             Color::p3(0.92, 0.73, 0.30)
-        } else if COMMANDS.iter().any(|(name, _)| *name == word) {
+        } else if word.starts_with('/') && commands::names(s).any(|name| name == word) {
             Color::p3(0.48, 0.74, 1.)
         } else {
             continue;
@@ -90,10 +72,9 @@ fn choices(s: &Workspace) -> Option<(usize, Vec<String>)> {
             .map(|n| format!("${{{n}}}"))
             .collect()
     } else if token.starts_with('/') {
-        COMMANDS
-            .iter()
-            .filter(|(n, _)| n.starts_with(token))
-            .map(|(n, _)| n.to_string())
+        commands::names(s)
+            .filter(|n| n.starts_with(token))
+            .map(str::to_owned)
             .collect()
     } else {
         mentions::options(s, token.strip_prefix('@')?)
@@ -281,7 +262,7 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                     stop(s)
                 }
             } else {
-                s.create()
+                commands::submit(s, tx)
             }
         });
     let form = col()
@@ -339,7 +320,13 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .focusable(enabled)
         .disabled(!enabled)
         .opacity(if enabled { 1. } else { 0.4 })
-        .on_press(move |s: &mut Workspace| if running { stop(s) } else { s.create() });
+        .on_press_tx(move |s: &mut Workspace, tx| {
+            if running {
+                stop(s)
+            } else {
+                commands::submit(s, tx)
+            }
+        });
     let toolbar = row()
         .h(44.)
         .w_full()

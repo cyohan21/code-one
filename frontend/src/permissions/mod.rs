@@ -27,6 +27,9 @@ impl Default for Permissions {
     }
 }
 impl Permissions {
+    pub(crate) fn choose_mode(&mut self) {
+        self.expanded = true;
+    }
     /// Capture this when creating a task; persist it through host.set_mode before starting its run.
     pub fn draft_mode(&self) -> &str {
         &self.mode
@@ -121,7 +124,7 @@ impl Permissions {
         c
     }
     pub fn review_view(&self, _cx: &mut Cx<Workspace>) -> El {
-        let p = tok::theme(true);
+        let p = crate::appearance::palette();
         let mut area = col().w_full().gap(6.);
         if !self.error.is_empty() {
             area = area.child(
@@ -267,10 +270,10 @@ fn mode_label(mode: &str) -> &'static str {
 fn note(s: impl Into<String>) -> El {
     text(s.into())
         .font(tok::type_::LABEL)
-        .color(tok::theme(true).text_secondary)
+        .color(crate::appearance::palette().text_secondary)
 }
 fn btn(label: &str, key: &str) -> El {
-    let p = tok::theme(true);
+    let p = crate::appearance::palette();
     el().key(key)
         .role("button")
         .label(label)

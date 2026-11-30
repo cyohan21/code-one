@@ -102,6 +102,9 @@ fn send(s: &mut Workspace, input: Value) {
 }
 
 impl Providers {
+    pub(crate) fn choose_model(&mut self) {
+        self.connections.picker = true;
+    }
     pub fn connections_refresh(&mut self) -> Value {
         self.connections.request(json!({"action":"connections"}))
     }
@@ -187,7 +190,7 @@ impl Providers {
     }
     pub fn connections_view(&self, _: &mut Cx<Workspace>) -> El {
         let c = &self.connections;
-        let p = tok::theme(true);
+        let p = crate::appearance::palette();
         let mut body = col().w_full().gap(12.).child(
             row()
                 .w_full()
@@ -289,7 +292,7 @@ impl Providers {
     }
     fn connection_form(&self, row: &Value) -> El {
         let c = &self.connections;
-        let p = tok::theme(true);
+        let p = crate::appearance::palette();
         let id = row["id"].as_str().unwrap_or("");
         let host = row["host"].as_str().unwrap_or("");
         let mut form = col().w_full().gap(6.);

@@ -42,7 +42,7 @@ pub(super) fn small(label: &str) -> El {
         .font(UI_SMALL)
         .color(tone("text-text-muted"))
 }
-fn choose(s: &mut Workspace, tx: &mut Tx) {
+pub(super) fn choose(s: &mut Workspace, tx: &mut Tx) {
     if s.editor.dirty() > 0 || s.editor.pending.values().any(|r| r["op"] != "viewSet") {
         s.editor.status = "Save or discard your edits before changing folders.".into();
         return;
@@ -790,7 +790,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                             text(words.clone())
                                 .absolute(x, y)
                                 .font(code_style())
-                                .color(tok::theme(true).text_secondary),
+                                .color(crate::appearance::palette().text_secondary),
                         );
                     }
                     paper = paper.on_layout_tx(|_: &mut Workspace, _, tx| {

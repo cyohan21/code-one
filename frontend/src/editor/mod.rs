@@ -54,6 +54,18 @@ pub struct Editor {
     export_menu: bool,
 }
 
+pub(crate) fn quick_open(s: &mut Workspace, tx: &mut rune::Tx) {
+    s.editor_layout = true;
+    s.editor.explorer.narrow_tree = true;
+    if s.narrow_window {
+        s.show_panel(false);
+    }
+    s.remember();
+    if s.editor.grant().is_none() {
+        view::choose(s, tx);
+    }
+    tx.focus_when_shown("explorer-filter", true);
+}
 impl Editor {
     pub(super) fn context_text(&self, path: &str) -> Option<&str> {
         self.files

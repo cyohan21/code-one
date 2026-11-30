@@ -47,6 +47,7 @@ pub struct Workspace {
     rename_session: Option<String>,
     session_name: TextEdit,
     settings_filter: TextEdit,
+    command_palette: Option<(TextEdit, usize)>,
     appearance: appearance_preferences::Preferences,
     settings_menu: bool,
     compact_settings: bool,
@@ -187,9 +188,6 @@ impl Workspace {
             return;
         }
         if self.saved_alternative.is_some() {
-            return;
-        }
-        if composer::execute(self) {
             return;
         }
         if !self.connected || self.composer.text.trim().is_empty() || self.running() {

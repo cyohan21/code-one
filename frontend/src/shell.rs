@@ -305,7 +305,8 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     if s.editor_layout && s.settings.is_none() {
         root = root.children(s.editor.context_layers());
     }
-    session_actions::layer(s, root.children(crate::new_drafts::menu(s)))
+    let root = session_actions::layer(s, root.children(crate::new_drafts::menu(s)));
+    crate::composer::commands::palette(s, root.on_key_preview(crate::composer::commands::shortcut))
 }
 
 pub(super) fn ghost(label: &str, key: &str) -> El {
