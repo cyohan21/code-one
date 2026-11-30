@@ -31,7 +31,7 @@ mkdir -p target/package
 tar -C target/release -czf target/package/code-one-linux.tar.gz code-one-frontend code-one-backend
 ```
 
-Both binaries were cross-linked for x86_64 using Debian Bookworm’s libxkbcommon and a glibc 2.36 target. The two ELF executables and the archive contents were verified. Both crates also passed an AArch64 Linux Rust check. A Linux release still needs a launch test of the extracted binaries on the target distribution, including its folder picker, PTY and display server. Set `CODE_ONE_PROFILE` to a fresh private directory during that test.
+The x86_64 package was built for glibc 2.36 and exercised on Debian Bookworm under X11 and Wayland. The desktop tests covered the native folder picker, editor save, authenticated service and PTY. Both crates also passed an AArch64 Linux Rust check. See [Linux package qualification](linux-qualification.md) for the exact artifact, execution environment and remaining physical-hardware coverage.
 
 ## Windows
 
