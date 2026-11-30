@@ -32,6 +32,8 @@ The macOS bundle passed strict ad-hoc signature verification, launched through L
 | Linux x86-64 | `ac2b45792af20a2b88968fde7aecca37f8852c379063e55db212f5b6425aaf8a` |
 | Windows x86-64 | `7a2fb38ca5ea1a63a375391da77ceb5057ad45db002c0d32ccd60859f80100ce` |
 
+A subsequent macOS package with the updated transcript and line index passed LaunchServices startup, strict ad-hoc signature verification and a copied-profile rollback to the previous bundle. The repeated imports added zero records after 118 service and two desktop records. After exercising Archive in the upgraded copy, restoring the cold backup reproduced the earlier inbox and the exact prelaunch backup bytes.
+
 ## Later platform journeys
 
 | Capability | Acceptance journey |

@@ -82,7 +82,7 @@ Preserve the chosen behavior when comparing with upstream controls or older scre
 
 ## Additional verified session behavior
 
-The restored inbox supports pinning, renaming, marking a session read or unread, copying its ID or title, exporting JSON and archiving. A native right-click journey renamed a disposable session and exported all 171 stored messages in order across multiple history pages. Merely fetching the export preserved its unread mark; opening the session cleared it. Parked new-session drafts survive navigation and restart independently, keep their selected project and mode, and can be discarded from the inbox. Two real browser tabs sent the same parked draft concurrently and a counting provider received one request and returned one answer. Remaining reference actions include copying a project ID and deleting an active session directly from its context menu.
+The restored inbox supports pinning, renaming, marking a session read or unread, copying its ID or title, exporting JSON and archiving. A native right-click journey renamed a disposable session and exported all 171 stored messages in order across multiple history pages. Merely fetching the export preserved its unread mark; opening the session cleared it. Parked new-session drafts survive navigation and restart independently, keep their selected project and mode, and can be discarded from the inbox. Two real browser tabs sent the same parked draft concurrently and a counting provider received one request and returned one answer. The session menu also offers Copy project ID for tasks with a bound project. Deleting an active session directly from its context menu remains open.
 
 ## Further workflow checks through `8cfacbf`
 
@@ -91,6 +91,10 @@ The restored inbox supports pinning, renaming, marking a session read or unread,
 - File mentions searched granted roots, disambiguated colliding names, applied inclusive line ranges and used unsaved buffer contents. Native and three browser engines exercised this. Stored prompt recall preserved the draft when navigating history, isolated projects, and worked across sessions and clients.
 - Thirteen local slash commands and a keyboard command palette were available. Native keyboard replay covered project file search, preserving an unsent draft and exporting all 171 messages. The reference dynamic plugin catalog and its argument handling remain open.
 - A fixed-interval automation ran twice on schedule with a controlled provider, paused, resumed and saved replies. A copied legacy interval schedule could be reviewed and handed off. General cron/event triggers and alternate automation targets and actions still require comparison.
+
+## Paired conversation at `f22f505`
+
+The same fixture conversation rendered in both apps at 1200 × 800 in light and dark. The first user bubble occupied (526.75, 108, 541.25, 37), the first reply began at (372, 203), and both Markdown list items matched vertically. The project label, header menu and docked composer matched within one point. The user message has a hover or keyboard-focus copy action. Native interaction pinned the actual session from its header menu, and `1f1216b` renamed it by clicking its title. The reference's contextual token and cost display, adjacent details and review buttons require separate workflow checks. The fixtures have different account and sidebar data.
 
 ## Closing a row
 
