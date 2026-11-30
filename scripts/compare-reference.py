@@ -22,21 +22,31 @@ def render(binary, args, env, directory, screen, theme, action):
     return {item["key"]: item for item in tree["elements"] if item.get("key")}
 
 
-def compare(reference, candidate):
-    for source, target in [
-        ("draft", "workspace-panel"),
-        ("titlebar", "titlebar"),
-        ("titlebar-settings", "settings"),
-        ("code-one-titlebar-wordmark", "code-one-titlebar-wordmark"),
-        ("code-one-wordmark", "code-one-wordmark"),
-        ("composer", "prompt-form"),
-    ]:
+def compare(reference, candidate, pairs):
+    for source, target in pairs:
         a, b = reference[source], candidate[target]
         error = max(abs(x - y) for x, y in zip(a["rect"], b["rect"]))
         if error > 1:
             raise ValueError(f"{source} bounds differ: {a['rect']} vs {b['rect']}")
         if source in ("titlebar", "composer") and a["fill"] != b["fill"]:
             raise ValueError(f"{source} fill differs: {a['fill']} vs {b['fill']}")
+
+
+HOME = [
+        ("draft", "workspace-panel"),
+        ("titlebar", "titlebar"),
+        ("titlebar-settings", "settings"),
+        ("code-one-titlebar-wordmark", "code-one-titlebar-wordmark"),
+        ("code-one-wordmark", "code-one-wordmark"),
+        ("composer", "prompt-form"),
+]
+EDITOR = [
+    ("editor-files-panel", "editor-files-panel"),
+    ("code-one-open-folder", "editor-open-folder"),
+    ("editor-agent-divider", "agent-divider"),
+    ("editor-agent-panel", "editor-agent-panel"),
+    ("composer", "prompt-form"),
+]
 
 
 def main():
@@ -61,12 +71,15 @@ def main():
             for theme in ("dark", "light"):
                 a = render(reference, ["--code-one-preview"], env, args.output / "reference", "home", theme, None)
                 b = render(rebuild, [], env, args.output / "rebuild", "home", theme, None)
-                compare(a, b)
+                compare(a, b, HOME)
                 print(f"{theme} home matched six reference bounds and both surface fills.", flush=True)
             for screen, old_key, new_key in [("settings", "titlebar-settings", "settings"),
                                              ("editor", "switch-task-layout", "layout")]:
-                render(reference, ["--code-one-preview"], env, args.output / "reference", screen, "dark", old_key)
-                render(rebuild, [], env, args.output / "rebuild", screen, "dark", new_key)
+                a = render(reference, ["--code-one-preview"], env, args.output / "reference", screen, "dark", old_key)
+                b = render(rebuild, [], env, args.output / "rebuild", screen, "dark", new_key)
+                if screen == "editor":
+                    compare(a, b, EDITOR)
+                    print("Editor panels, divider, folder picker and agent composer matched.", flush=True)
         finally:
             service.terminate()
             service.wait(timeout=10)

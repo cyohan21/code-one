@@ -71,7 +71,7 @@ pub(super) fn perform(
                 if text.len() <= 256 * 1024 {
                     let text = text.to_owned();
                     s.attach_workspace_text(path, &text);
-                    s.agent_panel = true;
+                    s.show_panel(true);
                     s.remember();
                 } else {
                     s.editor.status = "This file exceeds the 256 KiB draft limit.".into();
@@ -430,7 +430,7 @@ impl Workspace {
             (req["path"].as_str(), value["value"]["text"].as_str())
         {
             self.attach_workspace_text(name, text);
-            self.agent_panel = true;
+            self.show_panel(true);
             self.remember();
         }
     }

@@ -83,6 +83,8 @@ pub struct Workspace {
     unread: Vec<Task>,
     next_home: f64,
     agent_panel: bool,
+    compact_agent_panel: bool,
+    window_width: f32,
     panel_width: f32,
     resize_start: f32,
     queue: VecDeque<Command>,
@@ -225,6 +227,20 @@ impl Workspace {
             text: self.composer.text.clone(),
         });
     }
+    fn panel_open(&self) -> bool {
+        if self.narrow_window {
+            self.compact_agent_panel
+        } else {
+            self.agent_panel
+        }
+    }
+    fn show_panel(&mut self, open: bool) {
+        if self.narrow_window {
+            self.compact_agent_panel = open;
+        } else {
+            self.agent_panel = open;
+        }
+    }
     fn remember(&mut self) {
         let view = Command::Remember {
             pane: Some(code_one_protocol::tasks::Pane {
@@ -232,7 +248,7 @@ impl Workspace {
                 width: if self.panel_width > 0. {
                     self.panel_width as u16
                 } else {
-                    350
+                    400
                 },
             }),
             selected: self.current.as_ref().map(|c| c.task.id.clone()),
@@ -602,6 +618,7 @@ impl Workspace {
 }
 
 fn setup(s: &mut Workspace, wake: Waker) {
+    s.agent_panel = true;
     let (tx, rx) = mpsc::channel();
     s.inbox = Some(rx);
     s.sender = Some(tx.clone());
@@ -719,7 +736,7 @@ pub fn run_desktop() {
             s.settings = None;
             s.activity = None;
             if s.editor_layout {
-                s.agent_panel = true;
+                s.show_panel(true);
             }
             if s.saved_alternative.is_some() {
                 s.status = "Choose which draft to keep before closing.".into();

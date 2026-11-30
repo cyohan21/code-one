@@ -97,7 +97,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             bar = bar.trailing(
                 tool(
                     &glyph::LAYOUT_RIGHT,
-                    if s.agent_panel {
+                    if s.panel_open() {
                         "Hide agent"
                     } else {
                         "Show agent"
@@ -105,13 +105,13 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     "toggle-agent",
                 )
                 .on_press(|s: &mut Workspace| {
-                    s.agent_panel = !s.agent_panel;
+                    s.show_panel(!s.panel_open());
                     s.remember();
                 }),
             );
         }
         if s.editor_layout
-            && !s.agent_panel
+            && !s.panel_open()
             && let Some(task) = s.current.as_ref().filter(|c| !c.task.parked)
         {
             let id = task.task.id.clone();
@@ -163,48 +163,125 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         if s.terminal_panel {
             primary = primary.child(col().h(224.).w_full().child(s.terminal.view(_cx)));
         }
-        let mut content = row().grow(1.).shrink().w_full().child(primary);
-        if s.agent_panel {
+        let card = |element| kit().elevate(element, &kit().elevation.raised);
+        primary = primary
+            .key("editor-files-panel")
+            .min_w(0.)
+            .fill(p.bg)
+            .clip_rounded(10.)
+            .radius(10.);
+        let mut content = row().grow(1.).shrink().w_full();
+        if !s.panel_open() || !s.narrow_window {
+            content = content.child(card(primary));
+        }
+        if s.panel_open() {
+            let max = (s.window_width - 16. - 320. - 8.).max(280.);
             let width = if s.panel_width > 0. {
                 s.panel_width
             } else {
-                350.
-            };
-            let separator = el()
-                .key("agent-divider")
-                .role("separator")
-                .label("Resize agent panel")
-                .w(6.)
+                400.
+            }
+            .clamp(280., max);
+            let mut agent = col()
+                .key("editor-agent-panel")
+                .role("complementary")
+                .label("Agent panel")
+                .min_w(0.)
+                .min_h(0.)
                 .h_full()
-                .fill(p.control_off)
-                .on_drag(move |s: &mut Workspace, drag, _| match drag.phase {
-                    rune::Phase::Down => s.resize_start = width,
-                    rune::Phase::Move => {
-                        s.panel_width = (s.resize_start - drag.dx).clamp(220., 700.)
-                    }
-                    rune::Phase::Up => s.remember(),
-                });
-            content = content
-                .child(separator)
-                .child(col().w(width).h_full().child(conversation(s, _cx)));
+                .fill(p.bg)
+                .clip_rounded(10.)
+                .radius(10.);
+            if s.narrow_window {
+                agent = agent.grow(1.);
+            } else {
+                let separator = el()
+                    .key("agent-divider")
+                    .role("separator")
+                    .label("Resize agent panel")
+                    .focusable(true)
+                    .cursor(rune::Cursor::ResizeColumn)
+                    .w(8.)
+                    .h_full()
+                    .fill(kit().c.bg_deep)
+                    .on_key(move |s: &mut Workspace, ev, _| {
+                        let delta = match ev.key {
+                            rune::Key::Left => 24.,
+                            rune::Key::Right => -24.,
+                            _ => return false,
+                        };
+                        s.panel_width = (width + delta).clamp(280., max);
+                        s.remember();
+                        true
+                    })
+                    .on_drag(move |s: &mut Workspace, drag, _| match drag.phase {
+                        rune::Phase::Down => s.resize_start = width,
+                        rune::Phase::Move => {
+                            s.panel_width = (s.resize_start - drag.dx).clamp(280., max)
+                        }
+                        rune::Phase::Up => s.remember(),
+                    });
+                content = content.child(separator);
+                agent = agent.w(width);
+            }
+            if s.starting() {
+                agent = agent.child(
+                    col()
+                        .key("editor-draft-activity")
+                        .w_full()
+                        .fill(kit().c.bg_deep)
+                        .padding(12.)
+                        .gap(5.)
+                        .border_sides([0., 0., 1., 0.], kit().c.border_muted)
+                        .child(
+                            row()
+                                .w_full()
+                                .center_y()
+                                .child(
+                                    text("Agent activity")
+                                        .font(TextStyle::new(16., 560.))
+                                        .color(p.text)
+                                        .grow(1.),
+                                )
+                                .child(ghost("View log", "workbench-open-log").on_press(
+                                    |s: &mut Workspace| {
+                                        s.activity = Some((
+                                            String::new(),
+                                            "No actions recorded yet.".into(),
+                                        ));
+                                    },
+                                )),
+                        )
+                        .child(
+                            text("No actions recorded yet.")
+                                .font(TextStyle::new(12., 540.).lh(17.))
+                                .color(p.text_secondary),
+                        ),
+                );
+            }
+            content = content.child(card(agent.child(conversation(s, _cx))));
         }
         content
     } else {
         conversation(s, _cx)
     };
-    let panel = kit().elevate(
-        col()
-            .key("workspace-panel")
-            .grow(1.)
-            .shrink()
-            .min_w(0.)
-            .h_full()
-            .fill(p.bg)
-            .radius(10.)
-            .clip_rounded(10.)
-            .child(surface),
-        &kit().elevation.raised,
-    );
+    let panel = if s.editor_layout && s.settings.is_none() {
+        surface
+    } else {
+        kit().elevate(
+            col()
+                .key("workspace-panel")
+                .grow(1.)
+                .shrink()
+                .min_w(0.)
+                .h_full()
+                .fill(p.bg)
+                .radius(10.)
+                .clip_rounded(10.)
+                .child(surface),
+            &kit().elevation.raised,
+        )
+    };
     let show_inbox = !s.editor_layout && !s.narrow_window && !s.inbox_hidden;
     let main = row()
         .w_full()
@@ -225,9 +302,12 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         .child(main)
         .on_layout_tx(|s: &mut Workspace, bounds, tx| {
             let narrow = bounds[2] < 680.;
-            if s.narrow_window != narrow {
+            if s.narrow_window != narrow || s.window_width != bounds[2] {
+                s.window_width = bounds[2];
+                if s.narrow_window != narrow {
+                    s.inbox_drawer = false;
+                }
                 s.narrow_window = narrow;
-                s.inbox_drawer = false;
             } else {
                 tx.live_only();
             }
