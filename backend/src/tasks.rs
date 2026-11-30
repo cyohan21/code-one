@@ -87,14 +87,15 @@ impl Store {
         }
         let jobs = crate::runs::Jobs::default();
         let logs = Arc::new(logs);
-        let deletion = deletion::worker(db.clone(), jobs.clone(), logs.clone());
+        let tools = Arc::new(code_one_backend::tools::Host::default());
+        let deletion = deletion::worker(db.clone(), jobs.clone(), logs.clone(), tools.clone());
         Ok(Self(
             db,
             Arc::default(),
             jobs,
             Arc::default(),
             logs,
-            Arc::default(),
+            tools,
             deletion,
         ))
     }

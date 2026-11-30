@@ -438,6 +438,17 @@ fn active_delete_undo_is_single_use_and_restart_cleans_only_its_target() {
     };
     let token = Uuid::new_v4().to_string();
     let another = Uuid::new_v4().to_string();
+    {
+        let db = store.0.lock().unwrap();
+        db.execute("INSERT INTO tool_review(id,task,run,project,root,identity,mode,proposal,state) VALUES('tool',?,'r','p','/','fixture','build',json_object('tool','read'),'executing')",[&id]).unwrap();
+    }
+    assert!(store.run_from(stage(&id, &token), false).is_err());
+    store
+        .0
+        .lock()
+        .unwrap()
+        .execute("DELETE FROM tool_review WHERE id='tool'", [])
+        .unwrap();
     assert!(store.run_from(stage("", &token), false).is_err());
     assert!(store.run_from(stage(&id, ""), false).is_err());
     store.run_from(stage(&id, &token), false).unwrap();

@@ -47,6 +47,19 @@ pub(super) fn stage(db: &mut Connection, id: &str, token: &str) -> Result<Reply,
         Some(due) if due > at => due,
         Some(_) => return Err(conflict()),
         None => {
+            if tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM tool_review WHERE task=? AND state='executing')",
+                    [id],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(db_error)?
+            {
+                return Err((
+                    StatusCode::CONFLICT,
+                    "Wait for the approved action to finish before deleting this session.".into(),
+                ));
+            }
             if tx.execute("UPDATE task SET archived=2 WHERE id=?1 AND archived=0 AND NOT EXISTS(SELECT 1 FROM new_draft WHERE task=?1)
           AND NOT EXISTS(SELECT 1 FROM spent_delete_token WHERE token=?2)",params![id,token]).map_err(db_error)? != 1 {return Err(conflict());}
             let due = at + 8_000;
@@ -89,7 +102,12 @@ pub(super) fn undo(db: &mut Connection, id: &str, token: &str) -> Result<Reply, 
     Ok(Reply::Saved)
 }
 
-fn sweep(db: &mut Connection, jobs: &Jobs, logs: &std::path::Path) -> Result<Option<i64>, String> {
+fn sweep(
+    db: &mut Connection,
+    jobs: &Jobs,
+    logs: &std::path::Path,
+    tools: &code_one_backend::tools::Host,
+) -> Result<Option<i64>, String> {
     loop {
         let (due, id): (i64, String) = match db
             .query_row(
@@ -138,6 +156,7 @@ fn sweep(db: &mut Connection, jobs: &Jobs, logs: &std::path::Path) -> Result<Opt
         tx.execute("INSERT INTO deleted_task VALUES(?)", [&id])
             .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
+        tools.forget_task(&id);
         for run in running {
             jobs.cancel(&run);
         }
@@ -146,12 +165,17 @@ fn sweep(db: &mut Connection, jobs: &Jobs, logs: &std::path::Path) -> Result<Opt
     }
 }
 
-pub(super) fn worker(db: Db, jobs: Jobs, logs: Arc<std::path::PathBuf>) -> mpsc::SyncSender<()> {
+pub(super) fn worker(
+    db: Db,
+    jobs: Jobs,
+    logs: Arc<std::path::PathBuf>,
+    tools: Arc<code_one_backend::tools::Host>,
+) -> mpsc::SyncSender<()> {
     let (send, rx) = mpsc::sync_channel(1);
     std::thread::spawn(move || {
         loop {
             let result = match db.lock() {
-                Ok(mut c) => sweep(&mut c, &jobs, &logs),
+                Ok(mut c) => sweep(&mut c, &jobs, &logs, &tools),
                 Err(_) => return,
             };
             let wait = match result {

@@ -112,6 +112,12 @@ fn expire(db: &Connection) -> Result<()> {
     Ok(())
 }
 impl Host {
+    pub fn forget_task(&self, task: &str) {
+        if let Ok(mut armed) = self.armed.lock() {
+            armed.remove(task);
+        }
+    }
+
     pub fn set_mode(&self, db: &mut Connection, task: &str, next: Mode) -> Result<()> {
         if next == Mode::BuildUnrestricted {
             return Err("Unrestricted mode requires confirmation in the local desktop app".into());
