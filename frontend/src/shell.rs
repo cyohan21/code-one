@@ -229,6 +229,39 @@ fn inbox(s: &Workspace) -> El {
     inbox
 }
 
+fn conversation_message(role: &str, source: &str) -> El {
+    let p = tok::theme(true);
+    let author = match role {
+        "user" => "You",
+        "assistant" => "Assistant",
+        "system" => "System",
+        "tool" => "Tool",
+        other => other,
+    };
+    let content = if role == "assistant" {
+        rune_kit::Markdown::new(source)
+            .selectable(true)
+            .scroll_wide(true)
+            .tasks_read_only()
+            .build(&rune_kit::Kit::neutral(true))
+    } else {
+        text(source.to_owned())
+            .selectable(true)
+            .w_full()
+            .font(tok::type_::BODY)
+            .color(p.text)
+    };
+    col()
+        .w_full()
+        .gap(4.)
+        .child(
+            text(author.to_owned())
+                .font(tok::type_::LABEL)
+                .color(p.text_secondary),
+        )
+        .child(content)
+}
+
 fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     let p = tok::theme(true);
     let field = text_input(&s.composer, tok::type_::BODY)
@@ -301,14 +334,32 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 },
             ));
         }
-        for m in &task.messages {
-            messages = messages.child(
-                text(m.text.clone())
-                    .w_full()
-                    .font(tok::type_::BODY)
-                    .color(p.text),
-            );
-        }
+        messages = messages.child(
+            col()
+                .key(format!(
+                    "transcript-{}-{:?}-{:?}",
+                    task.task.id, task.older, task.newer
+                ))
+                .w_full()
+                .gap(10.)
+                .growth(rune::GrowthSpec::default())
+                .virtual_rows(
+                    task.messages.len(),
+                    80.,
+                    |_: &Workspace, index| index.to_string().into(),
+                    |s: &Workspace, index| {
+                        let Some(message) = s.current.as_ref().and_then(|c| c.messages.get(index))
+                        else {
+                            return el();
+                        };
+                        rune::memo(
+                            format!("transcript-row-{index}"),
+                            (&message.role, &message.text),
+                            || conversation_message(&message.role, &message.text),
+                        )
+                    },
+                ),
+        );
         if let Some(anchor) = task.newer {
             let id = task.task.id.clone();
             messages = messages.child(button("Later messages", "newer-messages").on_press(
