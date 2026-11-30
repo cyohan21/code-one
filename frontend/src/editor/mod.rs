@@ -12,6 +12,7 @@ mod output;
 mod recovery;
 mod save_copy;
 mod session;
+mod side;
 mod view;
 mod viewport;
 use crate::Workspace;
@@ -301,6 +302,13 @@ impl Editor {
                 Some(p.into())
             }
         };
+        self.explorer.side = self.explorer.side.take().and_then(|p| mapped(&p));
+        self.explorer.compare = self.explorer.compare.take().and_then(|p| mapped(&p));
+        self.explorer.clipboard = self
+            .explorer
+            .clipboard
+            .take()
+            .and_then(|(p, cut)| mapped(&p).map(|next| (next, cut)));
         self.move_tab_records(mapped);
         for (key, mut buf) in std::mem::take(&mut self.files) {
             if let Some(k) = mapped(&key) {
@@ -332,6 +340,9 @@ impl Editor {
 
     fn close_file(&mut self, path: &str) {
         self.files.remove(path);
+        if self.explorer.side.as_deref() == Some(path) {
+            self.explorer.side = None;
+        }
         if self.active.as_deref() == Some(path) {
             self.active = self.files.keys().next_back().cloned();
             self.selected = self.active.clone();

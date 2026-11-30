@@ -15,6 +15,7 @@ pub(super) struct Explorer {
     pub compare: Option<String>,
     pub comparing: String,
     pub comparison: Option<(String, super::diff::ChangeSet, usize)>,
+    pub side: Option<String>,
     pub narrow_tree: bool,
     pub narrow: bool,
     pub due: Option<rune::time::Instant>,
@@ -59,6 +60,7 @@ pub(super) fn perform(
     s.editor.explorer.menu = None;
     match action {
         "open" => open_file(s, path),
+        "side" => super::side::open(s, path),
         "chat" => {
             if let Some(text) = s.editor.context_text(path) {
                 if text.len() <= 256 * 1024 {
@@ -199,6 +201,7 @@ impl Editor {
             menu = add(menu, "newFile", "New File…", true);
             menu = add(menu, "newFolder", "New Folder…", true);
         } else {
+            menu = add(menu, "side", "Open to the Side", true);
             menu = add(menu, "open", "Open in Editor", true);
         }
         menu = add(

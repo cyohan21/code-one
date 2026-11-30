@@ -223,7 +223,7 @@ impl Editor {
         req["workspace"] = json!(self.workspace);
         req["root"] = json!(self.root);
         req["ticket"] = json!(id);
-        if req["op"] == "read" {
+        if req["op"] == "read" && req["side"] != true {
             self.last_read = id.clone();
         }
         self.pending.insert(id, req.clone());

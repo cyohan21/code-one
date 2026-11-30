@@ -236,6 +236,7 @@ pub(super) fn editor(e: &Editor) -> El {
     if !e.status.is_empty() {
         pane = pane.child(small(&e.status).px(10.).py(4.));
     }
+    let pane = super::side::view(e, pane);
     let body = row()
         .key("editor-workspace-content")
         .grow(1.)
@@ -961,7 +962,7 @@ pub(super) fn code_style() -> TextStyle {
         .lh(super::viewport::LINE_HEIGHT)
         .mono()
 }
-fn shortcut(s: &mut Workspace, path: &str, ev: &KeyEvent, tx: &mut Tx) -> bool {
+pub(super) fn shortcut(s: &mut Workspace, path: &str, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if (ev.mods.cmd || ev.mods.ctrl)
         && matches!(ev.key, Key::Home | Key::End)
         && let Some(buf) = s.editor.files.get(path)
