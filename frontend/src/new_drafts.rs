@@ -95,16 +95,21 @@ pub(super) fn cards(s: &Workspace, mut items: El) -> El {
     for draft in drafts {
         let id = draft.id.clone();
         let target = id.clone();
-        let title = if let Some(c) = &s.current
-            && c.task.id == id
-        {
-            s.composer
+        let preview;
+        let title = if s.current.as_ref().is_some_and(|c| c.task.id == id) {
+            preview = s
+                .composer
                 .text
-                .trim()
-                .lines()
-                .next()
-                .filter(|t| !t.is_empty())
-                .unwrap_or("New session")
+                .trim_start()
+                .chars()
+                .take_while(|c| *c != '\n')
+                .take(80)
+                .collect::<String>();
+            if preview.is_empty() {
+                "New session"
+            } else {
+                &preview
+            }
         } else {
             &draft.title
         };
