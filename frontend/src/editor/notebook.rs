@@ -266,7 +266,7 @@ pub(super) fn more_actions(e: &Editor, path: &str, b: &Buffer, state: &str) -> E
         let path = path.to_owned();
         commands = commands.child(
             button("Complete", "nb/complete")
-                .disabled(running || state != "idle")
+                .disabled(running || e.busy(&path, "shutdown") || state != "idle")
                 .on_press(move |s: &mut Workspace| super::notebook_completion::ask(s, &path, i)),
         );
     }
@@ -280,6 +280,7 @@ pub(super) fn more_actions(e: &Editor, path: &str, b: &Buffer, state: &str) -> E
                 .disabled(
                     running
                         || state == "unavailable"
+                        || e.busy(&path, "shutdown")
                         || !range.iter().any(|c| c["cell_type"] == "code"),
                 )
                 .on_press(move |s: &mut Workspace| kernel(s, &path, scope, Some(i))),
