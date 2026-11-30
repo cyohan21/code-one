@@ -779,7 +779,13 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     }),
             )
             .child(el().grow(1.))
-            .child(ghost("Activity", "activity").on_press(crate::activity::open));
+            .child(ghost("Activity", "activity").on_press(crate::activity::open))
+            .children(
+                task.response
+                    .as_ref()
+                    .filter(|_| !s.narrow_window && !s.editor_layout)
+                    .and_then(crate::activity::summary),
+            );
         body = body
             .pb(12.)
             .items_center()

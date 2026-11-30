@@ -210,6 +210,8 @@ pub struct Conversation {
     pub last_user: Option<i64>,
     pub project: Option<String>,
     pub latest_run: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response: Option<crate::response_usage::ResponseUsage>,
     pub task: Task,
     pub draft: String,
     pub messages: Vec<Message>,
