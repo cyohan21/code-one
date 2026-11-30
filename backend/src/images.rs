@@ -17,8 +17,20 @@ pub fn init(db: &Connection) -> rusqlite::Result<()> {
     END;")
 }
 pub fn put(db: &Connection, task: &str, p: &Picture) -> Result<(), String> {
+    // New drafts receive a UUID before their first save. Imported sessions retain
+    // their stable migration IDs and can receive attachments once they exist.
     if uuid::Uuid::parse_str(task).is_err()
-        || uuid::Uuid::parse_str(&p.id).is_err()
+        && !db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM task WHERE id=? AND archived=0)",
+                [task],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(|e| e.to_string())?
+    {
+        return Err("Open a session to attach an image.".into());
+    }
+    if uuid::Uuid::parse_str(&p.id).is_err()
         || p.name.trim().is_empty()
         || p.name.len() > 255
         || p.name.chars().any(char::is_control)

@@ -568,3 +568,38 @@ fn active_delete_undo_is_single_use_and_restart_cleans_only_its_target() {
             .is_none()
     );
 }
+
+#[test]
+fn imported_sessions_can_attach_and_reopen_new_images() {
+    use code_one_protocol::images::{Picture, wire};
+    let home = tempfile::tempdir().unwrap();
+    let store = Store::open(home.path()).unwrap();
+    let task = format!("legacy-{}", "a".repeat(64));
+    let id = Uuid::new_v4().to_string();
+    let upload = || {
+        Command::PutPicture { task: task.clone(), picture: Picture {
+        id: id.clone(), name: "pixel.png".into(), mime: String::new(),
+        data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aFe4AAAAASUVORK5CYII=".into(),
+    }}
+    };
+    assert!(store.run_from(upload(), false).is_err());
+    let draft = wire("Review", std::slice::from_ref(&id)).into_owned();
+    store
+        .0
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO task(id,title,draft) VALUES(?,'Imported',?)",
+            [&task, &draft],
+        )
+        .unwrap();
+    assert!(matches!(
+        store.run_from(upload(), false),
+        Ok(Reply::PictureSaved)
+    ));
+    let Ok(Reply::Picture(picture)) = store.run_from(Command::GetPicture { id }, false) else {
+        panic!("missing image")
+    };
+    assert_eq!(picture.mime, "image/png");
+    assert_eq!(open(&store, Command::Open { id: task }).draft, draft);
+}
