@@ -4,8 +4,14 @@ use crate::{appearance::kit, shell};
 use rune_kit::Dialog;
 use rune_theme_opencode::icons as glyph;
 
+const PENCIL: rune::Icon = rune::Icon {
+    name: "project-pencil",
+    view: 16.,
+    body: r#"<path d="m2.5 13.5 1-3.6 7.8-7.8a1.4 1.4 0 0 1 2 2l-7.8 7.8-3 1.6Zm7.5-10 2 2" fill="none" stroke="currentColor" stroke-linejoin="round"/>"#,
+};
+
 impl Projects {
-    pub(crate) fn sidebar(&self) -> El {
+    pub(crate) fn sidebar(&self, s: &Workspace) -> El {
         let folders = entries(&self.snapshot, "projects");
         let mut list = col().w_full().gap(2.).child(
             row()
@@ -25,51 +31,56 @@ impl Projects {
                         .on_press_tx(Projects::begin_create),
                 ),
         );
-        if folders.is_empty() {
-            return list;
-        }
-        for (id, name) in std::iter::once((None, "All sessions")).chain(
-            folders
-                .iter()
-                .map(|p| (p["id"].as_str(), string(p, "name"))),
-        ) {
-            let selected = self.snapshot["selected"].as_str() == id;
-            let key = id.unwrap_or("all");
-            let target = id.map(str::to_owned);
-            let folder = shell::inbox_action(&glyph::FOLDER, name, &format!("inbox-folder-{key}"))
+        for project in folders {
+            let Some(id) = project["id"].as_str() else {
+                continue;
+            };
+            let name = string(project, "name");
+            let selected = self.snapshot["selected"].as_str() == Some(id);
+            let target = (!selected).then(|| id.to_owned());
+            let folder = shell::inbox_action(&glyph::FOLDER, name, &format!("inbox-folder-{id}"))
+                .pr(34.)
+                .expanded(selected)
                 .fill(if selected {
                     kit().c.pressed
                 } else {
                     rune::Color::TRANSPARENT
                 })
-                .grow(1.)
-                .shrink()
-                .min_w(0.)
                 .disabled(self.busy)
                 .on_press(move |s: &mut Workspace| {
-                    if s.projects.selected() != target {
-                        send(s, json!({"action":"projects.select","project":target}));
-                    }
+                    send(s, json!({"action":"projects.select","project":target}));
                 });
-            let mut item = row().w_full().gap(4.).center_y().child(folder);
-            if let Some(id) = id {
-                let id = id.to_owned();
-                let name = name.to_owned();
-                item = item.child(
-                    shell::tool(
-                        &glyph::EDIT,
-                        &format!("Edit {name}"),
-                        &format!("edit-folder-{id}"),
-                    )
-                    .size(24., 24.)
-                    .on_press(move |s: &mut Workspace| {
+            let edit = shell::tool_button(&format!("Edit {name}"), &format!("edit-folder-{id}"))
+                .size(26., 26.)
+                .pin(None, Some(1.), Some(3.), None)
+                .group_opacity(0., 1.)
+                .child(rune::icon(&PENCIL, 15.).color(kit().c.icon_base))
+                .disabled(self.busy)
+                .on_press({
+                    let id = id.to_owned();
+                    let name = name.to_owned();
+                    move |s: &mut Workspace| {
                         Projects::manage(s);
                         s.projects.editing = Some(id.clone());
                         s.projects.rename = TextEdit::new(&name);
-                    }),
-                );
+                    }
+                });
+            list = list.child(
+                el().key(format!("project-row-{id}"))
+                    .w_full()
+                    .radius(6.)
+                    .hover(kit().c.hover)
+                    .hover_group()
+                    .child(folder)
+                    .child(edit),
+            );
+            if selected {
+                list = list.child(shell::session_list(
+                    s,
+                    col().w_full().pl(16.).gap(2.),
+                    Some(id),
+                ));
             }
-            list = list.child(item);
         }
         list
     }

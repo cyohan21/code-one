@@ -74,21 +74,21 @@ impl Workspace {
     }
 }
 
-pub(super) fn cards(s: &Workspace, mut items: El) -> El {
-    let project = s.projects.selected();
+pub(super) fn cards(s: &Workspace, mut items: El, project: Option<&str>) -> El {
+    let blank = s.current.is_none() && s.projects.selected().as_deref() == project;
     let mut drafts = s
         .tasks
         .iter()
-        .filter(|t| t.parked && (project.is_none() || t.project == project))
+        .filter(|t| t.parked && t.project.as_deref() == project)
         .peekable();
-    if drafts.peek().is_none() && s.current.is_some() {
+    if drafts.peek().is_none() && !blank {
         return items;
     }
     items = items.child(shell::section("Drafts"));
-    if s.current.is_none() {
-        let name = s.projects.selected_name().unwrap_or("Personal");
+    let subtitle = project.is_none().then_some("Personal");
+    if blank {
         items = items.child(
-            shell::inbox_card("New session", name, "current-draft", true, None)
+            shell::inbox_card("New session", subtitle, "current-draft", true, None)
                 .on_press(|s: &mut Workspace| s.inbox_drawer = false),
         );
     }
@@ -113,13 +113,9 @@ pub(super) fn cards(s: &Workspace, mut items: El) -> El {
         } else {
             &draft.title
         };
-        let name = s
-            .projects
-            .name_for(draft.project.as_deref())
-            .unwrap_or("Personal");
         let active = s.current.as_ref().is_some_and(|t| t.task.id == id);
         items = items.child(
-            shell::inbox_card(title, name, &format!("parked-{id}"), active, None)
+            shell::inbox_card(title, subtitle, &format!("parked-{id}"), active, None)
                 .on_secondary_press(move |s: &mut Workspace, p, _| {
                     s.new_drafts.menu = Some((target.clone(), p))
                 })

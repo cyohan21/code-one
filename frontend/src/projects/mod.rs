@@ -29,9 +29,6 @@ impl Projects {
     pub fn selected(&self) -> Option<String> {
         self.snapshot["selected"].as_str().map(str::to_owned)
     }
-    pub fn selected_name(&self) -> Option<&str> {
-        self.name_for(self.snapshot["selected"].as_str())
-    }
     pub fn name_for(&self, id: Option<&str>) -> Option<&str> {
         let id = id?;
         entries(&self.snapshot, "projects")
@@ -245,12 +242,25 @@ impl Projects {
     }
     fn details(&self, p: &Value, skills: &[String]) -> El {
         let id = string(p, "id");
-        let mut view=col().gap(8.).w_full()
-    .child(input(&self.rename,"project-rename","Edit project name","Name",self.busy,|p|&mut p.rename))
-    .child(button("Save name",&format!("rename-{id}"))
-      .disabled(self.busy|| self.rename.text.trim().is_empty() || self.rename.text.trim()==string(p,"name"))
-      .on_press({let id=id.to_owned();move|s:&mut Workspace|send(s,json!({"action":"projects.rename","project":id,"name":s.projects.rename.text.trim()}))}))
-    .child(label("Source folders"));
+        let save_id = id.to_owned();
+        let name = row().w_full().center_y().gap(8.)
+            .child(input(&self.rename, "project-rename", "Edit project name", "Name", self.busy, |p| &mut p.rename).grow(1.).shrink().min_w(0.))
+            .child(button("Save name", &format!("rename-{id}"))
+                .disabled(self.busy || self.rename.text.trim().is_empty() || self.rename.text.trim()==string(p,"name"))
+                .on_press(move |s: &mut Workspace| send(s,json!({"action":"projects.rename","project":save_id,"name":s.projects.rename.text.trim()}))));
+        let mut folders = card().child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.)
+                .child(title("Source folders").grow(1.))
+                .child(action(
+                    self,
+                    "Add folder",
+                    format!("project-pick-{id}"),
+                    json!({"action":"projects.pick_folder","project":id}),
+                )),
+        );
         for (i, folder) in entries(p, "folders").iter().enumerate() {
             let fid = string(folder, "id");
             let approved = folder["approved"].as_bool().unwrap_or(false);
@@ -267,7 +277,7 @@ impl Projects {
             } else {
                 "Access disabled"
             };
-            let mut controls = row().gap(6.);
+            let mut controls = row().w_full().flex_wrap().gap(6.);
             if approved {
                 controls=controls.child(action(self,if enabled{"Disable"}else{"Enable"},format!("folder-enable-{fid}"),json!({"action":"projects.folder.enable","project":id,"folder":fid,"enabled":!enabled})));
             }
@@ -285,24 +295,18 @@ impl Projects {
                 format!("folder-remove-{fid}"),
                 json!({"action":"projects.folder.remove","project":id,"folder":fid}),
             ));
-            view = view.child(
+            folders = folders.child(
                 col()
-                    .gap(4.)
                     .w_full()
-                    .child(title(string(folder, "path")))
+                    .gap(6.)
+                    .child(title(string(folder, "path")).w_full().wrap())
                     .child(label(format!("{role} • {status}")))
                     .child(controls),
             );
         }
-        view = view.child(action(
-            self,
-            "Choose folder…",
-            format!("project-pick-{id}"),
-            json!({"action":"projects.pick_folder","project":id}),
-        ));
-        view = view.child(title("Inherited skills"));
+        let mut inherited = card().child(title("Inherited skills"));
         if skills.is_empty() {
-            view = view.child(
+            inherited = inherited.child(
                 button("Register a skill", "folder-register-skill").on_press(
                     |s: &mut Workspace| {
                         s.projects.dismiss();
@@ -316,26 +320,36 @@ impl Projects {
                 .iter()
                 .any(|v| v.as_str() == Some(name));
             let caption = if attached { "Detach" } else { "Attach" };
-            view = view.child(row().w_full().gap(8.).center_y()
+            inherited = inherited.child(row().w_full().gap(8.).center_y()
                 .child(title(name).grow(1.).shrink().min_w(0.).truncate())
                 .child(action(self,caption,format!("folder-skill-{id}-{name}"),json!({"action":"projects.skill","project":id,"name":name,"enabled":!attached}))
                     .label(format!("{caption} {name}"))));
         }
         let target = id.to_owned();
-        view = view.child(
-            button("New session here", &format!("new-session-in-{id}"))
-                .disabled(self.busy)
-                .on_press(move |s: &mut Workspace| {
-                    if s.projects.selected().as_deref() == Some(&target) {
-                        s.projects.dismiss();
-                        s.navigate(None);
-                    } else {
-                        send(s, json!({"action":"projects.select","project":target}));
-                    }
-                }),
-        );
+        let new_session = button("New session here", &format!("new-session-in-{id}"))
+            .disabled(self.busy)
+            .on_press(move |s: &mut Workspace| {
+                if s.projects.selected().as_deref() == Some(&target) {
+                    s.projects.dismiss();
+                    s.navigate(None);
+                } else {
+                    send(s, json!({"action":"projects.select","project":target}));
+                }
+            });
+        let mut view = col()
+            .w_full()
+            .gap(14.)
+            .child(
+                col()
+                    .w_full()
+                    .gap(6.)
+                    .child(title("Project name"))
+                    .child(name),
+            )
+            .child(folders)
+            .child(inherited);
         let key = format!("project-delete-{id}");
-        let mut footer = row().gap(6.);
+        let mut footer = row().w_full().center_y().flex_wrap().gap(8.);
         if self.confirm.as_deref() == Some(id) {
             view = view.child(label(
                 "Remove this project and its folder grants? Its tasks and files are kept.",
@@ -354,15 +368,17 @@ impl Projects {
         } else {
             footer = footer
                 .child(
-                    button("Remove project", &key)
+                    crate::shell::ghost("Remove project", &key)
                         .disabled(self.busy)
                         .on_press({
                             let id = id.to_owned();
                             move |s: &mut Workspace| s.projects.confirm = Some(id.clone())
                         }),
                 )
+                .child(el().grow(1.))
+                .child(new_session)
                 .child(
-                    button("Done", &format!("project-done-{id}"))
+                    crate::shell::button("Done", &format!("project-done-{id}"))
                         .disabled(self.busy)
                         .on_press(|s: &mut Workspace| {
                             s.projects.dismiss();

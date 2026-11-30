@@ -51,6 +51,7 @@ pub struct Workspace {
     location: location::Location,
     new_drafts: new_drafts::NewDrafts,
     inbox_offset: usize,
+    project_offset: usize,
     session_menu: Option<(String, Option<rune::PointerPress>)>,
     rename_session: Option<String>,
     deletion: session_delete::State,
@@ -418,7 +419,7 @@ impl Workspace {
                         self.projects.receive(value);
                         self.location.invalidate();
                         if changed {
-                            self.inbox_offset = 0;
+                            self.project_offset = 0;
                             self.navigate(None);
                         }
                     }
@@ -552,7 +553,11 @@ impl Workspace {
                         ) && !self.tasks.iter().any(|t| t.id == conversation.task.id)
                         {
                             self.tasks.insert(0, conversation.task.clone());
-                            self.inbox_offset = 0;
+                            if conversation.task.project.is_some() {
+                                self.project_offset = 0;
+                            } else {
+                                self.inbox_offset = 0;
+                            }
                         }
                         let same = self
                             .current

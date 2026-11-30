@@ -411,19 +411,29 @@ fn inbox(s: &Workspace) -> El {
                 .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::Automations)),
         );
     }
-    let mut items = col()
+    let items = col()
         .w_full()
         .gap(2.)
         .scroll(ScrollSpec::default())
         .grow(1.);
-    items = crate::new_drafts::cards(s, items.child(s.projects.sidebar()));
-    let selected = s.projects.selected();
+    inbox.child(session_list(s, items.child(s.projects.sidebar(s)), None))
+}
+
+pub(super) fn session_list(s: &Workspace, items: El, project: Option<&str>) -> El {
+    let c = &kit().c;
+    let nested = project.is_some();
+    let mut items = crate::new_drafts::cards(s, items, project);
     let filtered = s
         .tasks
         .iter()
-        .filter(|task| !task.parked && (selected.is_none() || task.project == selected));
+        .filter(|task| !task.parked && task.project.as_deref() == project);
+    let page = if nested {
+        s.project_offset
+    } else {
+        s.inbox_offset
+    };
     let count = filtered.clone().count();
-    let offset = s.inbox_offset.min(count.saturating_sub(1) / 40 * 40);
+    let offset = page.min(count.saturating_sub(1) / 40 * 40);
     let mut group = None;
     let now = crate::unix_seconds();
     for item in filtered.skip(offset).take(40) {
@@ -432,19 +442,15 @@ fn inbox(s: &Workspace) -> El {
         } else if item.pinned {
             "Pinned"
         } else {
-            "Recent"
+            "Recents"
         };
-        if group != Some(heading) {
+        if group != Some(heading) && (!nested || heading != "Recents") {
             items = items.child(section(heading));
             group = Some(heading);
         }
         let menu_id = item.id.clone();
         let id = item.id.clone();
         let archive = id.clone();
-        let project = s
-            .projects
-            .name_for(item.project.as_deref())
-            .unwrap_or("Personal");
         let active = s
             .current
             .as_ref()
@@ -500,14 +506,14 @@ fn inbox(s: &Workspace) -> El {
         )
         .size(24., 24.)
         .press_on_return()
-        .pin(None, Some(26.), Some(8.), None)
+        .pin(None, Some(if nested { 3. } else { 26. }), Some(8.), None)
         .group_opacity(0., 1.)
         .focus_ring(1., -1., c.border_focus)
         .on_press(move |s: &mut Workspace| s.archive(archive.clone()));
         let row_key = format!("inbox-row-{id}");
         let card = inbox_card(
             &item.title,
-            project,
+            (!nested).then_some("Personal"),
             &format!("task-{id}"),
             active,
             Some(end),
@@ -529,20 +535,27 @@ fn inbox(s: &Workspace) -> El {
                 .child(archive_button),
         );
     }
-    inbox = inbox.child(items);
-    if offset > 0 {
-        inbox = inbox.child(
-            button("Newer sessions", "newer-sessions")
-                .on_press(move |s: &mut Workspace| s.inbox_offset = offset.saturating_sub(40)),
-        );
+    for (show, caption, target) in [
+        (offset > 0, "Newer sessions", offset.saturating_sub(40)),
+        (offset + 40 < count, "Older sessions", offset + 40),
+    ] {
+        if show {
+            items = items.child(
+                button(
+                    caption,
+                    &format!("{caption}-{}", project.unwrap_or("personal")),
+                )
+                .on_press(move |s: &mut Workspace| {
+                    if nested {
+                        s.project_offset = target;
+                    } else {
+                        s.inbox_offset = target;
+                    }
+                }),
+            );
+        }
     }
-    if offset + 40 < count {
-        inbox = inbox.child(
-            button("Older sessions", "older-sessions")
-                .on_press(move |s: &mut Workspace| s.inbox_offset = offset + 40),
-        );
-    }
-    inbox
+    items
 }
 
 pub(super) fn project_badge(project: &str) -> El {
@@ -571,13 +584,13 @@ pub(super) fn project_badge(project: &str) -> El {
 
 pub(super) fn inbox_card(
     title: &str,
-    project: &str,
+    project: Option<&str>,
     key: &str,
     selected: bool,
     end: Option<El>,
 ) -> El {
     let c = &kit().c;
-    col()
+    let card = col()
         .key(key)
         .role("button")
         .label(title)
@@ -585,7 +598,7 @@ pub(super) fn inbox_card(
         .focus_selected(selected)
         .press_on_return()
         .focus_ring(1., -1., c.border_focus)
-        .h(54.)
+        .h(if project.is_some() { 54. } else { 30. })
         .w_full()
         .min_w(0.)
         .padding(8.)
@@ -596,42 +609,51 @@ pub(super) fn inbox_card(
             c.pressed
         } else {
             rune::Color::TRANSPARENT
-        })
-        .child(
+        });
+    let caption = text(title)
+        .grow(1.)
+        .shrink()
+        .min_w(0.)
+        .truncate()
+        .font(TextStyle::new(13., 500.).lh(16.).tracking(-0.04))
+        .color(c.text_base);
+    let Some(project) = project else {
+        return card.center_y().child(
             row()
                 .w_full()
-                .h(16.)
-                .gap(8.)
                 .center_y()
-                .child(project_badge(project))
-                .child(
-                    text(title)
-                        .grow(1.)
-                        .shrink()
-                        .min_w(0.)
-                        .truncate()
-                        .font(TextStyle::new(13., 500.).lh(16.).tracking(-0.04))
-                        .color(c.text_base),
-                ),
-        )
-        .child(
-            row()
-                .w_full()
-                .h(16.)
-                .pl(24.)
-                .gap(8.)
-                .center_y()
-                .child(
-                    text(project)
-                        .grow(1.)
-                        .shrink()
-                        .min_w(0.)
-                        .truncate()
-                        .font(TextStyle::new(13., 440.).lh(16.).tracking(-0.04))
-                        .color(c.text_muted),
-                )
+                .gap(4.)
+                .child(caption)
                 .children(end),
-        )
+        );
+    };
+    card.child(
+        row()
+            .w_full()
+            .h(16.)
+            .gap(8.)
+            .center_y()
+            .child(project_badge(project))
+            .child(caption),
+    )
+    .child(
+        row()
+            .w_full()
+            .h(16.)
+            .pl(24.)
+            .gap(8.)
+            .center_y()
+            .child(
+                text(project)
+                    .grow(1.)
+                    .shrink()
+                    .min_w(0.)
+                    .truncate()
+                    .font(TextStyle::new(13., 440.).lh(16.).tracking(-0.04))
+                    .color(c.text_muted),
+            )
+            .children(end),
+    )
 }
 
 fn reply_markdown(source: &str, streaming: bool, hit: Option<std::ops::Range<usize>>) -> El {
