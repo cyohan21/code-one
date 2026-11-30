@@ -34,6 +34,17 @@ The macOS bundle passed strict ad-hoc signature verification, launched through L
 
 A subsequent macOS package with the updated transcript and line index passed LaunchServices startup, strict ad-hoc signature verification and a copied-profile rollback to the previous bundle. The repeated imports added zero records after 118 service and two desktop records. After exercising Archive in the upgraded copy, restoring the cold backup reproduced the earlier inbox and the exact prelaunch backup bytes.
 
+## Packaged checkpoint at `1dbeb46`
+
+The macOS app passed LaunchServices startup, the authenticated backend and optimized preview checks, and strict ad-hoc signature verification. The three browser engines preserved Unicode input and reloaded the shared editor layout. A separate copied-profile rehearsal restored its cold backup byte for byte and the previous binary reopened its original inbox.
+
+The Debian and Wine extractions each included all 21 optimized preview resources. In each desktop app a saved and reopened image prompt delivered its original PNG bytes to a controlled Ollama-format provider. Both rendered the image thumbnail and showed its 66-token response in the header. Clicking the count opened the receipt with 59 input, seven output and 13 cached input tokens. These systems used isolated profiles. Physical Windows and signed distribution remain open.
+
+| Portable archive at this revision | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Linux x86-64 | 35,880,284 | `73df9dbb04aa8c19540b523b335221d1f347743d1337f9b82a503e1bf2149327` |
+| Windows x86-64 | 42,291,863 | `f5e431c655c156e3af66fcbf6bbca5b131f50c7e515309b878eda5c4aa8c2437` |
+
 ## Later platform journeys
 
 | Capability | Acceptance journey |
