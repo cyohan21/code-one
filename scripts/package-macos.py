@@ -10,36 +10,15 @@ import shutil
 import subprocess
 import tempfile
 
+from native_build import BACKEND, FRONTEND, ROOT, build_executables
 from notices import write_notices
 
 
-ROOT = Path(__file__).resolve().parent.parent
 IDENTIFIER = "com.openly.codeone"
-FRONTEND = "code-one-frontend"
-BACKEND = "code-one-backend"
 
 
 def run(*args):
     subprocess.run(args, cwd=ROOT, check=True)
-
-
-def build_executables(debug):
-    flags = [] if debug else ["--release"]
-    command = ["cargo", "build", "--locked", "--message-format=json-render-diagnostics",
-               *flags, "-p", FRONTEND, "-p", BACKEND]
-    found = {}
-    with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, text=True) as child:
-        for line in child.stdout:
-            message = json.loads(line)
-            if message.get("reason") == "compiler-artifact" and message.get("executable"):
-                name = message["target"]["name"]
-                if name in (FRONTEND, BACKEND):
-                    found[name] = Path(message["executable"])
-        if child.wait() != 0:
-            raise subprocess.CalledProcessError(child.returncode, command)
-    if set(found) != {FRONTEND, BACKEND}:
-        raise RuntimeError("Cargo did not produce both native executables")
-    return found
 
 
 def main():

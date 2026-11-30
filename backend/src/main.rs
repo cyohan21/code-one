@@ -84,10 +84,18 @@ fn preview_directory() -> std::path::PathBuf {
         return path.into();
     }
     if let Ok(exe) = std::env::current_exe()
-        && let Some(contents) = exe.parent().and_then(Path::parent)
-        && contents.file_name().is_some_and(|name| name == "Contents")
+        && let Some(bin) = exe.parent()
     {
-        return contents.join("Resources/preview");
+        if let Some(contents) = bin.parent()
+            && bin.file_name().is_some_and(|name| name == "MacOS")
+            && contents.file_name().is_some_and(|name| name == "Contents")
+        {
+            return contents.join("Resources/preview");
+        }
+        let portable = bin.join("preview");
+        if portable.join("index.html").is_file() {
+            return portable;
+        }
     }
     "dist".into()
 }

@@ -4,6 +4,6 @@ Code: One has a native Rune frontend and a loopback Rust backend. From the works
 
 For a browser build on macOS or Linux, install the pinned Rust toolchain's `wasm32-unknown-unknown` target. Put Trunk 0.22.2 and wasm-bindgen 0.2.129 on your PATH and point `WASI_SDK_PATH` to WASI SDK 33. The SDK compiles Rune's C++ dependencies. From the repo root, run `./scripts/build-web.sh --release` to produce `dist/`. Run `cargo run -p code-one-backend` in one terminal, then `cargo run -p code-one-backend -- --open` in another terminal with the same profile to open the authenticated preview. Use `CODE_ONE_DIST` for a different asset directory. Reopen the preview after restarting the service.
 
-Build a locally signed macOS app bundle and run its Finder launch check using the [native distribution guide](docs/native-distribution.md).
+Build a local macOS app, portable Linux tarball or Windows ZIP using the [native distribution guide](docs/native-distribution.md).
 
-If you build the web preview before packaging, the macOS bundle includes it. Open **Settings → General → Open browser preview** in the running app to use the same local profile in your browser.
+If you build the web preview before packaging, the native packages include it. Open **Settings → General → Open browser preview** in the running app to use the same local profile in your browser.
