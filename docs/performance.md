@@ -39,3 +39,14 @@ A release browser build produced a 10,861,094-byte WASM module, 4,303,096 bytes 
 Two later 30-pair warm samples measured input-ready p95 of 126.87 ms versus 103.81 ms (18.2% faster) and 118.49 ms versus 104.20 ms (12.1% faster), reference then rebuild. All three samples favor the rebuild. The reduction varied with the run and remained below the 20% target.
 
 On a disposable profile of 4,800 sessions and a restored 10,000-message conversation, a synthetic backlog of 4,800 pending text-log exports delayed standalone backend startup by 705 ms. Moving recovery after service initialization brought that observation to 7 ms. The test counted all 4,800 recovered files. Steady RSS at the end of a ten-second idle observation was 15.1 MiB for the backend and 96.7 MiB for the frontend. Neither accumulated enough CPU during that interval to register at the host process timer's 0.01-second resolution. These are macOS observations with the provider adapter disabled; comparative idle RSS and wakeups remain open.
+
+## Matched idle and chat workloads
+
+On November 30, the reference service and rebuilt service each loaded 4,800 synthetic sessions and the same 10,000 user messages into a private profile. The native frontends selected the same conversation. In one 15-second observation after six seconds of settling, macOS reported the following per-process RSS and interrupt wakeups. The kernel reported zero package-idle wakeups for all four processes. These observations preceded the final cross-client polling changes.
+
+| Process | Reference RSS | Rebuild RSS | Reference interrupt wakeups | Rebuild interrupt wakeups |
+| --- | ---: | ---: | ---: | ---: |
+| Backend | 400.8 MiB | 9.9 MiB | 239 | 2 |
+| Frontend | 158.3 MiB | 89.4 MiB | 22 | 22 |
+
+A separate 10,000-message chat mixed Markdown, Rust code blocks and plain user questions. Rendering the entire 60-message page while typing cost 3.18 ms p95 of frame CPU. Rendering only the rows around the viewport reduced the same replay to 0.94 ms p95. All 198 measured frames after startup completed below 16.67 ms. Paging backward and forward preserved the unsent draft and the expected message boundary.
