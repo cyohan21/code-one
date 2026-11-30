@@ -4,6 +4,8 @@ pub const COMMAND: &str = "/api/command";
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct RunRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed: Option<DraftVersion>,
     pub id: String,
     pub task: String,
     pub message: Option<String>,
@@ -12,6 +14,13 @@ pub struct RunRequest {
     pub host: Option<String>,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+pub struct DraftVersion {
+    pub draft: String,
+    pub last_user: Option<i64>,
+}
+pub const STALE_SEND: &str =
+    "This task changed in another client. Review the conversation before sending.";
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Command {
@@ -26,6 +35,13 @@ pub enum Command {
         request: serde_json::Value,
     },
     Restore,
+    Changes {
+        since: i64,
+        current: Option<String>,
+    },
+    RefreshTask {
+        id: String,
+    },
     Home,
     Activity {
         id: String,
@@ -70,6 +86,8 @@ pub enum Command {
     },
     Create {
         #[serde(default)]
+        scope: Option<CreateScope>,
+        #[serde(default)]
         mode: Option<String>,
         id: String,
         prompt: String,
@@ -89,6 +107,23 @@ pub enum Command {
     },
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum TaskChange {
+    Closed {
+        archived: bool,
+    },
+    Updated {
+        draft: Option<String>,
+        history: bool,
+        permissions: bool,
+    },
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct CreateScope {
+    pub project: Option<String>,
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Pane {
     pub open: bool,
@@ -118,6 +153,8 @@ pub struct Run {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Conversation {
+    #[serde(default)]
+    pub last_user: Option<i64>,
     pub project: Option<String>,
     pub latest_run: Option<String>,
     pub task: Task,
@@ -149,6 +186,11 @@ pub enum Reply {
         pane: Option<Pane>,
         selected: Option<String>,
         editor: bool,
+    },
+    Changes {
+        revision: i64,
+        inbox: bool,
+        current: Option<TaskChange>,
     },
     Tasks(Vec<Task>),
     Conversation(Conversation),
