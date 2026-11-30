@@ -1,5 +1,6 @@
 //! Projects settings. The native folder picker runs in the host. This surface sends stable
 //! project/folder IDs and cannot grant a filesystem location by typing or pasting a path.
+mod dialog;
 mod folders;
 use crate::Workspace;
 use rune::{El, ScrollSpec, TextEdit, col, el, row, text, text_input, tok};
@@ -8,6 +9,8 @@ use serde_json::{Value, json};
 #[derive(Default)]
 pub struct Projects {
     snapshot: Value,
+    dialog: Option<dialog::Mode>,
+    pending: Vec<(String, String)>,
     name: TextEdit,
     editing: Option<String>,
     choosing: bool,
@@ -78,7 +81,7 @@ impl Projects {
                 crate::composer::option("Manage projects…", "manage-projects").on_press(
                     |s: &mut Workspace| {
                         s.projects.choosing = false;
-                        s.open_settings(crate::settings::Page::Projects);
+                        Projects::manage(s);
                     },
                 ),
             ));
@@ -102,14 +105,22 @@ impl Projects {
             return;
         }
         self.error.clear();
+        if reply["action"] == "projects.pick_source" {
+            if let (Some(id), Some(path)) = (reply["id"].as_str(), reply["path"].as_str())
+                && !self.pending.iter().any(|(_, p)| p == path)
+            {
+                self.pending.push((id.into(), path.into()));
+            }
+            return;
+        }
         self.confirm = None;
         match reply["action"].as_str() {
             Some("projects.create") => {
                 self.name.clear();
-                self.editing = reply["created"].as_str().map(str::to_owned);
+                self.dismiss();
             }
             Some("projects.move_session") => self.moving = None,
-            Some("projects.delete") => self.editing = None,
+            Some("projects.delete" | "projects.select") => self.dismiss(),
             _ => {}
         }
         if let Some(id) = &self.editing
@@ -153,20 +164,12 @@ impl Projects {
         }
         self.snapshot = reply;
     }
-    pub fn view(&self, skills: &[String]) -> El {
-        let mut content=col().w_full().gap(12.)
-    .child(row().w_full().center_y().child(crate::settings::page_title("Projects").grow(1.))
-      .child(button("Refresh","projects-refresh").disabled(self.busy).on_press(|s:&mut Workspace|send(s,json!({"action":"projects.list"})))))
-    .child(card().child(label("New session folder")).child(input(&self.name,"project-name","Folder name","Folder name",self.busy,|p|&mut p.name))
-      .child(button("Create folder","project-create").disabled(self.busy||self.name.text.trim().is_empty())
-        .on_press(|s:&mut Workspace|send(s,json!({"action":"projects.create","name":s.projects.name.text.trim()})))));
-        if !self.error.is_empty() {
-            content = content.child(
-                text(self.error.clone())
-                    .role("alert")
-                    .color(crate::appearance::palette().text),
-            );
-        }
+    fn view(&self) -> El {
+        let mut content = col().w_full().gap(12.).child(
+            button("New project", "manage-new-project")
+                .disabled(self.busy)
+                .on_press_tx(Self::begin_create),
+        );
         if self.snapshot.is_null() && self.busy {
             content = content.child(label("Loading…"));
         }
@@ -230,14 +233,12 @@ impl Projects {
             }
             let n = p["tasks"].as_i64().unwrap_or(0);
             let f = entries(p, "folders").len();
-            let mut item = card().child(info).child(label(format!(
+            let item = card().child(info).child(label(format!(
                 "{n} {} • {f} {}",
                 if n == 1 { "task" } else { "tasks" },
                 if f == 1 { "folder" } else { "folders" }
             )));
-            if editing {
-                item = item.child(self.details(p, skills));
-            }
+
             content = content.child(item);
         }
         content
@@ -302,8 +303,12 @@ impl Projects {
         view = view.child(title("Inherited skills"));
         if skills.is_empty() {
             view = view.child(
-                button("Register a skill", "folder-register-skill")
-                    .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::Skills)),
+                button("Register a skill", "folder-register-skill").on_press(
+                    |s: &mut Workspace| {
+                        s.projects.dismiss();
+                        s.open_settings(crate::settings::Page::Skills);
+                    },
+                ),
             );
         }
         for name in skills {
@@ -322,6 +327,7 @@ impl Projects {
                 .disabled(self.busy)
                 .on_press(move |s: &mut Workspace| {
                     if s.projects.selected().as_deref() == Some(&target) {
+                        s.projects.dismiss();
                         s.navigate(None);
                     } else {
                         send(s, json!({"action":"projects.select","project":target}));
@@ -359,8 +365,7 @@ impl Projects {
                     button("Done", &format!("project-done-{id}"))
                         .disabled(self.busy)
                         .on_press(|s: &mut Workspace| {
-                            s.projects.editing = None;
-                            s.projects.confirm = None;
+                            s.projects.dismiss();
                         }),
                 );
         }

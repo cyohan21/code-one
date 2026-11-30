@@ -44,7 +44,7 @@ pub(super) fn layer(s: &Workspace, root: El) -> El {
             ),
         )
         .item(
-            MenuItem::new("Move to folder…")
+            MenuItem::new("Move to project…")
                 .key("session-move-folder")
                 .on_select(move |s: &mut Workspace| {
                     s.session_menu = None;
@@ -153,6 +153,7 @@ pub(super) fn layer(s: &Workspace, root: El) -> El {
             )
             .build(kit(), &mut overlays);
     }
+    s.projects.project_dialog(s, &mut overlays);
     s.projects.move_dialog(s, &mut overlays);
     crate::session_delete::layer(s, &mut overlays);
     root.children(overlays)

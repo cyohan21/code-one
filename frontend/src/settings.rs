@@ -14,7 +14,6 @@ pub enum Page {
     Shortcuts,
     About,
     Editor,
-    Projects,
     Usage,
     Connections,
     Skills,
@@ -55,10 +54,6 @@ impl Workspace {
                 let req = self.providers.refresh();
                 self.providers_request(req);
             }
-            Page::Projects => {
-                let req = self.projects.open();
-                self.projects_request(req);
-            }
             Page::General | Page::Appearance | Page::Shortcuts | Page::Editor | Page::About => {}
         }
     }
@@ -72,7 +67,6 @@ const PAGES: &[(&str, Page, &rune::Icon)] = &[
     ("Providers", Page::Connections, &glyph::SERVER),
     ("Usage", Page::Usage, &glyph::INFO),
     ("Skills", Page::Skills, &glyph::CODE_LINES),
-    ("Projects", Page::Projects, &glyph::FOLDER),
     ("Automations", Page::Automations, &glyph::TERMINAL),
     ("About", Page::About, &glyph::INFO),
 ];
@@ -175,7 +169,6 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         Some(Page::Editor) => s.editor.settings(cx),
         Some(Page::Skills) => s.management.view(None),
         Some(Page::Automations) => s.management.view(Some(s.providers.chat_picker())),
-        Some(Page::Projects) => s.projects.view(&s.skill_names),
         Some(Page::Connections) => s.providers.connections_view(cx),
         Some(Page::Usage) => s.providers.view(cx),
         Some(Page::Archive) => archive(s),

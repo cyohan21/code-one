@@ -1,6 +1,6 @@
-//! The inbox and folder editor use the same project identity as the agent.
+//! The inbox and project editor use the same project identity as the agent.
 use super::*;
-use crate::{appearance::kit, settings::Page, shell};
+use crate::{appearance::kit, shell};
 use rune_kit::Dialog;
 use rune_theme_opencode::icons as glyph;
 
@@ -11,16 +11,12 @@ impl Projects {
             row()
                 .w_full()
                 .center_y()
-                .child(shell::section("Session folders").grow(1.))
+                .child(shell::section("Projects").grow(1.))
                 .child(
-                    shell::ghost("+", "new-session-folder")
-                        .label("New session folder")
-                        .help("New session folder")
-                        .on_press_tx(|s: &mut Workspace, tx| {
-                            s.projects.editing = None;
-                            s.open_settings(Page::Projects);
-                            tx.focus("project-name", true);
-                        }),
+                    shell::tool_sized(&glyph::PLUS, 26., "New project", "new-session-folder")
+                        .size(36., 36.)
+                        .disabled(self.busy)
+                        .on_press_tx(Projects::begin_create),
                 ),
         );
         if folders.is_empty() {
@@ -61,9 +57,9 @@ impl Projects {
                     )
                     .size(24., 24.)
                     .on_press(move |s: &mut Workspace| {
+                        Projects::manage(s);
                         s.projects.editing = Some(id.clone());
                         s.projects.rename = TextEdit::new(&name);
-                        s.open_settings(Page::Projects);
                     }),
                 );
             }
@@ -104,7 +100,7 @@ impl Projects {
         if !self.error.is_empty() {
             options = options.child(label(&self.error).role("alert").wrap());
         }
-        Dialog::new("move-session-folder", "Move session to folder")
+        Dialog::new("move-session-folder", "Move session to project")
             .width(360.)
             .fit()
             .open(true)

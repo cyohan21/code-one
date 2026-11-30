@@ -171,7 +171,7 @@ impl Store {
         let folder = if let Command::Projects { request } = &command
             && matches!(
                 request["action"].as_str(),
-                Some("projects.pick_folder" | "projects.start_in_folder")
+                Some("projects.pick_folder" | "projects.start_in_folder" | "projects.pick_source")
             ) {
             code_one_backend::editor_api::choose_folder().map_err(|e| invalid(&e.to_string()))?
         } else {
@@ -282,6 +282,8 @@ impl Store {
                         Some(path) => code_one_backend::projects::start_in_folder(&mut db, &path),
                         None => code_one_backend::projects::snapshot(&db),
                     }
+                } else if request["action"] == "projects.pick_source" {
+                    code_one_backend::projects::picked_source(&db, folder.as_deref())
                 } else if request["action"] == "projects.pick_folder" {
                     if let Some(path) = folder {
                         let id = request["project"]

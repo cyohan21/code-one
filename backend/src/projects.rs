@@ -18,6 +18,7 @@ pub fn init(db: &Connection) -> Result<()> {
  CREATE TABLE IF NOT EXISTS project_folder(id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES local_project(id) ON DELETE CASCADE,
  path TEXT NOT NULL, identity TEXT, enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN(0,1)), position INTEGER NOT NULL,
  UNIQUE(project,path));
+ CREATE TEMP TABLE IF NOT EXISTS picked_project_source(id TEXT PRIMARY KEY,path TEXT NOT NULL,identity TEXT NOT NULL,picked INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS project_folder_order ON project_folder(project,position,id);
  CREATE TABLE IF NOT EXISTS project_selection(slot INTEGER PRIMARY KEY CHECK(slot=1),project TEXT REFERENCES local_project(id) ON DELETE SET NULL);
  CREATE TABLE IF NOT EXISTS task_project(task TEXT PRIMARY KEY REFERENCES task(id) ON DELETE CASCADE,project TEXT NOT NULL REFERENCES local_project(id) ON DELETE CASCADE);
@@ -191,6 +192,31 @@ pub(crate) fn windows_identity(file: &fs::File) -> Result<String> {
         id.file_index()
     ))
 }
+/// Stage only host-picked directories. Creation consumes opaque receipts inside its transaction.
+pub fn picked_source(db: &Connection, picked: Option<&Path>) -> Result<Value> {
+    let mut value = json!({"action":"projects.pick_source"});
+    if let Some(path) = picked {
+        let path = path.canonicalize().map_err(err)?;
+        let identity = identity(&path)?;
+        let path = path
+            .to_str()
+            .ok_or("Choose a directory with a UTF-8 path")?;
+        let id = Uuid::new_v4().to_string();
+        db.execute(
+            "DELETE FROM picked_project_source WHERE picked < unixepoch()-86400",
+            [],
+        )
+        .map_err(err)?;
+        db.execute(
+            "INSERT INTO picked_project_source VALUES (?1,?2,?3,unixepoch())",
+            params![id, path, identity],
+        )
+        .map_err(err)?;
+        value["id"] = json!(id);
+        value["path"] = json!(path);
+    }
+    Ok(value)
+}
 pub fn grant_selected(db: &Connection, project: &str, picked: &Path) -> Result<()> {
     exists(db, project)?;
     let p = picked.canonicalize().map_err(err)?;
@@ -290,6 +316,16 @@ pub fn dispatch(db: &mut Connection, r: Value) -> Result<Value> {
         "projects.list" => {}
         "projects.create" => {
             let id = create(&tx, get("name")?)?;
+            if let Some(sources) = r.get("sources") {
+                for receipt in sources.as_array().ok_or("Invalid source folders")? {
+                    let receipt = receipt.as_str().ok_or("Choose the folder again")?;
+                    let (path, identity) = tx.query_row(
+                        "DELETE FROM picked_project_source WHERE id=?1 AND picked >= unixepoch()-86400 RETURNING path,identity",
+                        [receipt], |r| Ok((r.get(0)?, r.get(1)?))
+                    ).optional().map_err(err)?.ok_or("Choose the source folder again")?;
+                    grant_selected(&tx, &id, &verified(path, identity)?)?;
+                }
+            }
             select(&tx, Some(&id))?;
             created = Some(id);
         }
@@ -319,7 +355,7 @@ pub fn dispatch(db: &mut Connection, r: Value) -> Result<Value> {
                     exists(&tx, id)?;
                     Some(id.as_str())
                 }
-                _ => return Err("Choose a session folder".into()),
+                _ => return Err("Choose a project".into()),
             };
             let available: bool = tx
                 .query_row(

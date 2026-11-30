@@ -141,7 +141,7 @@ pub(super) fn menu(s: &Workspace) -> Vec<El> {
         let moving = id.clone();
         context_menu("parked-menu", el(), Some(*point))
             .item(
-                MenuItem::new("Move to folder…").on_select(move |s: &mut Workspace| {
+                MenuItem::new("Move to project…").on_select(move |s: &mut Workspace| {
                     s.new_drafts.menu = None;
                     crate::projects::Projects::begin_move(s, &moving);
                 }),

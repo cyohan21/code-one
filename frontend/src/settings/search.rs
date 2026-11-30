@@ -35,12 +35,6 @@ const ENTRIES: &[Entry] = &[
         "editor-inline-models",
         "completion autocomplete ollama model",
     ),
-    Entry(
-        Projects,
-        "Create session folder",
-        "project-name",
-        "new directory folder project",
-    ),
     Entry(Skills, "Register skill", "skill-name", "add save path"),
     Entry(
         Automations,

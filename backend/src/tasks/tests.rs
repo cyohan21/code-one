@@ -770,3 +770,25 @@ fn context_keeps_the_last_measured_step_after_a_failed_run() {
         (Some(32), Some(128))
     );
 }
+
+#[test]
+fn project_creation_consumes_picked_sources_only_on_commit() {
+    use code_one_backend::projects::{dispatch, picked_source, scope, snapshot};
+    use serde_json::json;
+    let profile = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    let mut db = store.0.lock().unwrap();
+    assert!(picked_source(&db, None).unwrap()["id"].is_null());
+    let id = picked_source(&db, Some(source.path())).unwrap()["id"].clone();
+    let create = |sources| json!({"action":"projects.create","name":"Notes","sources":sources});
+    assert!(dispatch(&mut db, create(json!([id, source.path()]))).is_err());
+    assert_eq!(snapshot(&db).unwrap()["projects"], json!([]));
+    let created = dispatch(&mut db, create(json!([id]))).unwrap();
+    let project = created["created"].as_str().unwrap();
+    assert_eq!(
+        scope(&db, project).unwrap(),
+        vec![source.path().canonicalize().unwrap()]
+    );
+    assert!(dispatch(&mut db, create(json!([id]))).is_err());
+}

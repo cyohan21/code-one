@@ -6,6 +6,7 @@ use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_inp
 #[derive(Clone, Copy)]
 enum Action {
     Settings(Page),
+    Projects,
     New,
     Export,
     Find,
@@ -29,7 +30,7 @@ const COMMANDS: &[(&str, Action)] = &[
     ("/agent", Action::Agent),
     ("/automation", Action::Settings(Page::Automations)),
     ("/skills", Action::Settings(Page::Skills)),
-    ("/projects", Action::Settings(Page::Projects)),
+    ("/projects", Action::Projects),
     ("/usage", Action::Settings(Page::Usage)),
     ("/settings", Action::Settings(Page::General)),
     ("/archive", Action::Settings(Page::Archive)),
@@ -75,6 +76,7 @@ fn run(s: &mut Workspace, action: Action, tx: &mut Tx) {
     s.command_palette = None;
     match action {
         Action::Settings(page) => s.open_settings(page),
+        Action::Projects => crate::projects::Projects::manage(s),
         Action::New => s.navigate(None),
         Action::Find => {
             s.settings = None;
