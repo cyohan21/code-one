@@ -13,3 +13,11 @@ On November 30, 2026, the macOS backend ran a Bash notebook through the authenti
 The cold-start check found that the first WebSocket handshake could exhaust the editor's one-second message polling interval while Bash was starting. The handshake now gets up to 35 seconds. Two consecutive fresh startups passed without adding a delay to the client.
 
 This run covers Bash on macOS. Julia, R, other platform and kernel combinations, interactive widgets and language-specific debuggers need their own acceptance runs.
+
+## Installed kernel selection and editing
+
+A second desktop run used the native Rune input replay with disposable notebooks and real Bash and Python kernels. It opened the installed-kernel menu on a file naming an unavailable kernelspec, selected Bash and saved. Independent reads confirmed updated kernel metadata, unmodified cell JSON and preserved unrelated metadata.
+
+The UI ran a Bash cell, completed `printen` to `printenv` from the displayed candidates and switched the running notebook to Python. The next Python execution began at count 1. Ctrl+Space and Tab completed a variable declared in that kernel. The replacement range followed Jupyter’s character indices correctly in source containing an earlier emoji. The native run exercised mouse and keyboard acceptance. A separate authenticated Python kernel request returned the expected single candidate and character offsets 5 through 17.
+
+In a separate cell-editing run the UI inserted code and Markdown, moved and duplicated cells, converted code to Markdown, removed a cell and undid/redid deletion. Run Above executed code preceding the selected cell and Run Below included the selected cell. Results held the expected shared Bash value and four ordered execution counts. Clearing one cell’s output left the neighboring execution count intact. Clearing all outputs preserved Markdown attachments and cell IDs. A blank nbformat 4.4 document saved after adding and later deleting its sole cell without adding a version-incompatible ID.
