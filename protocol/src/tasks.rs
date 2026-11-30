@@ -31,6 +31,16 @@ pub enum Command {
         reverse: bool,
         ticket: u64,
     },
+    ForkPoints {
+        source: String,
+        query: String,
+        before: Option<i64>,
+    },
+    ForkSession {
+        source: String,
+        id: String,
+        point: i64,
+    },
     PutPicture {
         task: String,
         picture: crate::images::Picture,
@@ -226,9 +236,19 @@ pub struct Conversation {
     pub newer: Option<i64>,
 }
 #[derive(Serialize, Deserialize)]
+pub struct ForkPoint {
+    pub sequence: i64,
+    pub preview: String,
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Reply {
     TextMatch(Option<(crate::transcript::Match, crate::transcript::Page)>),
+    ForkPoints {
+        rows: Vec<ForkPoint>,
+        more: bool,
+    },
     PictureSaved,
     Picture(crate::images::Picture),
     PromptHistory(Vec<String>),

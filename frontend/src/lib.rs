@@ -348,6 +348,7 @@ impl Workspace {
                 match reply {
                     Ok(
                         Reply::TextMatch(_)
+                        | Reply::ForkPoints { .. }
                         | Reply::PictureSaved
                         | Reply::Picture(_)
                         | Reply::PromptHistory(_)
