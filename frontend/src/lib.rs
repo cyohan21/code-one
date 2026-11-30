@@ -67,6 +67,7 @@ pub struct Workspace {
     composer: TextEdit,
     composer_options: composer::Suggestions,
     file_mentions: composer::mentions::FileMentions,
+    prompt_history: composer::history::History,
     saved_alternative: Option<String>,
     pending_archive: Option<String>,
     draft_retry_at: f64,
@@ -181,6 +182,7 @@ impl Workspace {
         });
     }
     fn create(&mut self) {
+        composer::history::accept(self);
         if composer::mentions::pending(self) {
             return;
         }
@@ -304,6 +306,14 @@ impl Workspace {
                 if serial {
                     self.busy = false;
                 }
+                if let Command::PromptHistory { ticket, .. } = cmd.as_ref() {
+                    let data = reply.and_then(|r| match r {
+                        Reply::PromptHistory(v) => Ok(v),
+                        _ => Err("Unexpected prompt history response".into()),
+                    });
+                    composer::history::receive(self, *ticket, data);
+                    return;
+                }
                 if let Command::FileMention { request } = cmd.as_ref() {
                     let value = reply.and_then(|r| match r {
                         Reply::FileMention(v) => Ok(v),
@@ -313,7 +323,7 @@ impl Workspace {
                     return;
                 }
                 match reply {
-                    Ok(Reply::FileMention(_)) => {}
+                    Ok(Reply::PromptHistory(_) | Reply::FileMention(_)) => {}
                     Ok(Reply::SessionExport(_)) => {} // The export worker delivers ExportResult after writing the file.
                     Ok(Reply::Bootstrap(replies)) => {
                         for (request, reply) in code_one_protocol::tasks::bootstrap_requests()
@@ -659,6 +669,7 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     if s.connected {
+        composer::history::tick(s, tx);
         composer::mentions::tick(s, tx);
     }
     let dirty = s.draft_dirty();

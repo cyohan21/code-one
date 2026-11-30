@@ -1,4 +1,5 @@
 mod context;
+pub(crate) mod history;
 pub(crate) mod mentions;
 use crate::{Workspace, appearance::kit, settings::Page, shell::button};
 pub(crate) use context::PickedText;
@@ -31,7 +32,7 @@ pub fn execute(s: &mut Workspace) -> bool {
 }
 pub fn spans(s: &Workspace) -> Vec<Span> {
     let mut spans = Vec::new();
-    let text = &s.composer.text;
+    let text = &history::field(s).text;
     for (start, word) in tokens(text) {
         let color = if word.starts_with("${")
             && word.ends_with('}')
@@ -63,7 +64,7 @@ pub(crate) struct Suggestions {
 }
 
 fn choices(s: &Workspace) -> Option<(usize, Vec<String>)> {
-    if s.composer.is_composing() || s.composer.anchor != s.composer.focus {
+    if history::active(s) || s.composer.is_composing() || s.composer.anchor != s.composer.focus {
         return None;
     }
     let cursor = s.composer.focus;
@@ -120,8 +121,11 @@ fn choose(s: &mut Workspace, choice: &str, tx: &mut Tx) {
 }
 
 fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.composer.is_composing() {
+    if history::field(s).is_composing() {
         return false;
+    }
+    if history::active(s) && history::key(s, ev, tx) {
+        return true;
     }
     if ev.is_command('u') && !ev.mods.shift && !ev.mods.alt {
         context::pick(s, tx);
@@ -154,6 +158,9 @@ fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         && !ev.mods.alt
         && mentions::choose_when_ready(s)
     {
+        return true;
+    }
+    if !history::active(s) && history::key(s, ev, tx) {
         return true;
     }
     if s.running() && (ev.key == Key::Escape || (ev.mods.ctrl && ev.is_command('g'))) {
@@ -241,7 +248,7 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let k = kit();
     let p = &k.c;
     let running = s.running();
-    let field = text_input(&s.composer, FONT)
+    let field = text_input(history::field(s), FONT)
         .spans(spans(s))
         .key("composer")
         .label("Task prompt")
@@ -262,8 +269,11 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .dir(rune::Direction::Auto)
         .dir_by_paragraph()
         .color(p.text_base)
-        .on_edit(|s: &mut Workspace| &mut s.composer)
-        .on_input_change(|s: &mut Workspace, _| s.composer_options = Suggestions::default())
+        .on_edit(history::field_mut)
+        .on_input_change(|s: &mut Workspace, _| {
+            history::accept(s);
+            s.composer_options = Suggestions::default();
+        })
         .on_input_key(key)
         .on_submit(|s: &mut Workspace, tx| {
             if s.running() && s.composer.text.trim().is_empty() {
@@ -307,7 +317,7 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         || (s.connected
             && (!s.busy || s.starting())
             && s.saved_alternative.is_none()
-            && !s.composer.text.trim().is_empty());
+            && !history::field(s).text.trim().is_empty());
     let (action, label, glyph) = if running {
         ("stop-run", "Stop", &icons::STOP)
     } else {
@@ -356,6 +366,9 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .child(el().grow(1.))
         .child(submit);
     form = form.child(s.permissions.review_view(cx)).child(toolbar);
+    if let Some(menu) = history::menu(s) {
+        return form.child(menu);
+    }
     if let Some((_, options)) = choices(s) {
         let active = s.composer_options.index.min(options.len() - 1);
         let mut list = menu("prompt-form", 280.)

@@ -43,7 +43,8 @@ impl Store {
             CREATE TABLE IF NOT EXISTS app_view(slot INTEGER PRIMARY KEY CHECK(slot=1), selected TEXT REFERENCES task(id) ON DELETE SET NULL,editor INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS app_panel(slot INTEGER PRIMARY KEY CHECK(slot=1),open INTEGER NOT NULL,width INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS task_inbox(task TEXT PRIMARY KEY REFERENCES task(id) ON DELETE CASCADE, pinned INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0);
-            CREATE INDEX IF NOT EXISTS message_task ON message(task_id,sequence);")?;
+            CREATE INDEX IF NOT EXISTS message_task ON message(task_id,sequence);
+            CREATE INDEX IF NOT EXISTS sent_message_recent ON message(sequence DESC,task_id) WHERE role='user';")?;
         code_one_backend::skills::init(&db)?;
         code_one_backend::automations::init(&db)?;
         code_one_backend::projects::init(&db)?;
@@ -142,6 +143,28 @@ impl Store {
             )
         })?;
         match command {
+            Command::PromptHistory { project, .. } => {
+                let mut q = db.prepare("SELECT m.body FROM message m LEFT JOIN task_project p ON p.task=m.task_id
+                    WHERE m.role='user' AND p.project IS ?1 AND length(CAST(m.body AS BLOB)) BETWEEN 1 AND 262144
+                    ORDER BY m.sequence DESC LIMIT 200").map_err(db_error)?;
+                let rows = q
+                    .query_map([project], |r| r.get::<_, String>(0))
+                    .map_err(db_error)?;
+                let mut prompts = Vec::new();
+                let mut bytes = 0;
+                for row in rows {
+                    let body = row.map_err(db_error)?;
+                    if body.trim().is_empty() || prompts.last() == Some(&body) {
+                        continue;
+                    }
+                    bytes += body.len();
+                    if bytes > 1024 * 1024 {
+                        break;
+                    }
+                    prompts.push(body);
+                }
+                Ok(Reply::PromptHistory(prompts))
+            }
             Command::FileMention { .. } | Command::Permissions { .. } => unreachable!(),
             Command::Activity { id } => {
                 let text = crate::activity::read(&db, &id).map_err(|e| invalid(&e))?;
