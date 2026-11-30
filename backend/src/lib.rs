@@ -12,4 +12,5 @@ pub mod workspace;
 
 pub mod migration;
 
+pub mod images;
 pub mod tools;

@@ -50,6 +50,7 @@ impl Store {
         code_one_backend::projects::init(&db)?;
         code_one_backend::migration::init(&db)?;
         code_one_backend::tools::schema(&db)?;
+        code_one_backend::images::init(&db)?;
         parked::init(&db)?;
         Ok(db)
     }
@@ -143,6 +144,13 @@ impl Store {
             )
         })?;
         match command {
+            Command::PutPicture { task, picture } => {
+                code_one_backend::images::put(&db, &task, &picture).map_err(|e| invalid(&e))?;
+                Ok(Reply::PictureSaved)
+            }
+            Command::GetPicture { id } => code_one_backend::images::get(&db, &id)
+                .map(Reply::Picture)
+                .map_err(|e| invalid(&e)),
             Command::PromptHistory { project, .. } => {
                 let mut q = db.prepare("SELECT m.body FROM message m LEFT JOIN task_project p ON p.task=m.task_id
                     WHERE m.role='user' AND p.project IS ?1 AND length(CAST(m.body AS BLOB)) BETWEEN 1 AND 262144
@@ -569,8 +577,28 @@ fn export_session(path: &Path, id: &str) -> Result<Reply, Failure> {
         .prepare("SELECT sequence,role,body FROM message WHERE task_id=? ORDER BY sequence")
         .map_err(db_error)?;
     let messages = q.query_map([&id], |r| Ok(serde_json::json!({"sequence":r.get::<_,i64>(0)?,"role":r.get::<_,String>(1)?,"text":r.get::<_,String>(2)?}))).map_err(db_error)?.collect::<rusqlite::Result<Vec<_>>>().map_err(db_error)?;
+    let mut images = std::collections::BTreeMap::new();
+    let mut total = 0;
+    for m in &messages {
+        if m["role"] != "user" {
+            continue;
+        }
+        for id in code_one_protocol::images::split(m["text"].as_str().unwrap_or_default()).1 {
+            if images.contains_key(&id) {
+                continue;
+            }
+            let image = code_one_backend::images::get(&tx, &id).map_err(|e| invalid(&e))?;
+            total += image.data.len();
+            if total > 96 * 1024 * 1024 {
+                return Err(invalid(
+                    "The session images exceed the 96 MiB export limit.",
+                ));
+            }
+            images.insert(id, image);
+        }
+    }
     Ok(Reply::SessionExport(
-        serde_json::json!({"info":info,"messages":messages}),
+        serde_json::json!({"info":info,"messages":messages,"images":images}),
     ))
 }
 fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<Reply, Failure> {

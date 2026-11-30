@@ -8,9 +8,12 @@ pub(super) fn init(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS new_draft(task TEXT PRIMARY KEY REFERENCES task(id) ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS promoted_draft(task TEXT PRIMARY KEY REFERENCES task(id) ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS discarded_draft(id TEXT PRIMARY KEY);
-        CREATE TRIGGER IF NOT EXISTS new_draft_title AFTER UPDATE OF draft ON task
+        DROP TRIGGER IF EXISTS new_draft_title;
+        CREATE TRIGGER IF NOT EXISTS new_draft_title_with_images AFTER UPDATE OF draft ON task
         WHEN NEW.draft IS NOT OLD.draft AND EXISTS(SELECT 1 FROM new_draft WHERE task=NEW.id) BEGIN
-            UPDATE task SET title=coalesce(nullif(substr(trim(NEW.draft),1,min(80,instr(trim(NEW.draft)||char(10),char(10))-1)),''),'New session') WHERE id=NEW.id;
+            UPDATE task SET title=(SELECT coalesce(nullif(substr(body,1,min(80,instr(body||char(10),char(10))-1)),''),fallback)
+            FROM (SELECT trim(CASE WHEN NEW.draft LIKE '[[image:%]]'||char(10)||'%' THEN substr(NEW.draft,instr(NEW.draft,char(10))+1) ELSE NEW.draft END) AS body,
+            CASE WHEN NEW.draft LIKE '[[image:%]]'||char(10)||'%' THEN 'Image attachment' ELSE 'New session' END AS fallback)) WHERE id=NEW.id;
         END;")?;
     if upgrade {
         db.execute("INSERT OR IGNORE INTO new_draft SELECT t.id FROM legacy_import l JOIN task t ON t.id=l.local_id WHERE l.kind='draft-text' AND t.archived=0 AND NOT EXISTS(SELECT 1 FROM message WHERE task_id=t.id)", [])?;
@@ -19,6 +22,10 @@ pub(super) fn init(db: &Connection) -> rusqlite::Result<()> {
 }
 
 fn title(text: &str) -> String {
+    let (text, ids) = code_one_protocol::images::split(text);
+    if !ids.is_empty() && text.trim().is_empty() {
+        return "Image attachment".into();
+    }
     text.trim()
         .lines()
         .next()

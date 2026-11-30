@@ -3,15 +3,15 @@ use super::*;
 impl Workspace {
     /// Merge an incoming stored draft with the last acknowledged text and the live field.
     pub(super) fn update_draft(&mut self, remote: &str) {
-        let Some(task) = self.current.as_mut() else {
+        let Some(task) = self.current.as_ref() else {
             return;
         };
-        if self.composer.text == task.draft || self.composer.text == remote {
-            if self.composer.text != remote {
-                self.composer = TextEdit::new(remote);
+        if self.wire() == task.draft || self.wire() == remote {
+            if self.wire() != remote {
+                self.restore_wire(remote);
             }
             self.saved_alternative = None;
-            task.draft = remote.to_owned();
+            self.current.as_mut().expect("current task").draft = remote.to_owned();
         } else if task.draft != remote {
             self.saved_alternative = Some(remote.to_owned());
         } else {
@@ -25,7 +25,9 @@ impl Workspace {
     pub(super) fn resolve_draft(&mut self, keep_local: bool) {
         if let (Some(saved), Some(task)) = (self.saved_alternative.take(), self.current.as_mut()) {
             if !keep_local {
-                self.composer = TextEdit::new(&saved);
+                let (plain, ids) = code_one_protocol::images::split(&saved);
+                self.composer = TextEdit::new(plain);
+                self.pictures.draft = ids;
             }
             task.draft = saved;
             self.status.clear();
@@ -48,7 +50,7 @@ impl Workspace {
             if self
                 .current
                 .as_ref()
-                .is_some_and(|c| c.task.id == *id && c.draft != self.composer.text)
+                .is_some_and(|c| c.task.id == *id && c.draft != self.wire())
             {
                 self.save_draft();
                 return;
@@ -70,7 +72,7 @@ impl Workspace {
                 self.permissions.new_task();
                 self.reset_new_id();
                 self.current = None;
-                self.composer.clear();
+                self.restore_wire("");
                 self.remember();
             }
         }
@@ -126,7 +128,7 @@ impl Workspace {
         let keep = self
             .current
             .as_ref()
-            .is_some_and(|c| c.draft != self.composer.text);
+            .is_some_and(|c| c.draft != self.wire());
         self.current = None;
         self.activity = None;
         self.saved_alternative = None;
@@ -137,7 +139,7 @@ impl Workspace {
         if keep {
             self.status = "The task closed. Your unsent text is here.".into();
         } else {
-            self.composer.clear();
+            self.restore_wire("");
         }
         self.remember();
     }

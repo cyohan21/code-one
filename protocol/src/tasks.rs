@@ -24,6 +24,13 @@ pub const STALE_SEND: &str =
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Command {
+    PutPicture {
+        task: String,
+        picture: crate::images::Picture,
+    },
+    GetPicture {
+        id: String,
+    },
     PromptHistory {
         project: Option<String>,
         ticket: u64,
@@ -212,6 +219,8 @@ pub struct Conversation {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Reply {
+    PictureSaved,
+    Picture(crate::images::Picture),
     PromptHistory(Vec<String>),
     FileMention(crate::mentions::Result),
     Bootstrap(Vec<Reply>),

@@ -250,6 +250,7 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .dir(rune::Direction::Auto)
         .dir_by_paragraph()
         .color(p.text_base)
+        .on_input_paste(crate::pictures::paste)
         .on_edit(history::field_mut)
         .on_input_change(|s: &mut Workspace, _| {
             history::accept(s);
@@ -272,6 +273,10 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .max_w(720.)
         .radius(10.)
         .fill(if k.dark { p.layer_01 } else { p.bg_base })
+        .children(
+            (!history::images(s).is_empty())
+                .then(|| crate::pictures::gallery(s, history::images(s), !history::active(s))),
+        )
         .child(rune::auto_grow(field, 1, 9));
     let mut form = k.elevate(form, &k.elevation.raised);
     if s.saved_alternative.is_some() {
@@ -298,7 +303,7 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         || (s.connected
             && (!s.busy || s.starting())
             && s.saved_alternative.is_none()
-            && !history::field(s).text.trim().is_empty());
+            && (!history::field(s).text.trim().is_empty() || !history::images(s).is_empty()));
     let (action, label, glyph) = if running {
         ("stop-run", "Stop", &icons::STOP)
     } else {
@@ -336,8 +341,8 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .child(
             el().key("attach-file")
                 .role("button")
-                .label("Add text file")
-                .help("Add a text file")
+                .label("Attach file")
+                .help("Attach text or an image")
                 .size(28., 28.)
                 .mr(2.)
                 .center()

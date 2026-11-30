@@ -648,6 +648,19 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                         else {
                             return el();
                         };
+                        if message.role == "user" {
+                            let (text, ids) = code_one_protocol::images::split(&message.text);
+                            if !ids.is_empty() {
+                                return col()
+                                    .w_full()
+                                    .items_end()
+                                    .children(
+                                        (!text.is_empty())
+                                            .then(|| conversation_message("user", text)),
+                                    )
+                                    .child(crate::pictures::gallery(s, &ids, false));
+                            }
+                        }
                         rune::memo(
                             format!("transcript-row-{index}"),
                             (&message.role, &message.text),

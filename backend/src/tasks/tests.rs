@@ -304,3 +304,29 @@ fn prompt_recall_is_scoped_and_byte_bounded() {
     assert_eq!(rows.len(), 4);
     assert!(rows[0].starts_with('5'));
 }
+
+#[test]
+fn images_are_preserved_across_recalled_prompts_then_deleted_with_the_final_reference() {
+    use code_one_protocol::images::{Picture, wire};
+    let home = tempfile::tempdir().unwrap();
+    let store = Store::open(home.path()).unwrap();
+    let owner = create(&store);
+    let other = create(&store);
+    let id = Uuid::new_v4().to_string();
+    let pic=Picture{id:id.clone(),name:"fixture.png".into(),mime:String::new(),data:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+i1ioAAAAASUVORK5CYII=".into()};
+    let db = store.0.lock().unwrap();
+    code_one_backend::images::put(&db, &owner, &pic).unwrap();
+    let typed = wire("Review", std::slice::from_ref(&id));
+    db.execute(
+        "UPDATE task SET draft=?2 WHERE id=?1",
+        params![other, typed],
+    )
+    .unwrap();
+    db.execute("DELETE FROM task WHERE id=?", [&owner]).unwrap();
+    assert_eq!(
+        code_one_backend::images::get(&db, &id).unwrap().data,
+        pic.data
+    );
+    db.execute("DELETE FROM task WHERE id=?", [&other]).unwrap();
+    assert!(code_one_backend::images::get(&db, &id).is_err());
+}

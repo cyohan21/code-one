@@ -8,6 +8,7 @@ mod management;
 mod native;
 mod new_drafts;
 mod permissions;
+mod pictures;
 mod projects;
 mod providers;
 mod session_export;
@@ -69,6 +70,7 @@ pub struct Workspace {
     composer_options: composer::Suggestions,
     file_mentions: composer::mentions::FileMentions,
     prompt_history: composer::history::History,
+    pictures: pictures::Pictures,
     saved_alternative: Option<String>,
     pending_archive: Option<String>,
     draft_retry_at: f64,
@@ -183,6 +185,10 @@ impl Workspace {
         });
     }
     fn create(&mut self) {
+        if pictures::uploading(self) {
+            self.status = "Finishing image attachment…".into();
+            return;
+        }
         composer::history::accept(self);
         if composer::mentions::pending(self) {
             return;
@@ -190,7 +196,7 @@ impl Workspace {
         if self.saved_alternative.is_some() {
             return;
         }
-        if !self.connected || self.composer.text.trim().is_empty() || self.running() {
+        if !self.connected || self.wire().trim().is_empty() || self.running() {
             return;
         }
         if self.busy {
@@ -209,11 +215,11 @@ impl Workspace {
                 self.request(Command::Promote {
                     id: task.task.id.clone(),
                     previous: task.draft.clone(),
-                    text: self.composer.text.clone(),
+                    text: self.wire().into_owned(),
                 });
                 return;
             }
-            self.start_run(task.task.id.clone(), Some(self.composer.text.clone()));
+            self.start_run(task.task.id.clone(), Some(self.wire().into_owned()));
             return;
         }
         self.defer_new_send();
@@ -224,14 +230,14 @@ impl Workspace {
             self.park();
             return;
         };
-        if self.busy || self.saved_alternative.is_some() || task.draft == self.composer.text {
+        if self.busy || self.saved_alternative.is_some() || task.draft == self.wire() {
             return;
         }
         self.request(Command::Draft {
             parked: task.task.parked,
             id: task.task.id.clone(),
             previous: task.draft.clone(),
-            text: self.composer.text.clone(),
+            text: self.wire().into_owned(),
         });
     }
     fn panel_open(&self) -> bool {
@@ -304,6 +310,13 @@ impl Workspace {
                 if serial {
                     self.busy = false;
                 }
+                if matches!(
+                    cmd.as_ref(),
+                    Command::PutPicture { .. } | Command::GetPicture { .. }
+                ) {
+                    pictures::receive(self, &cmd, reply);
+                    return;
+                }
                 if let Command::PromptHistory { ticket, .. } = cmd.as_ref() {
                     let data = reply.and_then(|r| match r {
                         Reply::PromptHistory(v) => Ok(v),
@@ -321,7 +334,12 @@ impl Workspace {
                     return;
                 }
                 match reply {
-                    Ok(Reply::PromptHistory(_) | Reply::FileMention(_)) => {}
+                    Ok(
+                        Reply::PictureSaved
+                        | Reply::Picture(_)
+                        | Reply::PromptHistory(_)
+                        | Reply::FileMention(_),
+                    ) => {}
                     Ok(Reply::SessionExport(_)) => {} // The export worker delivers ExportResult after writing the file.
                     Ok(Reply::Bootstrap(replies)) => {
                         for (request, reply) in code_one_protocol::tasks::bootstrap_requests()
@@ -375,8 +393,8 @@ impl Workspace {
                             if let Command::StartRun { request } = cmd.as_ref()
                                 && let Some(sent) = &request.message
                             {
-                                if self.composer.text == *sent {
-                                    self.composer.clear();
+                                if self.wire() == *sent {
+                                    self.restore_wire("");
                                 }
                                 if let Some(c) = self.current.as_mut() {
                                     if c.draft == *sent {
@@ -500,8 +518,8 @@ impl Workspace {
                             return;
                         }
                         if let Command::Promote { text, .. } = cmd.as_ref() {
-                            if let Some(rest) = self.composer.text.strip_prefix(text) {
-                                self.composer = TextEdit::new(rest);
+                            if let Some(rest) = self.wire().strip_prefix(text).map(str::to_owned) {
+                                self.restore_wire(&rest);
                             }
                             self.saved_alternative = None;
                         } else if same {
@@ -515,7 +533,7 @@ impl Workspace {
                             }
                         } else {
                             if !parked {
-                                self.composer = TextEdit::new(&conversation.draft);
+                                self.restore_wire(&conversation.draft);
                             }
                             self.saved_alternative = None;
                             self.run = None;
@@ -544,7 +562,7 @@ impl Workspace {
                             Command::DiscardParked { id } => {
                                 self.tasks.retain(|t| &t.id != id);
                                 if self.current.as_ref().is_some_and(|t| &t.task.id == id) {
-                                    self.composer.clear();
+                                    self.restore_wire("");
                                     self.current = None;
                                     self.close_task();
                                 }
@@ -665,6 +683,9 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     while let Some(event) = s.inbox.as_ref().and_then(|rx| rx.try_recv().ok()) {
         s.handle(event);
         changed = true;
+    }
+    if changed && s.connected {
+        pictures::refresh(s);
     }
     if s.connected {
         composer::history::tick(s, tx);
