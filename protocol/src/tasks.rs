@@ -66,6 +66,10 @@ pub enum Command {
     CancelRun {
         id: String,
     },
+    Organize {
+        id: String,
+        edit: InboxEdit,
+    },
     Archive {
         id: String,
     },
@@ -129,8 +133,20 @@ pub struct Pane {
     pub open: bool,
     pub width: u16,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InboxEdit {
+    Rename(String),
+    Pin(bool),
+    Unread(bool),
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Task {
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub unread: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
     pub id: String,

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 pub const HELLO: &str = "/api/hello";
 
 #[derive(Serialize, Deserialize)]

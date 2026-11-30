@@ -35,6 +35,8 @@ impl Workspace {
     }
 
     pub(super) fn navigate(&mut self, target: Option<String>) {
+        self.settings = None;
+        self.activity = None;
         self.navigation = Some(target);
         self.finish_navigation();
     }
@@ -151,7 +153,7 @@ mod tests {
             task: Task {
                 id: "one".into(),
                 title: "Example".into(),
-                project: None,
+                ..Default::default()
             },
             draft: saved.into(),
             messages: vec![],

@@ -8,6 +8,20 @@ pub(super) fn init(db: &Connection) -> rusqlite::Result<()> {
         CREATE TABLE IF NOT EXISTS task_changed(task TEXT PRIMARY KEY REFERENCES task(id) ON DELETE CASCADE,
         history INTEGER NOT NULL DEFAULT 0, permissions INTEGER NOT NULL DEFAULT 0, draft INTEGER NOT NULL DEFAULT 0);")?;
     for (name, event, id, column, inbox) in [
+        (
+            "inbox_insert",
+            "INSERT ON task_inbox",
+            "NEW.task",
+            "history",
+            true,
+        ),
+        (
+            "inbox_update",
+            "UPDATE ON task_inbox",
+            "NEW.task",
+            "history",
+            true,
+        ),
         ("created", "INSERT ON task", "NEW.id", "history", true),
         (
             "updated",

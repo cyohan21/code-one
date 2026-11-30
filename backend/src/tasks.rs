@@ -41,6 +41,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS message(sequence INTEGER PRIMARY KEY,task_id TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,role TEXT NOT NULL,body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS app_view(slot INTEGER PRIMARY KEY CHECK(slot=1), selected TEXT REFERENCES task(id) ON DELETE SET NULL,editor INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS app_panel(slot INTEGER PRIMARY KEY CHECK(slot=1),open INTEGER NOT NULL,width INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS task_inbox(task TEXT PRIMARY KEY REFERENCES task(id) ON DELETE CASCADE, pinned INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0);
             CREATE INDEX IF NOT EXISTS message_task ON message(task_id,sequence);")?;
         code_one_backend::skills::init(&db)?;
         code_one_backend::automations::init(&db)?;
@@ -148,7 +149,7 @@ impl Store {
                         Ok(Task {
                             id: r.get(0)?,
                             title: r.get(1)?,
-                            project: None,
+                            ..Default::default()
                         })
                     })
                     .map_err(db_error)?
@@ -198,6 +199,41 @@ impl Store {
                 crate::runs::snapshot(&db, &id)
                     .map(Reply::Run)
                     .map_err(|e| invalid(&e))
+            }
+            Command::Organize { id, edit } => {
+                use code_one_protocol::tasks::InboxEdit;
+                let tx = db.transaction().map_err(db_error)?;
+                if !tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM task WHERE id=? AND archived=0)",
+                        [&id],
+                        |r| r.get::<_, bool>(0),
+                    )
+                    .map_err(db_error)?
+                {
+                    return Err(missing());
+                }
+                match edit {
+                    InboxEdit::Rename(name) => {
+                        let title = name.trim();
+                        if title.is_empty() || title.chars().count() > 512 {
+                            return Err(invalid("Use a session name between 1 and 512 characters"));
+                        }
+                        tx.execute(
+                            "UPDATE task SET title=?2 WHERE id=?1 AND title<>?2",
+                            params![id, title],
+                        )
+                        .map_err(db_error)?;
+                    }
+                    InboxEdit::Pin(pinned) => {
+                        tx.execute("INSERT INTO task_inbox(task,pinned) VALUES(?1,?2) ON CONFLICT(task) DO UPDATE SET pinned=excluded.pinned WHERE pinned<>excluded.pinned",params![id,pinned]).map_err(db_error)?;
+                    }
+                    InboxEdit::Unread(unread) => {
+                        tx.execute("INSERT INTO task_inbox(task,unread) VALUES(?1,?2) ON CONFLICT(task) DO UPDATE SET unread=excluded.unread WHERE unread<>excluded.unread",params![id,unread]).map_err(db_error)?;
+                    }
+                }
+                tx.commit().map_err(db_error)?;
+                Ok(Reply::Saved)
             }
             Command::Archive { id } => {
                 let tx = db.transaction().map_err(db_error)?;
@@ -320,7 +356,7 @@ impl Store {
             }
             Command::List { archived } => {
                 let mut query = db
-                    .prepare("SELECT t.id,t.title,p.project FROM task t LEFT JOIN task_project p ON p.task=t.id WHERE t.archived=?1 ORDER BY t.rowid DESC")
+                    .prepare("SELECT t.id,t.title,p.project,coalesce(i.pinned,0),coalesce(i.unread,0) FROM task t LEFT JOIN task_project p ON p.task=t.id LEFT JOIN task_inbox i ON i.task=t.id WHERE t.archived=?1 ORDER BY coalesce(i.pinned,0) DESC,t.rowid DESC")
                     .map_err(db_error)?;
                 let rows = query
                     .query_map([archived], |row| {
@@ -328,6 +364,8 @@ impl Store {
                             id: row.get(0)?,
                             title: row.get(1)?,
                             project: row.get(2)?,
+                            pinned: row.get(3)?,
+                            unread: row.get(4)?,
                         })
                     })
                     .map_err(db_error)?;
@@ -419,7 +457,15 @@ impl Store {
                 crate::activity::sync(&db, &self.4, &id).map_err(|e| invalid(&e))?;
                 conversation(&db, &id, None)
             }
-            Command::Open { id } | Command::RefreshTask { id } => conversation(&db, &id, None),
+            Command::Open { id } => {
+                db.execute(
+                    "UPDATE task_inbox SET unread=0 WHERE task=? AND unread<>0",
+                    [&id],
+                )
+                .map_err(db_error)?;
+                conversation(&db, &id, None)
+            }
+            Command::RefreshTask { id } => conversation(&db, &id, None),
             Command::History { id, anchor, older } => conversation(&db, &id, Some((anchor, older))),
             Command::Draft { id, previous, text } => {
                 if text.len() > 256 * 1024 {
@@ -457,9 +503,9 @@ impl Store {
     }
 }
 fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<Reply, Failure> {
-    let (title, draft) = db
-        .query_row("SELECT title,draft FROM task WHERE id=?1", [id], |r| {
-            Ok((r.get(0)?, r.get(1)?))
+    let (title, draft, pinned, unread) = db
+        .query_row("SELECT t.title,t.draft,coalesce(i.pinned,0),coalesce(i.unread,0) FROM task t LEFT JOIN task_inbox i ON i.task=t.id WHERE t.id=?1", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         })
         .optional()
         .map_err(db_error)?
@@ -515,6 +561,8 @@ fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<
         latest_run,
         project: project.clone(),
         task: Task {
+            pinned,
+            unread,
             project,
             id: id.to_owned(),
             title,
