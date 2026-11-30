@@ -195,7 +195,7 @@ pub fn stream_at(
     stream_bound(
         Some(expected_host),
         id,
-        prompt,
+        (prompt, &[]),
         model,
         cancel,
         |_| Ok(()),
@@ -207,7 +207,7 @@ pub fn stream_at(
 pub(super) fn stream_bound(
     expected_host: Option<&str>,
     id: &str,
-    prompt: &str,
+    (prompt, pictures): (&str, &[code_one_protocol::images::Picture]),
     model: &str,
     cancel: &AtomicBool,
     bind: impl FnOnce(Option<String>) -> Result<(), String>,
@@ -239,7 +239,7 @@ pub(super) fn stream_bound(
         key.as_deref().unwrap_or(""),
     ])))
     .map_err(ChatError::Unavailable)?;
-    let (path, body) = match id {
+    let (path, mut body) = match id {
         "ollama" => (
             "/api/chat".into(),
             json!({"model":model,"stream":true,"messages":[{"role":"user","content":prompt}]}),
@@ -272,6 +272,9 @@ pub(super) fn stream_bound(
             ));
         }
     };
+    if !pictures.is_empty() {
+        add_pictures(&mut body, id, prompt, pictures);
+    }
     enum Frame {
         Text(String),
         End(ResponseUsage),
@@ -311,6 +314,57 @@ pub(super) fn stream_bound(
                     "Provider response interrupted.".into(),
                 ));
             }
+        }
+    }
+}
+
+fn add_pictures(
+    body: &mut serde_json::Value,
+    id: &str,
+    prompt: &str,
+    pictures: &[code_one_protocol::images::Picture],
+) {
+    let parts = |first, images: Vec<_>| std::iter::once(first).chain(images).collect::<Vec<_>>();
+    let content=match id{
+        "ollama"=>{body["messages"][0]["images"]=json!(pictures.iter().map(|p|&p.data).collect::<Vec<_>>());return;}
+        "google"=>{body["contents"][0]["parts"]=json!(parts(json!({"text":prompt}),pictures.iter().map(|p|json!({"inlineData":{"mimeType":p.mime,"data":p.data}})).collect()));return;}
+        "openai-api"=>{body["input"]=json!([{"role":"user","content":parts(json!({"type":"input_text","text":prompt}),pictures.iter().map(|p|json!({"type":"input_image","image_url":p.url()})).collect())}]);return;}
+        "anthropic"=>pictures.iter().map(|p|json!({"type":"image","source":{"type":"base64","media_type":p.mime,"data":p.data}})).collect(),
+        "xai"=>pictures.iter().map(|p|json!({"type":"image_url","image_url":{"url":p.url()}})).collect(),
+        _=>unreachable!("validated direct provider"),
+    };
+    body["messages"][0]["content"] = json!(parts(json!({"type":"text","text":prompt}), content));
+}
+
+#[cfg(test)]
+mod image_requests {
+    use super::*;
+    #[test]
+    fn vision_blocks_preserve_binary_data_for_each_wire_format() {
+        let picture = code_one_protocol::images::Picture {
+            id: "demo".into(),
+            name: "photo.png".into(),
+            mime: "image/png".into(),
+            data: "YQ==".into(),
+        };
+        for (id, pointer) in [
+            ("ollama", "/messages/0/images/0"),
+            ("anthropic", "/messages/0/content/1/source/data"),
+            ("google", "/contents/0/parts/1/inlineData/data"),
+            ("openai-api", "/input/0/content/1/image_url"),
+            ("xai", "/messages/0/content/1/image_url/url"),
+        ] {
+            let mut body = json!({"messages":[{"role":"user","content":"one"}],"contents":[{"role":"user","parts":[]}]});
+            add_pictures(&mut body, id, "one", std::slice::from_ref(&picture));
+            let payload = body.pointer(pointer).and_then(|v| v.as_str()).unwrap();
+            assert_eq!(
+                payload,
+                if matches!(id, "xai" | "openai-api") {
+                    "data:image/png;base64,YQ=="
+                } else {
+                    "YQ=="
+                }
+            );
         }
     }
 }

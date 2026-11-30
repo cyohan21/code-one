@@ -131,7 +131,7 @@ impl SampleThread {
 
     fn sample(
         &mut self,
-        prompt: &str,
+        (prompt, pictures): (&str, &[code_one_protocol::images::Picture]),
         cancel: &AtomicBool,
         bind: impl FnOnce(Option<String>) -> Result<(), String>,
     ) -> Result<(String, ResponseUsage), Error> {
@@ -146,6 +146,13 @@ impl SampleThread {
             .zip(workspace)
             .map(|(u, w)| super::scope(&["codex", u, w]));
         bind(scope).map_err(Error::Failed)?;
+        if !pictures.is_empty() {
+            let content: Vec<_> = pictures
+                .iter()
+                .map(|p| json!({"type":"input_image","image_url":p.url()}))
+                .collect();
+            self.rpc.call("thread/inject_items",json!({"threadId":self.id,"items":[{"type":"message","role":"user","content":content}]}),cancel)?;
+        }
         let id = self.rpc.start("thread/sample",json!({
             "threadId":self.id,"expectedTurnId":turn,"prompt":prompt,"disableMcp":true,"interruptOnCancel":true
         }))?;
@@ -194,17 +201,17 @@ pub fn stream(
     cancel: &AtomicBool,
     on_text: impl FnMut(&str),
 ) -> Result<(), ChatError> {
-    stream_bound(prompt, model, cancel, |_| Ok(()), on_text).map(|_| ())
+    stream_bound((prompt, &[]), model, cancel, |_| Ok(()), on_text).map(|_| ())
 }
 
 pub(super) fn stream_bound(
-    prompt: &str,
+    input: (&str, &[code_one_protocol::images::Picture]),
     model: Option<&str>,
     cancel: &AtomicBool,
     bind: impl FnOnce(Option<String>) -> Result<(), String>,
     mut on_text: impl FnMut(&str),
 ) -> Result<ResponseUsage, ChatError> {
-    if prompt.trim().is_empty() || prompt.len() > 512 * 1024 {
+    if input.0.trim().is_empty() || input.0.len() > 512 * 1024 {
         return Err(ChatError::Unavailable(
             "Send between 1 byte and 512 KiB of conversation text.".into(),
         ));
@@ -213,7 +220,7 @@ pub(super) fn stream_bound(
         return Err(ChatError::Cancelled);
     }
     let mut thread = SampleThread::start(model, cancel)?;
-    let (reply, usage) = thread.sample(prompt, cancel, bind)?;
+    let (reply, usage) = thread.sample(input, cancel, bind)?;
     if cancel.load(Ordering::Acquire) {
         return Err(ChatError::Cancelled);
     }

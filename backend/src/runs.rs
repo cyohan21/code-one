@@ -25,7 +25,8 @@ pub fn init(db: &Connection) -> rusqlite::Result<()> {
         CREATE INDEX IF NOT EXISTS agent_run_waiting ON agent_run(task_id) WHERE state='awaiting_approval';
         CREATE UNIQUE INDEX IF NOT EXISTS agent_run_active ON agent_run(task_id) WHERE state='running';
         CREATE TABLE IF NOT EXISTS run_connection(id TEXT PRIMARY KEY REFERENCES agent_run(id) ON DELETE CASCADE,provider TEXT NOT NULL,host TEXT);
-        CREATE TABLE IF NOT EXISTS run_principal(id TEXT PRIMARY KEY REFERENCES agent_run(id) ON DELETE CASCADE, scope TEXT);
+        CREATE TABLE IF NOT EXISTS run_image(run TEXT NOT NULL REFERENCES agent_run(id) ON DELETE CASCADE,image TEXT NOT NULL,PRIMARY KEY(run,image));
+            CREATE TABLE IF NOT EXISTS run_principal(id TEXT PRIMARY KEY REFERENCES agent_run(id) ON DELETE CASCADE, scope TEXT);
         CREATE TRIGGER IF NOT EXISTS clear_run_principal AFTER UPDATE OF state ON agent_run
         WHEN NEW.state NOT IN ('running','awaiting_approval') BEGIN DELETE FROM run_principal WHERE id=NEW.id; END;
         CREATE TABLE IF NOT EXISTS tool_prompt(run TEXT PRIMARY KEY REFERENCES agent_run(id) ON DELETE CASCADE,prompt TEXT NOT NULL);
@@ -282,10 +283,16 @@ impl Jobs {
         if history.first().is_none_or(|(role, _)| role != "user") {
             return Err("No pending user message".into());
         }
+        let trimmed_images = code_one_backend::images::prepare(&tx, id, &mut history)?;
         let project = code_one_backend::projects::bound_project(&tx, task)?;
         let selected =
             skills::resolve(&tx, project.as_deref(), &history[0].1).map_err(|e| e.to_string())?;
         let mut prompt = String::new();
+        if trimmed_images {
+            prompt.push_str(
+                "Older conversation history was omitted from the eight-image input window.\n\n",
+            );
+        }
         if let Some(context) = tools.context_for_run(&tx, task, id)? {
             prompt.push_str(&context);
             prompt.push_str("\n\n");
@@ -338,6 +345,10 @@ impl Jobs {
         turn: Turn,
         cancel: Arc<AtomicBool>,
     ) -> Result<(), String> {
+        let pictures = code_one_backend::images::load_run(
+            &*db.lock().map_err(|_| "Storage unavailable")?,
+            &turn.id,
+        )?;
         let Turn {
             id,
             task,
@@ -386,7 +397,7 @@ impl Jobs {
                 &which,
                 model.as_deref(),
                 host.as_deref(),
-                &prompt,
+                (&prompt, &pictures),
                 &cancel,
                 bind,
                 collect,

@@ -1,0 +1,180 @@
+use crate::Workspace;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use code_one_protocol::{
+    images::{self, Picture},
+    tasks::{Command, Reply},
+};
+use rune::{El, Image, ImageCache, ImageLimits, SurfaceFit, TextEdit, Tx, col, el, row, text};
+use std::{
+    cell::OnceCell,
+    collections::{HashMap, HashSet},
+};
+
+#[derive(Default)]
+pub(super) struct Pictures {
+    pub draft: Vec<String>,
+    pending: HashSet<String>,
+    uploading: HashSet<(String, String)>,
+    loaded: HashMap<String, Result<(Image, String), String>>,
+    cache: OnceCell<ImageCache>,
+}
+impl Workspace {
+    pub(super) fn wire(&self) -> std::borrow::Cow<'_, str> {
+        images::wire(&self.composer.text, &self.pictures.draft)
+    }
+    pub(super) fn restore_wire(&mut self, wire: &str) {
+        let (text, ids) = images::split(wire);
+        self.composer = TextEdit::new(text);
+        self.pictures.draft = ids;
+    }
+}
+pub(super) fn upload(s: &mut Workspace, name: &str, bytes: &[u8]) {
+    if bytes.is_empty() || bytes.len() > images::MAX_IMAGE {
+        s.status = "Choose an image up to 4 MiB.".into();
+        return;
+    }
+    let task = s.compose_id();
+    if s.pictures.draft.len()
+        + s.pictures
+            .uploading
+            .iter()
+            .filter(|(id, _)| id == &task)
+            .count()
+        >= images::MAX_IMAGES
+    {
+        s.status = "Attach up to eight images.".into();
+        return;
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    s.pictures.uploading.insert((task.clone(), id.clone()));
+    let picture = Picture {
+        id,
+        name: name.into(),
+        mime: String::new(),
+        data: STANDARD.encode(bytes),
+    };
+    s.send_command(Command::PutPicture { task, picture }, false);
+}
+pub(super) fn paste(s: &mut Workspace, c: &rune::ClipboardContent, _: &mut Tx) -> bool {
+    let Some(img) = c.image() else { return false };
+    upload(s, "Pasted image.png", img.png());
+    true
+}
+pub(super) fn uploading(s: &mut Workspace) -> bool {
+    if s.pictures.uploading.is_empty() {
+        return false;
+    }
+    let id = s.compose_id();
+    s.pictures.uploading.iter().any(|(task, _)| task == &id)
+}
+pub(super) fn receive(s: &mut Workspace, cmd: &Command, r: Result<Reply, String>) {
+    match cmd {
+        Command::PutPicture { task, picture } => {
+            s.pictures
+                .uploading
+                .remove(&(task.clone(), picture.id.clone()));
+            if &s.compose_id() != task || s.navigation.is_some() {
+                return;
+            }
+            match r {
+                Ok(Reply::PictureSaved) => s.pictures.draft.push(picture.id.clone()),
+                Err(e) => s.status = e,
+                _ => {}
+            }
+        }
+        Command::GetPicture { id } => {
+            s.pictures.pending.remove(id);
+            let parsed = (|| {
+                let Reply::Picture(p) = r? else {
+                    return Err("Invalid image response".to_owned());
+                };
+                let bytes = STANDARD
+                    .decode(p.data)
+                    .map_err(|_| "Failed to read image")?;
+                let wake = s.wake.clone().ok_or("Image renderer unavailable")?;
+                let img = s
+                    .pictures
+                    .cache
+                    .get_or_init(|| ImageCache::new(wake))
+                    .load_scaled_with_limits(
+                        bytes,
+                        240.,
+                        2.,
+                        ImageLimits::new()
+                            .with_max_pixels(16_000_000)
+                            .with_max_alloc(64 * 1024 * 1024),
+                    );
+                Ok((img, p.name))
+            })();
+            s.pictures.loaded.insert(id.clone(), parsed);
+        }
+        _ => {}
+    }
+}
+pub(super) fn refresh(s: &mut Workspace) {
+    let mut ids = crate::composer::history::images(s).to_vec();
+    if let Some(c) = &s.current {
+        for m in &c.messages {
+            if m.role == "user" {
+                ids.extend(images::split(&m.text).1);
+            }
+        }
+    }
+    s.pictures.loaded.retain(|id, _| ids.contains(id));
+    if !s.pictures.pending.is_empty() {
+        return;
+    }
+    if let Some(id) = ids
+        .into_iter()
+        .find(|id| !s.pictures.loaded.contains_key(id))
+    {
+        s.pictures.pending.insert(id.clone());
+        s.send_command(Command::GetPicture { id }, false);
+    }
+}
+pub(super) fn gallery(s: &Workspace, ids: &[String], editable: bool) -> El {
+    let p = crate::appearance::palette();
+    let mut tray = row().gap(6.).scroll_x();
+    for id in ids {
+        let (image, name) = match s.pictures.loaded.get(id) {
+            Some(Ok((image, name))) => (Some(image), name.as_str()),
+            Some(Err(e)) => (None, e.as_str()),
+            None => (None, "Loading image…"),
+        };
+        let mut item = col()
+            .w(if editable { 108. } else { 172. })
+            .min_w(0.)
+            .gap(3.)
+            .padding(4.);
+        if let Some(img) = image
+            && img.is_ready()
+        {
+            item = item.child(
+                el().role("img")
+                    .label(format!("Attached image: {name}"))
+                    .w_full()
+                    .h(if editable { 58. } else { 108. })
+                    .pixels_fit(img.pixels(), SurfaceFit::Fit),
+            );
+        }
+        item = item.child(
+            text(if image.is_some_and(|i| i.error().is_some()) {
+                "Could not decode image"
+            } else {
+                name
+            })
+            .font(rune::tok::type_::LABEL)
+            .color(p.text_secondary)
+            .truncate_fade(),
+        );
+        if editable {
+            let id = id.clone();
+            item = item.child(
+                crate::shell::button("Remove", &format!("remove-image-{id}"))
+                    .on_press(move |s: &mut Workspace| s.pictures.draft.retain(|v| v != &id)),
+            );
+        }
+        tray = tray.child(item);
+    }
+    tray
+}

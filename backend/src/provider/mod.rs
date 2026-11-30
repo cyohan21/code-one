@@ -145,26 +145,26 @@ pub fn stream_bound(
     bind: impl FnOnce(Option<String>) -> Result<(), String>,
     collect: impl FnMut(&str),
 ) -> Result<(), ChatError> {
-    stream_metered(provider, model, host, prompt, cancel, bind, collect).map(|_| ())
+    stream_metered(provider, model, host, (prompt, &[]), cancel, bind, collect).map(|_| ())
 }
 
 pub fn stream_metered(
     provider: &str,
     model: Option<&str>,
     host: Option<&str>,
-    prompt: &str,
+    input: (&str, &[code_one_protocol::images::Picture]),
     cancel: &AtomicBool,
     bind: impl FnOnce(Option<String>) -> Result<(), String>,
     collect: impl FnMut(&str),
 ) -> Result<ResponseUsage, ChatError> {
     if provider == "codex" {
-        return chat::stream_bound(prompt, model, cancel, bind, collect);
+        return chat::stream_bound(input, model, cancel, bind, collect);
     }
     let model = model.ok_or_else(|| ChatError::Unavailable("Select a model".into()))?;
     if provider == "ollama" && host.is_none() {
         return Err(ChatError::Unavailable("Select an Ollama server".into()));
     }
-    direct::stream_bound(host, provider, prompt, model, cancel, bind, collect)
+    direct::stream_bound(host, provider, input, model, cancel, bind, collect)
 }
 
 fn scope(fields: &[&str]) -> String {

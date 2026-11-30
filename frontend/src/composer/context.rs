@@ -21,15 +21,23 @@ impl Destination {
 
 pub(crate) struct PickedText {
     destination: Destination,
-    content: Result<String, String>,
+    content: Result<Picked, String>,
 }
 
+enum Picked {
+    Text(String),
+    Image(String, Vec<u8>),
+}
 impl PickedText {
     pub(crate) fn apply(self, s: &mut Workspace) {
         if self.destination != Destination::current(s) || s.navigation.is_some() {
             return;
         }
-        s.append_context(self.content);
+        match self.content {
+            Ok(Picked::Image(name, bytes)) => crate::pictures::upload(s, &name, &bytes),
+            Ok(Picked::Text(block)) => s.append_context(Ok(block)),
+            Err(e) => s.status = e,
+        }
     }
 }
 
@@ -70,7 +78,7 @@ pub(super) fn pick(s: &mut Workspace, tx: &mut Tx) {
     let destination = Destination::current(s);
     tx.pick_file(
         FileDialogOptions {
-            title: "Add a text file to the prompt".into(),
+            title: "Attach text or an image".into(),
             ..Default::default()
         },
         move |s: &mut Workspace, answer, tx| {
@@ -104,22 +112,23 @@ pub(super) fn pick(s: &mut Workspace, tx: &mut Tx) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn read(file: &FileHandle) -> Result<String, String> {
+fn read(file: &FileHandle) -> Result<Picked, String> {
     use std::io::Read;
     if let Some(path) = file.path()
         && !path.is_file()
     {
-        return Err("Choose a regular text file.".into());
+        return Err("Choose a regular file.".into());
     }
-    let mut text = String::new();
+    let mut bytes = Vec::new();
+    let limit = limit(file.name());
     file.reader()
-        .and_then(|r| r.take(MAX_DRAFT as u64 + 1).read_to_string(&mut text))
-        .map_err(|e| format!("Could not read {} as UTF-8 text: {e}", file.name()))?;
-    block(file.name(), &text)
+        .and_then(|r| r.take(limit as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("Could not read {}: {e}", file.name()))?;
+    from_bytes(file.name(), bytes)
 }
 
 #[cfg(target_arch = "wasm32")]
-async fn read(file: &FileHandle) -> Result<String, String> {
+async fn read(file: &FileHandle) -> Result<Picked, String> {
     use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::JsFuture;
     let js = file
@@ -138,14 +147,35 @@ async fn read(file: &FileHandle) -> Result<String, String> {
                 .map_err(|_| "The selected item is not a file.")?
         }
     };
-    if blob.size() > MAX_DRAFT as f64 {
-        return Err("This file exceeds the 256 KiB draft limit.".into());
+    if blob.size() > limit(file.name()) as f64 {
+        return Err("The selected file exceeds the attachment size limit.".into());
     }
     let bytes = JsFuture::from(blob.array_buffer())
         .await
         .map_err(|_| "Could not read the file.")?;
     let bytes = web_sys::js_sys::Uint8Array::new(&bytes).to_vec();
+    from_bytes(file.name(), bytes)
+}
+
+fn limit(name: &str) -> usize {
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if matches!(ext.as_str(), "png" | "webp" | "jpg" | "jpeg" | "gif") {
+        code_one_protocol::images::MAX_IMAGE
+    } else {
+        MAX_DRAFT
+    }
+}
+fn from_bytes(name: &str, bytes: Vec<u8>) -> Result<Picked, String> {
+    if bytes.len() > limit(name) {
+        return Err("The selected file exceeds the attachment size limit.".into());
+    }
+    if limit(name) > MAX_DRAFT {
+        return Ok(Picked::Image(name.into(), bytes));
+    }
     let text = std::str::from_utf8(&bytes)
-        .map_err(|_| "Choose a UTF-8 text file to add to the prompt.")?;
-    block(file.name(), text)
+        .map_err(|_| "Choose a UTF-8 text, PNG, JPEG, GIF or WebP file.")?;
+    block(name, text).map(Picked::Text)
 }

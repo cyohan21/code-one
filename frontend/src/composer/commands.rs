@@ -38,6 +38,10 @@ pub(super) fn submit(s: &mut Workspace, tx: &mut Tx) {
     if s.saved_alternative.is_some() || super::mentions::pending(s) {
         return;
     }
+    if !s.pictures.draft.is_empty() {
+        s.create();
+        return;
+    }
     let word = s.composer.text.trim();
     let Some(&(_, action)) = COMMANDS.iter().find(|&&(name, _)| name == word) else {
         s.create();

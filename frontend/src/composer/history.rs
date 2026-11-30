@@ -20,6 +20,7 @@ pub(crate) struct History {
     accept_after_load: bool,
     search: Option<TextEdit>,
     preview: Option<TextEdit>,
+    images: Vec<String>,
 }
 fn project(s: &Workspace) -> Option<String> {
     s.current
@@ -49,6 +50,7 @@ pub(crate) fn accept(s: &mut Workspace) {
     if active(s) {
         if let Some(preview) = s.prompt_history.preview.take() {
             s.composer = preview;
+            s.pictures.draft = std::mem::take(&mut s.prompt_history.images);
         }
         reset(s);
     }
@@ -59,7 +61,7 @@ fn valid(s: &mut Workspace) -> bool {
         && s.navigation.is_none()
         && s.prompt_history.project == project(s)
         && s.prompt_history.folder == folder(s)
-        && s.prompt_history.draft == s.composer.text
+        && s.prompt_history.draft == s.wire()
         && s.prompt_history.session.as_deref() == Some(id.as_str())
 }
 pub(crate) fn tick(s: &mut Workspace, tx: &mut Tx) {
@@ -79,7 +81,8 @@ pub(crate) fn tick(s: &mut Workspace, tx: &mut Tx) {
 }
 fn show(h: &mut History, at_end: bool) {
     h.preview = h.matches.get(h.at).map(|&i| {
-        let text = &h.rows[i];
+        let (text, ids) = code_one_protocol::images::split(&h.rows[i]);
+        h.images = ids;
         let mut edit = TextEdit::new(text);
         edit.focused = h.search.is_none();
         edit.set_caret(if at_end { text.len() } else { 0 });
@@ -111,7 +114,7 @@ fn begin(s: &mut Workspace, search: bool) {
         session: Some(s.compose_id()),
         project: project.clone(),
         folder: folder(s),
-        draft: s.composer.text.clone(),
+        draft: s.wire().into_owned(),
         search: search.then(TextEdit::default),
         focus_search: search,
         ..Default::default()
@@ -179,7 +182,7 @@ pub(super) fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if !active(s) {
-        if ev.key != Key::Up || !s.composer.text.is_empty() {
+        if ev.key != Key::Up || !s.wire().is_empty() {
             return false;
         }
         begin(s, false);
@@ -238,7 +241,13 @@ pub(super) fn menu(s: &Workspace) -> Option<El> {
         .skip(h.at.saturating_sub(6))
         .take(8)
     {
-        let label = h.rows[i]
+        let (body, ids) = code_one_protocol::images::split(&h.rows[i]);
+        let name = if body.is_empty() && !ids.is_empty() {
+            "Image attachment"
+        } else {
+            body
+        };
+        let label = name
             .chars()
             .take(120)
             .map(|c| if c.is_whitespace() { ' ' } else { c })
@@ -256,4 +265,12 @@ pub(super) fn menu(s: &Workspace) -> Option<El> {
         }));
     }
     Some(menu)
+}
+
+pub(crate) fn images(s: &Workspace) -> &[String] {
+    if s.prompt_history.preview.is_some() {
+        &s.prompt_history.images
+    } else {
+        &s.pictures.draft
+    }
 }

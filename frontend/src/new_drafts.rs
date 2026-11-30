@@ -17,9 +17,7 @@ impl Workspace {
     pub(super) fn draft_dirty(&self) -> bool {
         self.current
             .as_ref()
-            .map_or(!self.composer.text.is_empty(), |c| {
-                c.draft != self.composer.text
-            })
+            .map_or(!self.wire().is_empty(), |c| c.draft != self.wire())
     }
     pub(super) fn compose_id(&mut self) -> String {
         if let Some(c) = &self.current {
@@ -33,7 +31,7 @@ impl Workspace {
     }
     pub(super) fn defer_new_send(&mut self) {
         let id = self.compose_id();
-        self.new_drafts.send_after_save = Some((id, self.composer.text.clone()));
+        self.new_drafts.send_after_save = Some((id, self.wire().into_owned()));
     }
     pub(super) fn cancel_new_send(&mut self) {
         self.new_drafts.send_after_save = None;
@@ -46,7 +44,7 @@ impl Workspace {
             && self.starting()
             && self.settings.is_none()
             && self.navigation.is_none()
-            && self.composer.text == text
+            && self.wire() == text
             && self.compose_id() == id
         {
             self.create();
@@ -56,7 +54,7 @@ impl Workspace {
         self.new_drafts.identity = None;
     }
     pub(super) fn park(&mut self) {
-        if self.busy || !self.connected || self.composer.text.is_empty() || self.current.is_some() {
+        if self.busy || !self.connected || self.wire().is_empty() || self.current.is_some() {
             return;
         }
         let id = self.compose_id();
@@ -68,7 +66,7 @@ impl Workspace {
         self.request(Command::Park {
             id,
             project,
-            text: self.composer.text.clone(),
+            text: self.wire().into_owned(),
             mode: self.permissions.draft_mode().into(),
         });
     }
