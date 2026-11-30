@@ -164,6 +164,7 @@ fn inspect(dst: &Connection, src: &Connection, key: &str, id: &str, now: i64) ->
         observed_status: status,
         original_target: target,
         candidate: trigger.map(|trigger| ScheduleSpec {
+            model: None,
             name,
             project: local,
             prompt: prompt.into(),
