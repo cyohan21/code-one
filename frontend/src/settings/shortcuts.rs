@@ -242,6 +242,17 @@ const FIXED: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "Notebook cell",
+        &[
+            (
+                "Run code or render Markdown in place",
+                "Ctrl+Enter / Mod+Enter",
+            ),
+            ("Run and move to the next cell", "Shift+Enter"),
+            ("Run and insert a code cell below", "Alt+Enter"),
+        ],
+    ),
+    (
         "Notebook code cell",
         &[
             ("Request a kernel completion", "Ctrl+Space"),
