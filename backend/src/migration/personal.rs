@@ -1,6 +1,7 @@
 //! Native producer keys from Rune's session/coach.rs and restore/draft_doc.rs. Explicit
 //! source-key/server matching is required before attaching personal content to a service task.
 use super::*;
+use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::json;
 #[derive(Deserialize)]
@@ -146,13 +147,18 @@ fn doc_target(c: &Copy<'_>, key: &str) -> Result<Option<String>> {
         let Some((server, url)) = tab.split_once('\n') else {
             return Ok(None);
         };
-        let Some((_, id)) = url
+        let Some((server_segment, id)) = url
             .strip_prefix("/server/")
             .and_then(|u| u.split_once("/session/"))
         else {
             return Ok(None);
         };
-        if server.is_empty() || id.contains('/') {
+        if server.is_empty()
+            || id.is_empty()
+            || id.contains('/')
+            || base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(server.as_bytes())
+                != server_segment
+        {
             return Ok(None);
         }
         ("session", id, Some(server))

@@ -28,7 +28,9 @@ fn missing() -> Failure {
 }
 
 impl Store {
-    pub fn open(root: &Path) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+    pub fn open_database(
+        root: &Path,
+    ) -> Result<Connection, Box<dyn std::error::Error + Send + Sync>> {
         let db = Connection::open(root.join("code-one.sqlite"))?;
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.execute_batch("PRAGMA foreign_keys=ON;
@@ -38,12 +40,17 @@ impl Store {
             CREATE INDEX IF NOT EXISTS message_task ON message(task_id,sequence);")?;
         code_one_backend::skills::init(&db)?;
         code_one_backend::automations::init(&db)?;
-        crate::runs::init(&db)?;
         code_one_backend::projects::init(&db)?;
         code_one_backend::migration::init(&db)?;
+        code_one_backend::tools::schema(&db)?;
+        Ok(db)
+    }
+    pub fn open(root: &Path) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let db = Self::open_database(root)?;
+        crate::runs::init(&db)?;
         let ms = chrono::Utc::now().timestamp_millis();
         code_one_backend::automations::recover_interrupted(&db, i64::MAX, ms)?;
-        code_one_backend::tools::init(&db)?;
+        code_one_backend::tools::recover(&db)?;
         let logs = root.join("activity");
         crate::activity::init(&db, &logs)?;
         Ok(Self(
@@ -56,19 +63,6 @@ impl Store {
         ))
     }
 
-    pub fn migration(
-        &self,
-        path: &Path,
-        key: &str,
-        copy: bool,
-    ) -> Result<code_one_backend::migration::Report, String> {
-        let mut db = self.0.lock().map_err(|_| "Storage unavailable")?;
-        if copy {
-            code_one_backend::migration::import(&mut db, path, key)
-        } else {
-            code_one_backend::migration::dry_run(&db, path, key)
-        }
-    }
     pub fn start_scheduler(&self) {
         self.3
             .get_or_init(|| crate::scheduler::start(self.0.clone()));

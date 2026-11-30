@@ -1,29 +1,48 @@
-# OpenCode migration coverage
+# Recovering an OpenCode profile
 
-The importer takes a caller-selected SQLite database and a stable source profile key. Keep the same key when importing a later backup of the same service. Use a distinct key for each service or desktop profile. Each run returns counts of new records, existing records, changed source records whose original imported versions were kept, and skipped records.
+Code: One accepts a selected OpenCode service SQLite database, Rune native desktop SQLite database, automation-results directory, or JSON object exported from one browser origin’s localStorage. Give each unrelated origin a distinct source profile key. When importing several artifacts from the same service, use its original server ID as the key and import its service database first. This allows task and run IDs to match across sources.
 
-Call `dry_run(&destination, &source_path, source_key)` to inspect the report. It makes no database writes to the destination. `import(&mut destination, &source_path, source_key)` copies records in one immediate transaction. The destination must already have the Code: One task/message and project schemas with foreign keys enabled. Backup reads only selectors requested by the migration. Opening SQLite and any WAL recovery take place on a temporary private copy. A changing source or rollback journal causes a retryable error.
+## Preview and copy
 
-## Source mapping
+```sh
+code-one-backend --dry-run-import <source> <source-key>
+code-one-backend --import <source> <source-key>
+```
 
-| Source | Imported representation |
+The preview counts additions, existing receipts, changed records kept in their original imported versions, and unsupported records. It can inspect an existing destination through a private snapshot and works before the destination profile exists. Copy takes the destination profile lock and commits changes in one transaction. It leaves original SQLite files and their WALs untouched. A changing source or a rollback journal requires a consistent backup or another attempt when idle.
+
+| Original record | Recovered content |
 | --- | --- |
-| Service `project` and `project_directory` | Namespaced stable project IDs and ordered root hints. Picking a directory in the host dialog explicitly grants access. The `/` sentinel in the worktree field supplies no hint. |
-| `session_v2` | Title, archived flag and project binding. Separate imported sessions retain separate task IDs even if their titles match. |
-| `session_message`, `session_part` | User text and assistant text parts appear in source message order. Original message payloads plus ordered part payloads remain in the local migration archive. Non-text source messages with no plain text are counted. |
-| `automation` | Inert archived definitions, action, trigger, timezone, status, last outcome and latest output. No runnable schedules are created. The source scheduler continues independently. |
-| Native desktop SQLite `state`, namespace `opencode.global.dat`, keys beginning `code-one-library-` | Desktop project names, primary and additional folder hints. The original project options and registered skill name/path records are archived for review. Service-specific profiles stay distinct. |
-| Native desktop `code-one-manual-tasks` and `code-one-preview-manual-sessions` | Source-qualified archive records for coaching threads and preview session metadata. |
+| Service `project`, `project_directory` | Stable project identity, name and primary/additional folder hints. Choose folders in the native picker to grant access. |
+| `session_v2`, `session_message`, `session_part` | Task titles, archive state, matched project, user and assistant text in message order. Original message and part payloads are preserved separately for richer future readers. Permanent removal of an imported session clears linked private payloads and keeps its deletion receipt. |
+| Desktop `code-one-manual-tasks` | Ordered questions and answers in a task enforcing Manual mode. A pending coaching placeholder remains pending source history and creates no fabricated reply. A matching live thread can attach to its earlier imported service task when the server matches the source key. Other threads retain their separate identities. |
+| Window `document` rows | Unsent draft text matches a known session or Manual thread when possible. Other window drafts become separate Manual tasks. A differing existing draft is preserved. Former shell input remains unexecuted text. |
+| Desktop skill/project library | Named projects and inert folder hints. Original skill registrations and project options stay in the archive for review before granting access or attaching a skill. |
+| `rune.settings`, preview editor choices | The first available compatible Agent/Editor preference can initialize an unconfigured destination. Existing destination layout takes precedence. The inline preference is retained for review because the destination also requires a model selection. |
+| Native `automation-results` folders | SHA-256-named JSON results supply original execution IDs, names, timestamps, status and summaries. Matching `.seen` files preserve read state. An imported result that is locally opened stays read on subsequent imports. |
+| One-origin browser JSON export | Known `openly.code-one.run.*`, `seen.*`, `coach.*`, preview session/editor keys, and saved library records use the same typed adapters. The importer never enumerates installed browsers. |
+| Service `automation` | Definition, former target and last outcome. A last-run snapshot creates one historical observation for local review. Without its result archive, original read state and older executions remain unknown. “Triggered,” “Skipped,” and “Late” retain their original meanings. |
 
-## Remaining gaps
+## Scheduler handoff
 
-- Legacy v1 service schemas, browser localStorage and IndexedDB require separate adapters. The desktop’s fallback browser entries are origin-specific. There is no background scan of installed browser profiles.
-- The text transcript does not reconstruct references to binary attachments, blobs, rendered tool widgets, compactions, shell interactions, reasoning UI, provider accounting, forks or the exact transcript timeline. Raw message payloads can contain sensitive conversation content and retain the protection of the destination profile.
-- Manual session mode, unsent drafts, workspace layout, open tabs, file edits, application preferences and external activity logs need dedicated migration. A source’s Manual thread stays in the archive until the destination can enforce its original mode.
-- Active automation schedules, execution history, outstanding retries/jobs and unread markers require an explicit side-by-side reconciliation. This importer never launches tasks or changes either scheduler. Service account credentials, permission grants and private files are outside its scope.
-- Desktop and service projects are namespaced separately because their original IDs have different meanings. When importing both, reconcile matching project roots manually. Register skill paths in Settings after choosing which file should supply a given name.
-- A repeated import adds newly identified source rows. Changed source records retain the original imported version and are counted for review. Locally deleted tasks and project records stay deleted. This is a copy operation with stable receipts, not bidirectional synchronization.
+Ordinary import creates zero executable schedules. Review a single original schedule against a selected source snapshot.
+
+```sh
+code-one-backend --review-schedule-handoff <source-db> <source-key> <original-id>
+```
+
+The report identifies the former target, calendar conversion, destination project and blockers. A supported transfer requires a matching earlier-imported definition and a fresh snapshot showing the original schedule paused, with no expiration or pending retry. Code: One cannot verify subsequent changes to that source. The operator must keep its scheduler from resuming that schedule. Source ownership and the new destination require separate explicit acknowledgments.
+
+```sh
+code-one-backend --resume-imported-schedule <source-db> <source-key> <original-id> --source-paused --standalone-inbox
+```
+
+The destination runs a text prompt independently and places its result in the automation inbox. It does not send to the former session or subagent. Supported calendar shapes are a future one-time RFC 3339 timestamp or a single daily/weekly cron wall time in a known IANA timezone. A successful handoff records the destination ID atomically with schedule creation. Retrying returns that same ID. The CLI does not start either scheduler.
+
+## Coverage gaps
+
+Browser IndexedDB, binary attachments, editor buffers and undo, tool widgets, exact fork timelines, old v1 service schemas, provider credentials, spending/reset settings, private activity files and unknown application settings require separate recovery. Rich draft references remain unavailable until their original blobs can be resolved. Source-side shell/code automations, interval and event triggers, multi-time or monthly cron expressions, session delivery, retries and expiring schedules require deliberate recreation. Archive snapshots cannot reconstruct executions they never recorded.
 
 ## Validation
 
-The disposable source used for the archive workflow exposed service tables `session_v2`, `session_message`, `session_part`, `project`, `project_directory` and `automation`. Dry-run and copy counted 102 sessions. A second copy added zero records. A separate populated fixture exercised user/assistant text, ordered parts, non-text message preservation, concurrent-open WAL reads, changed-source reporting, native desktop project and skill entries, and Manual state. No folder became enabled and no automation began running.
+A disposable database produced by the old service yielded 102 sessions in both dry-run and import, and zero additions on repeat. Other fixtures exercised an open WAL, repeated source edits, Manual questions/answers, parked drafts, existing preferences, two distinct native run records and read markers, a browser run export, a three-stage copy/review/resume sequence, and unchanged source bytes. Active-source and unacknowledged handoffs failed. The eligible future weekly schedule was created exactly once in an isolated destination. No service or scheduler was launched during handoff qualification.

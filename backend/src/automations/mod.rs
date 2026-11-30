@@ -139,7 +139,7 @@ pub fn list(db: &Connection) -> Result<Vec<Schedule>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-pub fn create(db: &mut Connection, spec: &ScheduleSpec, now_ms: i64) -> Result<Schedule> {
+pub fn create(db: &Connection, spec: &ScheduleSpec, now_ms: i64) -> Result<Schedule> {
     if spec.name.trim().is_empty()
         || spec.name.len() > 256
         || spec.prompt.trim().is_empty()

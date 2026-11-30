@@ -91,21 +91,70 @@ async fn main() -> io::Result<()> {
             connection.token
         ));
     }
-    let _lock = lock_profile(&root)?;
-    if let Some(action @ ("--import" | "--dry-run-import")) = std::env::args().nth(1).as_deref() {
-        let source = std::env::args_os()
-            .nth(2)
-            .ok_or_else(|| io::Error::other("Supply the path to a legacy SQLite file"))?;
+    if let Some(
+        action @ ("--import"
+        | "--dry-run-import"
+        | "--review-schedule-handoff"
+        | "--resume-imported-schedule"),
+    ) = std::env::args().nth(1).as_deref()
+    {
+        use code_one_backend::migration;
+        let source = std::env::args_os().nth(2).ok_or_else(|| {
+            io::Error::other("Supply a legacy database, results directory or browser export")
+        })?;
+        let source = Path::new(&source);
         let key = std::env::args()
             .nth(3)
             .ok_or_else(|| io::Error::other("Supply a stable source profile identifier"))?;
-        let store = tasks::Store::open(&root).map_err(io::Error::other)?;
-        let report = store
-            .migration(Path::new(&source), &key, action == "--import")
-            .map_err(io::Error::other)?;
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        let id = || {
+            std::env::args()
+                .nth(4)
+                .ok_or_else(|| io::Error::other("Supply the original schedule ID"))
+        };
+        let json = match action {
+            "--dry-run-import" => serde_json::to_value(
+                migration::inspect_profile(&root, |db| migration::dry_run(db, source, &key))
+                    .map_err(io::Error::other)?,
+            )?,
+            "--review-schedule-handoff" => {
+                let id = id()?;
+                serde_json::to_value(
+                    migration::inspect_profile(&root, |db| {
+                        migration::review_schedule(db, source, &key, &id)
+                    })
+                    .map_err(io::Error::other)?,
+                )?
+            }
+            "--import" => {
+                let _lock = lock_profile(&root)?;
+                let mut db = tasks::Store::open_database(&root).map_err(io::Error::other)?;
+                serde_json::to_value(
+                    migration::import(&mut db, source, &key).map_err(io::Error::other)?,
+                )?
+            }
+            _ => {
+                let id = id()?;
+                let flags = std::env::args().skip(5).collect::<Vec<_>>();
+                if flags.len() != 2
+                    || !flags.iter().any(|v| v == "--source-paused")
+                    || !flags.iter().any(|v| v == "--standalone-inbox")
+                {
+                    return Err(io::Error::other(
+                        "Review the handoff first, then pass --source-paused and --standalone-inbox to confirm both changes",
+                    ));
+                }
+                let _lock = lock_profile(&root)?;
+                let mut db = tasks::Store::open_database(&root).map_err(io::Error::other)?;
+                serde_json::to_value(
+                    migration::activate_schedule(&mut db, source, &key, &id, true, true)
+                        .map_err(io::Error::other)?,
+                )?
+            }
+        };
+        println!("{}", serde_json::to_string_pretty(&json)?);
         return Ok(());
     }
+    let _lock = lock_profile(&root)?;
     let port = std::env::var("CODE_ONE_PORT")
         .map_or(Ok(0u16), |p| p.parse::<u16>().map_err(io::Error::other))?;
     let listener = TcpListener::bind(("127.0.0.1", port)).await?;

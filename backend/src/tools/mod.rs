@@ -33,7 +33,7 @@ struct Envelope {
     code_one_proposal: Proposal,
 }
 /// Startup only. Side effects cannot be retried following a backend interruption.
-pub fn init(db: &Connection) -> Result<()> {
+pub fn schema(db: &Connection) -> Result<()> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS task_tool_mode(task TEXT PRIMARY KEY REFERENCES task(id) ON DELETE CASCADE,mode TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS tool_run_policy(run TEXT PRIMARY KEY,task TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,mode TEXT NOT NULL,project TEXT,valid INTEGER NOT NULL DEFAULT 1);
  CREATE TABLE IF NOT EXISTS tool_review(id TEXT PRIMARY KEY,task TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,run TEXT NOT NULL,project TEXT NOT NULL,root TEXT NOT NULL,identity TEXT NOT NULL,mode TEXT NOT NULL,proposal TEXT NOT NULL,state TEXT NOT NULL,output TEXT,created INTEGER NOT NULL DEFAULT(unixepoch()),updated INTEGER NOT NULL DEFAULT(unixepoch()));
@@ -41,9 +41,18 @@ pub fn init(db: &Connection) -> Result<()> {
  CREATE TABLE IF NOT EXISTS tool_event(sequence INTEGER PRIMARY KEY,review TEXT NOT NULL REFERENCES tool_review(id) ON DELETE CASCADE,at INTEGER NOT NULL DEFAULT(unixepoch()),state TEXT NOT NULL);
  CREATE TRIGGER IF NOT EXISTS tool_event_insert AFTER INSERT ON tool_review BEGIN INSERT INTO tool_event(review,state)VALUES(new.id,new.state); END;
  CREATE TRIGGER IF NOT EXISTS tool_event_update AFTER UPDATE OF state ON tool_review WHEN new.state!=old.state BEGIN INSERT INTO tool_event(review,state)VALUES(new.id,new.state); END;
+ ").map_err(e)
+}
+/// Mark interrupted work only at actual backend startup, never during an offline import.
+pub fn recover(db: &Connection) -> Result<()> {
+    db.execute_batch("
  UPDATE tool_run_policy SET valid=0 WHERE valid=1;
  UPDATE tool_review SET state='interrupted',updated=unixepoch() WHERE state IN ('pending','executing');
  UPDATE task_tool_mode SET mode='build' WHERE mode='build_unrestricted';").map_err(e)
+}
+pub fn init(db: &Connection) -> Result<()> {
+    schema(db)?;
+    recover(db)
 }
 fn task_exists(db: &Connection, task: &str) -> Result<()> {
     if db
