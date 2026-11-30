@@ -303,17 +303,25 @@ impl EditorApi {
                     "lab" => Ok(json!(kernel.lab_url())),
                     _ => {
                         let book = Notebook::parse(field(r, "text")?, String::new())?;
-                        let index = if r["cell"].is_null() {
-                            None
-                        } else {
-                            Some(
-                                r["cell"]
-                                    .as_u64()
-                                    .ok_or_else(|| bad("Unknown notebook cell"))?
-                                    as usize,
-                            )
+                        let cell = &r["cell"];
+                        let index = |v: &Value| {
+                            v.as_u64()
+                                .and_then(|n| usize::try_from(n).ok())
+                                .ok_or_else(|| bad("Unknown notebook cell"))
                         };
-                        Ok(json!(book.run(&kernel, index)?))
+                        let results = match cell {
+                            Value::Null => book.run(&kernel, None)?,
+                            Value::Object(_) => {
+                                let above = match cell["range"].as_str() {
+                                    Some("above") => true,
+                                    Some("below") => false,
+                                    _ => return Err(bad("Unknown cell range")),
+                                };
+                                book.run_relative(&kernel, index(&cell["index"])?, above)?
+                            }
+                            _ => book.run(&kernel, Some(index(cell)?))?,
+                        };
+                        Ok(json!(results))
                     }
                 }
             }

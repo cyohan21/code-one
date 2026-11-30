@@ -90,23 +90,35 @@ impl Notebook {
     }
 
     pub fn run(&self, kernel: &Kernel, index: Option<usize>) -> io::Result<Vec<CellResult>> {
-        let indices: Vec<_> = match index {
-            Some(i) => {
-                if self.cell(i)?["cell_type"] != "code" {
-                    return Err(invalid("Choose a code cell"));
-                }
-                vec![i]
-            }
-            None => self.document["cells"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .enumerate()
-                .filter_map(|(i, c)| (c["cell_type"] == "code").then_some(i))
-                .collect(),
+        let end = self.document["cells"].as_array().unwrap().len();
+        let range = match index {
+            Some(i) if self.cell(i)?["cell_type"] == "code" => i..i + 1,
+            Some(_) => return Err(invalid("Choose a code cell")),
+            None => 0..end,
         };
-        let sources = indices
-            .into_iter()
+        self.run_range(kernel, range)
+    }
+
+    /// Both ranges use document indices so outputs map back to the original cells.
+    pub fn run_relative(
+        &self,
+        kernel: &Kernel,
+        index: usize,
+        above: bool,
+    ) -> io::Result<Vec<CellResult>> {
+        self.cell(index)?;
+        let end = self.document["cells"].as_array().unwrap().len();
+        self.run_range(kernel, if above { 0..index } else { index..end })
+    }
+
+    fn run_range(
+        &self,
+        kernel: &Kernel,
+        range: std::ops::Range<usize>,
+    ) -> io::Result<Vec<CellResult>> {
+        let cells = self.document["cells"].as_array().unwrap();
+        let sources = range
+            .filter(|&i| cells[i]["cell_type"] == "code")
             .map(|i| Ok((i, self.source(i)?)))
             .collect::<io::Result<Vec<_>>>()?;
         kernel.execute(&sources)
