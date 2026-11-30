@@ -237,6 +237,16 @@ impl Workspace {
         let (dir, name) = self.parent(root, relative)?;
         save::update(&dir, name, expected, text)
     }
+    pub fn create_dir(&self, root: usize, relative: &str) -> io::Result<()> {
+        let _guard = writing()?;
+        let (dir, name) = self.parent(root, relative)?;
+        dir.create_dir(name)
+    }
+    pub(super) fn copy_source(&self, root: usize, relative: &str) -> io::Result<File> {
+        let (dir, name) = self.parent(root, relative)?;
+        file(&dir, name)
+    }
+
     pub fn move_entry(&self, root: usize, from: &str, to: &str) -> io::Result<()> {
         let _guard = writing()?;
         let (src, old) = self.parent(root, from)?;

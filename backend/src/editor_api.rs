@@ -143,7 +143,23 @@ impl EditorApi {
                 }
                 self.inline.complete(op, r)
             }
+            "filterFiles" => {
+                let (paths, limited) = workspace.filter_files(root, field(r, "query")?)?;
+                Ok(json!({"paths":paths,"limited":limited}))
+            }
             "list" => Ok(json!(workspace.list(root, path)?)),
+            "newFolder" | "newFile" | "copyEntry" => {
+                let target = field(r, "target")?;
+                match op {
+                    "newFolder" => workspace.create_dir(root, target)?,
+                    "newFile" => workspace.create(root, target, b"")?,
+                    _ => workspace.copy_entry(root, path, target)?,
+                }
+                let parent = target.rsplit_once('/').map_or("", |(p, _)| p);
+                Ok(
+                    json!({"target":target,"parent":parent,"entries":workspace.list(root,parent).ok()}),
+                )
+            }
             "read" => recovery::read(project.drafts.as_deref(), workspace, root, path),
             "readDisk" => Ok(json!(workspace.read(root, path)?)),
             "draftPart" | "draftPut" => recovery::put(

@@ -2,6 +2,7 @@
 //! Root 0 is the primary project directory. Other grants use their position in the list.
 #[cfg(unix)]
 mod directory;
+mod explorer;
 #[cfg(unix)]
 mod save;
 #[cfg(windows)]
@@ -140,6 +141,22 @@ impl Workspace {
         let _guard = writing()?;
         let (dir, name) = self.root(root)?.parent(path)?;
         save::create(&dir, name, bytes)
+    }
+
+    pub fn create_dir(&self, root: usize, path: &str) -> io::Result<()> {
+        let _guard = writing()?;
+        let (dir, name) = self.root(root)?.parent(path)?;
+        fs::mkdirat(
+            &dir,
+            name,
+            Mode::RWXU | Mode::RGRP | Mode::XGRP | Mode::ROTH | Mode::XOTH,
+        )?;
+        Ok(())
+    }
+
+    fn copy_source(&self, root: usize, path: &str) -> io::Result<File> {
+        let (dir, name) = self.root(root)?.parent(path)?;
+        regular(&dir, name, OFlags::RDONLY)
     }
 
     pub fn move_entry(&self, root: usize, from: &str, to: &str) -> io::Result<()> {
