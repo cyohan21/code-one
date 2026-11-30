@@ -17,4 +17,15 @@ pub struct RunDetails {
     pub provider: Option<String>,
     pub selected_model: Option<String>,
     pub response: Option<ResponseUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionUsage>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SessionUsage {
+    pub receipts: u64,
+    pub tokens: Option<u64>,
+    pub with_tokens: u64,
+    pub usd_ticks: Option<u64>,
+    pub with_cost: u64,
 }

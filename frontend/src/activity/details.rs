@@ -58,6 +58,33 @@ pub(super) fn view(details: &RunDetails) -> El {
     } else {
         fields.push("Response usage and cost are unknown.".into());
     }
+    if let Some(usage) = &details.session
+        && usage.receipts > 0
+    {
+        fields.push(format!(
+            "Session · {} recorded {}",
+            usage.receipts,
+            if usage.receipts == 1 {
+                "response"
+            } else {
+                "responses"
+            }
+        ));
+        if let Some(tokens) = usage.tokens {
+            fields.push(format!(
+                "Reported tokens  {}  ({} of {} responses)",
+                tokens, usage.with_tokens, usage.receipts
+            ));
+        }
+        if let Some(cost) = usage.usd_ticks {
+            fields.push(format!(
+                "Reported cost  {}  ({} of {} responses)",
+                usd(cost),
+                usage.with_cost,
+                usage.receipts
+            ));
+        }
+    }
     for field in fields {
         card = card.child(
             text(field)

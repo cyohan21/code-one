@@ -217,9 +217,12 @@ impl Store {
             Command::FileMention { .. } | Command::Permissions { .. } => unreachable!(),
             Command::Activity { id } => {
                 let text = crate::activity::read(&db, &id).map_err(|e| invalid(&e))?;
-                let details = crate::runs::latest(&db, &id)
+                let mut details = crate::runs::latest(&db, &id)
                     .map_err(db_error)?
                     .map(|(_, details)| details);
+                if let Some(details) = &mut details {
+                    details.session = Some(crate::runs_usage::session(&db, &id).map_err(db_error)?);
+                }
                 Ok(Reply::Activity { id, text, details })
             }
             Command::ExportSession { .. } | Command::FindText { .. } => unreachable!(),

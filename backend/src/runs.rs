@@ -38,11 +38,35 @@ pub fn init(db: &Connection) -> rusqlite::Result<()> {
     if !db.column_exists(None, "agent_run", "response_usage")? {
         db.execute_batch("ALTER TABLE agent_run ADD COLUMN response_usage TEXT")?;
     }
+    crate::runs_usage::init(db)?;
     init_tool_transcript(db)?;
     db.execute_batch(
         "CREATE TRIGGER IF NOT EXISTS run_revision AFTER UPDATE OF state,body,error ON agent_run
         BEGIN UPDATE agent_run SET revision=revision+1 WHERE id=NEW.id; END;",
     )
+}
+
+fn finish_response(
+    db: &mut Connection,
+    task: &str,
+    run: &str,
+    state: &str,
+    error: &str,
+    receipt: Option<&str>,
+) -> rusqlite::Result<()> {
+    let tx = db.transaction()?;
+    let changed = tx.execute(
+        "UPDATE agent_run SET state=?2,error=?3,response_usage=COALESCE(?4,response_usage),
+         body=CASE WHEN ?2='awaiting_approval' THEN '' ELSE body END WHERE id=?1 AND state='running'",
+        params![run, state, error, receipt],
+    )?;
+    if changed == 1 {
+        crate::runs_usage::record(&tx, run, receipt)?;
+        if state == "completed" {
+            tx.execute("INSERT INTO message(task_id,role,body) SELECT ?2,'assistant',body FROM agent_run WHERE id=?1", params![run,task])?;
+        }
+    }
+    tx.commit()
 }
 
 /// Latest run selection plus its most recent completed provider response, including tool continuations.
@@ -55,7 +79,7 @@ pub(crate) fn latest(
        WHERE a.task_id=?1 ORDER BY a.rowid DESC LIMIT 1", [task], |row| {
            let receipt: Option<String> = row.get(2)?;
            Ok((row.get(3)?, code_one_protocol::response_usage::RunDetails {
-               provider: row.get(0)?, selected_model: row.get(1)?,
+               session: None, provider: row.get(0)?, selected_model: row.get(1)?,
                response: receipt.as_deref().map(serde_json::from_str).transpose().map_err(|e|rusqlite::Error::FromSqlConversionFailure(2,rusqlite::types::Type::Text,Box::new(e)))?,
            }))
        }).optional()
@@ -423,9 +447,10 @@ impl Jobs {
                     Err(provider::ChatError::Unavailable(e)) => ("failed", e),
                     _ => ("cancelled", String::new()),
                 };
-                if let Ok(tx) = db.transaction() {
-                    let wrote=tx.execute("UPDATE agent_run SET state=?2,error=?3,response_usage=COALESCE(?4,response_usage),body=CASE WHEN ?2='awaiting_approval' THEN '' ELSE body END WHERE id=?1 AND state='running'",params![id,state,error,receipt]);
-                    if wrote==Ok(1) && (state!="completed" || tx.execute("INSERT INTO message(task_id,role,body) SELECT ?2,'assistant',body FROM agent_run WHERE id=?1",params![id,task]).is_ok()){let _=tx.commit();}
+                if let Err(error) =
+                    finish_response(&mut db, &task, &id, state, &error, receipt.as_deref())
+                {
+                    eprintln!("Could not save the provider response: {error}");
                 }
                 let _ = crate::activity::sync(&db, &logs, &task);
             }
