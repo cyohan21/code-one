@@ -1,0 +1,148 @@
+//! File operations relative to directory handles granted by the desktop picker.
+//! Root 0 is the primary project directory. Other grants use their position in the list.
+mod directory;
+mod save;
+
+use directory::Root;
+use rustix::fs::{self, AtFlags, FileType, Mode, OFlags, RenameFlags};
+use serde::Serialize;
+use std::fs::File;
+use std::io::{self, ErrorKind, Read};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+pub const MAX_TEXT_BYTES: u64 = 64 * 1024 * 1024;
+static MUTATION: Mutex<()> = Mutex::new(());
+
+#[derive(Clone, Debug)]
+pub struct Workspace {
+    roots: Arc<[Root]>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Entry {
+    pub name: String,
+    pub path: String,
+    pub kind: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Document {
+    pub text: String,
+    pub revision: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum SaveResult {
+    Saved { revision: String },
+    Conflict { current: Document },
+}
+
+fn invalid(message: &str) -> io::Error {
+    io::Error::new(ErrorKind::InvalidInput, message)
+}
+
+fn writing() -> io::Result<MutexGuard<'static, ()>> {
+    MUTATION
+        .lock()
+        .map_err(|_| io::Error::other("Workspace file operation interrupted"))
+}
+
+impl Workspace {
+    pub fn open(roots: &[PathBuf]) -> io::Result<Self> {
+        if roots.is_empty() {
+            return Err(invalid("Select a project folder"));
+        }
+        let roots: Vec<_> = roots
+            .iter()
+            .map(|p| Root::open(p))
+            .collect::<io::Result<_>>()?;
+        Ok(Self {
+            roots: roots.into(),
+        })
+    }
+
+    fn root(&self, index: usize) -> io::Result<&Root> {
+        self.roots.get(index).ok_or_else(|| {
+            io::Error::new(ErrorKind::PermissionDenied, "Folder has no project grant")
+        })
+    }
+
+    pub fn list(&self, root: usize, path: &str) -> io::Result<Vec<Entry>> {
+        self.root(root)?.list(path)
+    }
+
+    pub fn read(&self, root: usize, path: &str) -> io::Result<Document> {
+        let (dir, name) = self.root(root)?.parent(path)?;
+        let file = regular(&dir, name, OFlags::RDONLY)?;
+        read_text(&file)
+    }
+
+    pub fn save(
+        &self,
+        root: usize,
+        path: &str,
+        expected_revision: &str,
+        text: &str,
+    ) -> io::Result<SaveResult> {
+        let _guard = writing()?;
+        let (dir, name) = self.root(root)?.parent(path)?;
+        save::update(&dir, name, expected_revision, text)
+    }
+
+    pub fn move_entry(&self, root: usize, from: &str, to: &str) -> io::Result<()> {
+        let _guard = writing()?;
+        let root = self.root(root)?;
+        let (src, old) = root.parent(from)?;
+        let (dst, new) = root.parent(to)?;
+        let ty = fs::statat(&src, old, AtFlags::SYMLINK_NOFOLLOW)?;
+        match FileType::from_raw_mode(ty.st_mode) {
+            FileType::RegularFile => (),
+            FileType::Directory if !std::path::Path::new(to).starts_with(from) => (),
+            FileType::Directory => {
+                return Err(invalid("Choose a location outside the source directory"));
+            }
+            _ => return Err(invalid("Choose a regular file or folder")),
+        }
+        fs::renameat_with(src, old, dst, new, RenameFlags::NOREPLACE)?;
+        Ok(())
+    }
+
+    pub fn trash(&self, root: usize, path: &str) -> io::Result<()> {
+        let _guard = writing()?;
+        self.root(root)?.trash(path)
+    }
+}
+
+fn regular(dir: &File, name: &str, access: OFlags) -> io::Result<File> {
+    let file = File::from(fs::openat(
+        dir,
+        name,
+        access | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+        Mode::empty(),
+    )?);
+    if !file.metadata()?.is_file() {
+        return Err(invalid("Choose a regular file"));
+    }
+    Ok(file)
+}
+
+fn revision(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn read_text(file: &File) -> io::Result<Document> {
+    if file.metadata()?.len() > MAX_TEXT_BYTES {
+        return Err(invalid("The text editor supports files up to 64 MiB"));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_TEXT_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_TEXT_BYTES || bytes.contains(&0) {
+        return Err(invalid("Choose a UTF-8 text file up to 64 MiB"));
+    }
+    let revision = revision(&bytes);
+    let text = String::from_utf8(bytes).map_err(|_| invalid("Choose a UTF-8 text file"))?;
+    Ok(Document { text, revision })
+}
