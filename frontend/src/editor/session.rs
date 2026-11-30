@@ -77,6 +77,17 @@ impl Editor {
         {
             return Some(self.track(json!({"op":"read","path":path})));
         }
+        // Restored tabs arrive through a background read instead of the explorer's open action.
+        if let Some(path) = self.active.as_ref()
+            && self
+                .files
+                .get(path)
+                .is_some_and(|b| b.preview && b.book.is_some())
+            && !self.kernel_states.contains_key(path)
+            && !self.busy(path, "kernelStatus")
+        {
+            return Some(self.track(json!({"op":"kernelStatus","path":path})));
+        }
         if self
             .pending
             .values()
@@ -163,5 +174,32 @@ impl Editor {
                 self.session.lazy.insert(new, view);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn restored_notebook_checks_its_kernel_once_including_after_failure() {
+        let path = "saved.ipynb";
+        let mut e = Editor {
+            workspace: "grant".into(),
+            active: Some(path.into()),
+            ..Default::default()
+        };
+        e.files.insert(
+            path.into(),
+            super::super::Buffer::open(path, r#"{"nbformat":4,"cells":[]}"#, "r"),
+        );
+        let mut tx = Tx::default();
+        let mut request = e.view_tick(&mut tx).expect("request kernel state");
+        assert_eq!(request["op"], "kernelStatus");
+        assert_eq!(request["path"], path);
+        assert!(e.view_tick(&mut tx).is_none());
+        request["error"] = json!("disconnected");
+        e.receive(request);
+        assert_eq!(e.kernel_states[path], "unknown");
+        assert!(e.view_tick(&mut tx).is_none());
     }
 }
