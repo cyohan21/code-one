@@ -50,6 +50,7 @@ pub struct Editor {
     drop_dir: Option<String>,
     pending: HashMap<String, Value>,
     last_read: String,
+    focus_opened_source: bool,
     selection_file: Option<String>,
     lab: Option<String>,
     kernel_states: HashMap<String, String>,
@@ -121,6 +122,10 @@ impl Editor {
             return;
         }
         if let Some(err) = response["error"].as_str() {
+            if op == "read" && request["preferredPreview"].is_boolean() && self.last_read != ticket
+            {
+                return;
+            }
             if op == "kernels"
                 && let Some(book) = response["path"]
                     .as_str()
@@ -230,6 +235,9 @@ impl Editor {
                         } else {
                             String::new()
                         };
+                        if let Some(preview) = request["preferredPreview"].as_bool() {
+                            self.choose_view(path, preview);
+                        }
                     }
                 }
             }
@@ -467,7 +475,31 @@ fn request(s: &mut Workspace, req: Value) {
     s.editor_request(req);
 }
 
+impl Editor {
+    pub(super) fn focus_opened_source(&mut self, visible: bool, tx: &mut rune::Tx) {
+        if std::mem::take(&mut self.focus_opened_source) && visible {
+            tx.focus_when_shown("editor-source", false);
+        }
+    }
+    fn choose_view(&mut self, path: &str, preview: bool) {
+        let Some(b) = self.files.get_mut(path) else {
+            return;
+        };
+        if b.preview != preview
+            && let Err(e) = b.toggle()
+        {
+            self.status = e;
+            return;
+        }
+        b.review = None;
+        self.focus_opened_source = !preview;
+    }
+}
 fn open_file(s: &mut Workspace, path: &str) {
+    open_file_as(s, path, None);
+}
+fn open_file_as(s: &mut Workspace, path: &str, preview: Option<bool>) {
+    s.editor.focus_opened_source = false;
     s.editor.inline.stop();
     s.editor.explorer.comparison = None;
     s.editor.explorer.comparing.clear();
@@ -486,8 +518,15 @@ fn open_file(s: &mut Workspace, path: &str) {
         buf.viewport.restore.set(true);
         s.editor.last_read.clear();
         s.editor.active = Some(path.into());
+        if let Some(preview) = preview {
+            s.editor.choose_view(path, preview);
+        }
     } else {
-        request(s, json!({"op":"read","path":path}));
+        let mut req = json!({"op":"read","path":path});
+        if let Some(preview) = preview {
+            req["preferredPreview"] = json!(preview);
+        }
+        request(s, req);
     }
 }
 fn save(s: &mut Workspace, path: &str) {
@@ -535,5 +574,29 @@ fn kernel_request(
             s.editor.status = "Running notebook…".into();
         }
         request(s, req);
+    }
+}
+
+#[cfg(test)]
+mod open_with_tests {
+    use super::*;
+
+    #[test]
+    fn a_late_open_with_read_cannot_change_the_newer_view_or_its_status() {
+        let mut e = Editor::default();
+        let mut old = e.track(json!({"op":"read","path":"old.md","preferredPreview":false}));
+        let mut gone = e.track(json!({"op":"read","path":"gone.md","preferredPreview":false}));
+        let mut current = e.track(json!({"op":"read","path":"current.md","preferredPreview":true}));
+        current["value"] = json!({"text":"# current","revision":"1"});
+        old["value"] = json!({"text":"# old","revision":"1"});
+        gone["error"] = json!("File has moved");
+        e.receive(current);
+        e.receive(old);
+        e.receive(gone);
+        assert_eq!(e.active.as_deref(), Some("current.md"));
+        assert!(e.files["current.md"].preview);
+        assert!(e.files["old.md"].preview);
+        assert!(!e.focus_opened_source);
+        assert!(e.status.is_empty());
     }
 }
