@@ -33,12 +33,12 @@ def compare(reference, candidate, pairs):
 
 
 HOME = [
-        ("draft", "workspace-panel"),
-        ("titlebar", "titlebar"),
-        ("titlebar-settings", "settings"),
-        ("code-one-titlebar-wordmark", "code-one-titlebar-wordmark"),
-        ("code-one-wordmark", "code-one-wordmark"),
-        ("composer", "prompt-form"),
+    ("draft", "workspace-panel"),
+    ("titlebar", "titlebar"),
+    ("titlebar-settings", "settings"),
+    ("code-one-titlebar-wordmark", "code-one-titlebar-wordmark"),
+    ("code-one-wordmark", "code-one-wordmark"),
+    ("composer", "prompt-form"),
 ]
 EDITOR = [
     ("editor-files-panel", "editor-files-panel"),

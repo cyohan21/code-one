@@ -24,7 +24,12 @@ pub(super) fn button(label: &str, key: &str) -> El {
 }
 
 pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
-    crate::appearance::set_dark(_cx.system_dark());
+    crate::appearance::set_dark(s.appearance.dark.unwrap_or_else(|| _cx.system_dark()));
+    _cx.reduced_motion(
+        s.appearance
+            .reduced_motion
+            .unwrap_or_else(|| _cx.system_reduced_motion()),
+    );
     let p = palette();
     let insets = _cx.chrome_insets();
     let mac = cfg!(target_os = "macos") && insets.leading > 0.;

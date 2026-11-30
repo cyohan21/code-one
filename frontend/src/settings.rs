@@ -7,6 +7,7 @@ use rune_theme_opencode::icons as glyph;
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
     General,
+    Appearance,
     About,
     Editor,
     Projects,
@@ -19,6 +20,7 @@ pub enum Page {
 impl Workspace {
     pub fn open_settings(&mut self, page: Page) {
         self.settings = Some(page);
+        self.appearance.dismiss();
         self.settings_filter.clear();
         self.settings_menu = false;
         self.inbox_drawer = false;
@@ -51,7 +53,7 @@ impl Workspace {
                 let req = self.projects.open();
                 self.projects_request(req);
             }
-            Page::General | Page::Editor | Page::About => {}
+            Page::General | Page::Appearance | Page::Editor | Page::About => {}
         }
     }
 }
@@ -61,6 +63,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let pages = [
         ("Preferences", Page::General, &glyph::SLIDERS),
         ("Editor", Page::Editor, &glyph::SLIDERS),
+        ("Appearance", Page::Appearance, &glyph::SLIDERS),
         ("Archived sessions", Page::Archive, &glyph::ARCHIVE),
         ("Providers", Page::Connections, &glyph::SERVER),
         ("Usage", Page::Usage, &glyph::INFO),
@@ -125,7 +128,9 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .child(list)
             .scroll(ScrollSpec::default())
     };
+    let mut overlays = Vec::new();
     let body = match s.settings {
+        Some(Page::Appearance) => s.appearance.view(&mut overlays),
         Some(Page::Editor) => s.editor.settings(cx),
         Some(Page::Skills) => s.management.view(cx),
         Some(Page::Automations) => col()
@@ -257,15 +262,18 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                     .child(body),
             )
     };
-    content.fill(p.bg).on_layout_tx(|s: &mut Workspace, r, tx| {
-        let compact = r[2] < 800.;
-        if s.compact_settings != compact {
-            s.compact_settings = compact;
-            s.settings_menu = false;
-        } else {
-            tx.live_only();
-        }
-    })
+    content
+        .children(overlays)
+        .fill(p.bg)
+        .on_layout_tx(|s: &mut Workspace, r, tx| {
+            let compact = r[2] < 800.;
+            if s.compact_settings != compact {
+                s.compact_settings = compact;
+                s.settings_menu = false;
+            } else {
+                tx.live_only();
+            }
+        })
 }
 
 fn nav_button(label: &str, key: &str, glyph: &'static rune::Icon, selected: bool) -> El {

@@ -1,4 +1,5 @@
 mod appearance;
+mod appearance_preferences;
 mod composer;
 mod editor;
 mod management;
@@ -45,6 +46,7 @@ pub struct Workspace {
     rename_session: Option<String>,
     session_name: TextEdit,
     settings_filter: TextEdit,
+    appearance: appearance_preferences::Preferences,
     settings_menu: bool,
     compact_settings: bool,
     inbox_hidden: bool,
@@ -619,6 +621,7 @@ impl Workspace {
 
 fn setup(s: &mut Workspace, wake: Waker) {
     s.agent_panel = true;
+    s.appearance = appearance_preferences::Preferences::load();
     let (tx, rx) = mpsc::channel();
     s.inbox = Some(rx);
     s.sender = Some(tx.clone());
@@ -635,6 +638,10 @@ fn setup(s: &mut Workspace, wake: Waker) {
 }
 
 fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
+    // The customized Rune app uses CoreText's unsmoothed outlines on macOS, including its browsers.
+    if rune::FontSmoothing::default() == rune::FontSmoothing::On {
+        tx.set_font_smoothing(rune::FontSmoothing::Off);
+    }
     s.now = now;
     let mut changed = false;
     while let Some(event) = s.inbox.as_ref().and_then(|rx| rx.try_recv().ok()) {
