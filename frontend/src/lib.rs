@@ -4,6 +4,7 @@ mod appearance_preferences;
 mod composer;
 mod editor;
 mod fork;
+mod location;
 mod management;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
@@ -46,6 +47,7 @@ pub struct Workspace {
     wake: Option<Waker>,
     tasks: Vec<Task>,
     inbox_working: bool,
+    location: location::Location,
     new_drafts: new_drafts::NewDrafts,
     inbox_offset: usize,
     session_menu: Option<(String, Option<rune::PointerPress>)>,
@@ -322,6 +324,10 @@ impl Workspace {
                 if serial {
                     self.busy = false;
                 }
+                if let Command::Checkouts { project } = cmd.as_ref() {
+                    location::receive(self, project, reply);
+                    return;
+                }
                 if matches!(
                     cmd.as_ref(),
                     Command::DeleteSession { .. } | Command::UndoDeleteSession { .. }
@@ -403,6 +409,7 @@ impl Workspace {
                         let changed = value["action"] == "projects.select"
                             && value["selected"].as_str() != self.projects.selected().as_deref();
                         self.projects.receive(value);
+                        self.location.invalidate();
                         if changed {
                             self.inbox_offset = 0;
                             self.navigate(None);
@@ -760,6 +767,7 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
         pictures::refresh(s);
     }
     if s.connected {
+        location::tick(s);
         transcript_find::tick(s, tx);
         composer::history::tick(s, tx);
         composer::mentions::tick(s, tx);

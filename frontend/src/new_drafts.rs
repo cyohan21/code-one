@@ -52,6 +52,7 @@ impl Workspace {
     }
     pub(super) fn reset_new_id(&mut self) {
         self.new_drafts.identity = None;
+        self.location.forget_choice();
     }
     pub(super) fn park(&mut self) {
         if self.busy || !self.connected || self.wire().is_empty() || self.current.is_some() {
@@ -64,7 +65,7 @@ impl Workspace {
             .as_ref()
             .and_then(|(_, p)| p.clone());
         self.request(Command::Park {
-            folder: None,
+            folder: self.location.choice.clone(),
             id,
             project,
             text: self.wire().into_owned(),

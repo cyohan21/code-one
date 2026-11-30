@@ -37,8 +37,14 @@ impl Projects {
     }
     pub(super) fn selector(&self, project: Option<&str>) -> El {
         let label = self.name_for(project).unwrap_or("Personal tasks");
-        let mut picker = col().w_fit().child(
-            crate::composer::picker("project-selection", None, label)
+        let mut picker = col().w_fit().shrink().min_w(0.).child(
+            crate::location::trigger("project-selection", "Choose project")
+                .child(crate::shell::project_badge(label))
+                .child(crate::location::caption(label))
+                .child(
+                    rune::icon(&rune_theme_opencode::icons::CHEVRON_DOWN, 16.)
+                        .color(crate::appearance::kit().c.icon_muted),
+                )
                 .label("Choose project")
                 .on_press(|s: &mut Workspace| s.projects.choosing = !s.projects.choosing),
         );
