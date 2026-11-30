@@ -132,7 +132,7 @@ pub fn set_project_skills(db: &mut Connection, project: &str, names: &[String]) 
     tx.execute("DELETE FROM project_skills WHERE project=?1", [project])?;
     for (pos, name) in names.iter().enumerate() {
         lookup(&tx, name)?;
-        tx.execute("INSERT INTO project_skills(project,name,position) VALUES(?1,?2,?3) ON CONFLICT(project,name) DO NOTHING", params![project,name,pos])?;
+        tx.execute("INSERT INTO project_skills(project,name,position) VALUES(?1,?2,?3) ON CONFLICT(project,name) DO NOTHING", params![project,name,pos as i64])?;
     }
     tx.commit()?;
     Ok(())
@@ -145,21 +145,16 @@ pub fn resolve(db: &Connection, project: Option<&str>, text: &str) -> Result<Vec
         Some(p) => project_skills(db, p)?,
         None => Vec::new(),
     };
-    for (start, _) in text.match_indices("${") {
-        if text[..start]
-            .chars()
-            .rev()
-            .take_while(|c| *c == '\\')
-            .count()
-            % 2
-            == 1
-        {
-            continue;
-        }
-        let Some((name, _)) = text[start + 2..].split_once('}') else {
+    for segment in text.split_inclusive('}') {
+        let Some(closed) = segment.strip_suffix('}') else {
             continue;
         };
-        if valid_name(name).is_ok() {
+        let Some((prefix, name)) = closed.rsplit_once("${") else {
+            continue;
+        };
+        if prefix.chars().rev().take_while(|c| *c == '\\').count() % 2 == 0
+            && valid_name(name).is_ok()
+        {
             names.push(name.to_owned());
         }
     }
@@ -199,10 +194,34 @@ pub fn save_requested(
         return Err(Error::Invalid("Select an absolute skills directory".into()));
     }
     let root = skills_root.canonicalize()?;
+    save_to(db, &root, name, markdown)
+}
+
+/// The selected project primary directory is the authority boundary. Create its standard
+/// skill library using directory handles, even when this is the project's first skill.
+pub fn save_in_project(
+    db: &mut Connection,
+    project_root: &Path,
+    name: &str,
+    markdown: &str,
+) -> Result<Skill> {
+    valid_name(name)?;
+    files::check(markdown)?;
+    if !project_root.is_absolute() {
+        return Err(Error::Invalid(
+            "Select an absolute project directory".into(),
+        ));
+    }
+    let root = project_root.canonicalize()?;
+    files::ensure_project_library(&root)?;
+    save_to(db, &root.join(".opencode").join("skills"), name, markdown)
+}
+
+fn save_to(db: &mut Connection, root: &Path, name: &str, markdown: &str) -> Result<Skill> {
     let path = root.join(name).join("SKILL.md");
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let skill = bind(&tx, name, &path)?;
-    files::save(&root, name, markdown)?;
+    files::save(root, name, markdown)?;
     tx.commit()?;
     Ok(skill)
 }

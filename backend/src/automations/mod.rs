@@ -214,7 +214,7 @@ pub fn claim_due(db: &mut Connection, now_ms: i64, limit: usize) -> Result<Vec<R
             "SELECT {SCHEDULE_COLUMNS} FROM automation_schedules WHERE status='active' AND next_due_ms<=?1 ORDER BY next_due_ms,id LIMIT ?2"
         );
         let mut stmt = tx.prepare(&sql)?;
-        stmt.query_map(params![now_ms, limit], schedule_row)?
+        stmt.query_map(params![now_ms, limit as i64], schedule_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?
     };
     let mut runs = Vec::with_capacity(pending.len());
@@ -287,7 +287,7 @@ pub fn history(db: &Connection, only_unread: bool, limit: usize) -> Result<Vec<R
     }
     let mut st=db.prepare(&format!("SELECT {RUN_COLUMNS} FROM automation_runs WHERE (?1=0 OR (seen=0 AND finished_ms IS NOT NULL)) ORDER BY started_ms DESC,rowid DESC LIMIT ?2"))?;
     Ok(st
-        .query_map(params![only_unread, limit], run_row)?
+        .query_map(params![only_unread, limit as i64], run_row)?
         .collect::<rusqlite::Result<_>>()?)
 }
 pub fn mark_seen(db: &Connection, id: &str) -> Result<()> {
