@@ -1,0 +1,232 @@
+//! Rune settings surfaces. The host supplies the selected project key, queues returned requests
+//! through its authenticated command transport and forwards replies or {"error": "..."}.
+mod schedules;
+mod skill_library;
+
+use crate::Workspace;
+use rune::{Cx, El, ScrollSpec, TextEdit, col, el, row, text, text_input, tok};
+use serde_json::{Value, json};
+
+#[derive(Default, PartialEq)]
+enum Page {
+    #[default]
+    Skills,
+    Automations,
+}
+#[derive(Default)]
+pub struct Management {
+    page: Page,
+    project: Option<String>,
+    snapshot: Value,
+    busy: bool,
+    error: String,
+    confirm: Option<String>,
+    name: TextEdit,
+    path: TextEdit,
+    schedule: schedules::Form,
+    before: Option<i64>,
+    result: Value,
+}
+
+impl Management {
+    /// Call before opening a page, with the persistent id of the current project.
+    pub fn set_project(&mut self, project: Option<String>) {
+        if self.project != project {
+            self.project = project;
+            self.snapshot = Value::Null;
+            self.schedule = Default::default();
+            self.result = Value::Null;
+            self.before = None;
+            self.confirm = None;
+        }
+    }
+    pub fn open_skills(&mut self) -> Value {
+        self.page = Page::Skills;
+        self.open()
+    }
+    pub fn open_automations(&mut self) -> Value {
+        self.page = Page::Automations;
+        self.open()
+    }
+    fn open(&mut self) -> Value {
+        self.snapshot = Value::Null;
+        self.result = Value::Null;
+        self.before = None;
+        self.confirm = None;
+        self.prepare(json!({"action":self.list_action()}))
+    }
+    fn list_action(&self) -> &'static str {
+        match self.page {
+            Page::Skills => "skills.list",
+            Page::Automations => "automations.list",
+        }
+    }
+    fn prepare(&mut self, mut req: Value) -> Value {
+        self.busy = true;
+        self.error.clear();
+        req["project"] = json!(self.project);
+        req["before"] = json!(self.before);
+        req
+    }
+    pub fn receive(&mut self, reply: Value) {
+        if let Some(message) = reply["error"].as_str() {
+            self.busy = false;
+            self.error = message.to_owned();
+            return;
+        }
+        let page = match self.page {
+            Page::Skills => "skills",
+            Page::Automations => "automations",
+        };
+        if reply["page"] != page
+            || reply["project"] != json!(self.project)
+            || (self.page == Page::Automations && reply["before"] != json!(self.before))
+        {
+            return;
+        }
+        self.busy = false;
+        self.error.clear();
+        self.confirm = None;
+        match reply["action"].as_str() {
+            Some("skills.register") => {
+                self.name.clear();
+                self.path.clear();
+            }
+            Some("automations.create") => {
+                self.schedule = Default::default();
+            }
+            Some("automations.result") => {
+                self.result = reply["result"].clone();
+            }
+            _ => {}
+        }
+        self.snapshot = reply;
+    }
+    pub fn view(&self, _cx: &mut Cx<Workspace>) -> El {
+        let p = tok::theme(true);
+        let title = match self.page {
+            Page::Skills => "Skills",
+            Page::Automations => "Automations",
+        };
+        let header = row()
+            .w_full()
+            .center_y()
+            .gap(8.)
+            .child(text(title).font(tok::type_::TITLE).color(p.text).grow(1.))
+            .child(
+                button("Refresh", "management-refresh")
+                    .disabled(self.busy)
+                    .on_press(|s: &mut Workspace| {
+                        send(s, json!({"action":s.management.list_action()}))
+                    }),
+            );
+        let mut scroll = col().w_full().gap(12.).child(header);
+        if !self.error.is_empty() {
+            scroll = scroll.child(text(self.error.clone()).role("alert").color(p.text));
+        }
+        if self.snapshot.is_null() && self.busy {
+            scroll = scroll.child(label("Loading…"));
+        }
+        scroll = scroll.child(match self.page {
+            Page::Skills => self.skills_view(),
+            Page::Automations => self.schedules_view(),
+        });
+        col()
+            .w_full()
+            .h_full()
+            .padding(16.)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(scroll)
+    }
+}
+fn send(s: &mut Workspace, req: Value) {
+    if !s.management.busy {
+        let req = s.management.prepare(req);
+        s.management_request(req);
+    }
+}
+fn button(label: &str, key: &str) -> El {
+    let p = tok::theme(true);
+    el().key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .center()
+        .h(32.)
+        .px(10.)
+        .radius(6.)
+        .fill(p.control_off)
+        .child(text(label.to_owned()).font(tok::type_::LABEL).color(p.text))
+}
+fn label(value: impl Into<String>) -> El {
+    text(value.into())
+        .font(tok::type_::LABEL)
+        .color(tok::theme(true).text_secondary)
+}
+fn title(value: impl Into<String>) -> El {
+    text(value.into())
+        .font(tok::type_::BODY)
+        .color(tok::theme(true).text)
+}
+fn card() -> El {
+    col()
+        .w_full()
+        .padding(12.)
+        .gap(7.)
+        .radius(8.)
+        .fill(tok::theme(true).card)
+}
+fn field(
+    state: &TextEdit,
+    key: &str,
+    caption: &str,
+    hint: &str,
+    busy: bool,
+    get: fn(&mut Management) -> &mut TextEdit,
+) -> El {
+    let p = tok::theme(true);
+    col().w_full().gap(3.).child(label(caption)).child(
+        text_input(state, tok::type_::BODY)
+            .key(key)
+            .label(caption)
+            .placeholder(hint, p.text_secondary)
+            .w_full()
+            .h(36.)
+            .px(8.)
+            .color(p.text)
+            .fill(p.control_off)
+            .radius(5.)
+            .disabled(busy)
+            .on_edit(move |s: &mut Workspace| get(&mut s.management)),
+    )
+}
+fn items<'a>(snapshot: &'a Value, key: &str) -> &'a [Value] {
+    snapshot[key]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+}
+fn string<'a>(item: &'a Value, key: &str) -> &'a str {
+    item[key].as_str().unwrap_or_default()
+}
+fn confirm_action(m: &Management, id: &str, initial: &str, confirmed: &str, req: Value) -> El {
+    let key = format!("{}-{id}", string(&req, "action"));
+    if m.confirm.as_deref() == Some(&key) {
+        return row()
+            .gap(6.)
+            .child(
+                button("Cancel", &format!("{key}-cancel"))
+                    .on_press(|s: &mut Workspace| s.management.confirm = None),
+            )
+            .child(
+                button(confirmed, &format!("{key}-confirm"))
+                    .disabled(m.busy)
+                    .on_press(move |s: &mut Workspace| send(s, req.clone())),
+            );
+    }
+    button(initial, &key)
+        .disabled(m.busy)
+        .on_press(move |s: &mut Workspace| s.management.confirm = Some(key.clone()))
+}
