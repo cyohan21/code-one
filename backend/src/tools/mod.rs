@@ -1,0 +1,356 @@
+//! Host-owned, one-use tool approvals. Model output can only become a pending proposal.
+//! The model/provider interface never has access to begin, set_mode or native confirmation.
+mod command;
+mod execute;
+mod policy;
+use crate::projects;
+pub use execute::{Completed, Execution};
+pub use policy::{Mode, Proposal};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{collections::HashSet, sync::Mutex};
+pub type Result<T> = std::result::Result<T, String>;
+fn e(v: impl std::fmt::Display) -> String {
+    v.to_string()
+}
+#[derive(Default)]
+pub struct Host {
+    armed: Mutex<HashSet<String>>,
+}
+#[derive(Serialize)]
+pub struct Review {
+    pub id: String,
+    pub task: String,
+    pub run: String,
+    pub mode: Mode,
+    pub root: String,
+    pub proposal: Proposal,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Envelope {
+    code_one_proposal: Proposal,
+}
+/// Startup only. Side effects cannot be retried following a backend interruption.
+pub fn init(db: &Connection) -> Result<()> {
+    db.execute_batch("CREATE TABLE IF NOT EXISTS task_tool_mode(task TEXT PRIMARY KEY REFERENCES task(id) ON DELETE CASCADE,mode TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS tool_run_policy(run TEXT PRIMARY KEY,task TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,mode TEXT NOT NULL,project TEXT,valid INTEGER NOT NULL DEFAULT 1);
+ CREATE TABLE IF NOT EXISTS tool_review(id TEXT PRIMARY KEY,task TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,run TEXT NOT NULL,project TEXT NOT NULL,root TEXT NOT NULL,identity TEXT NOT NULL,mode TEXT NOT NULL,proposal TEXT NOT NULL,state TEXT NOT NULL,output TEXT,created INTEGER NOT NULL DEFAULT(unixepoch()),updated INTEGER NOT NULL DEFAULT(unixepoch()));
+ CREATE UNIQUE INDEX IF NOT EXISTS tool_one_pending ON tool_review(task) WHERE state IN ('pending','executing');
+ CREATE TABLE IF NOT EXISTS tool_event(sequence INTEGER PRIMARY KEY,review TEXT NOT NULL REFERENCES tool_review(id) ON DELETE CASCADE,at INTEGER NOT NULL DEFAULT(unixepoch()),state TEXT NOT NULL);
+ CREATE TRIGGER IF NOT EXISTS tool_event_insert AFTER INSERT ON tool_review BEGIN INSERT INTO tool_event(review,state)VALUES(new.id,new.state); END;
+ CREATE TRIGGER IF NOT EXISTS tool_event_update AFTER UPDATE OF state ON tool_review WHEN new.state!=old.state BEGIN INSERT INTO tool_event(review,state)VALUES(new.id,new.state); END;
+ UPDATE tool_run_policy SET valid=0 WHERE valid=1;
+ UPDATE tool_review SET state='interrupted',updated=unixepoch() WHERE state IN ('pending','executing');
+ UPDATE task_tool_mode SET mode='build' WHERE mode='build_unrestricted';").map_err(e)
+}
+fn task_exists(db: &Connection, task: &str) -> Result<()> {
+    if db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM task WHERE id=?1)",
+            [task],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(e)?
+    {
+        Ok(())
+    } else {
+        Err("Task does not exist".into())
+    }
+}
+fn mode(db: &Connection, task: &str) -> Result<Mode> {
+    task_exists(db, task)?;
+    db.query_row(
+        "SELECT mode FROM task_tool_mode WHERE task=?1",
+        [task],
+        |r| r.get::<_, String>(0),
+    )
+    .optional()
+    .map_err(e)?
+    .as_deref()
+    .map(Mode::from_str)
+    .transpose()
+    .map(Option::unwrap_or_default)
+}
+fn change_mode(db: &mut Connection, task: &str, mode: Mode) -> Result<()> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(e)?;
+    task_exists(&tx, task)?;
+    if tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM tool_review WHERE task=?1 AND state='executing')",
+            [task],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(e)?
+    {
+        return Err("Wait for the approved action to finish before changing modes.".into());
+    }
+    tx.execute("INSERT INTO task_tool_mode(task,mode)VALUES(?1,?2) ON CONFLICT(task)DO UPDATE SET mode=excluded.mode",params![task,mode.value()]).map_err(e)?;
+    tx.execute("UPDATE tool_review SET state='expired',updated=unixepoch() WHERE task=?1 AND state='pending'",[task]).map_err(e)?;
+    tx.execute(
+        "UPDATE tool_run_policy SET valid=0 WHERE task=?1 AND valid=1",
+        [task],
+    )
+    .map_err(e)?;
+    tx.commit().map_err(e)
+}
+fn expire(db: &Connection) -> Result<()> {
+    db.execute("UPDATE tool_review SET state='expired',updated=unixepoch() WHERE state='pending' AND created<=unixepoch()-900",[]).map_err(e)?;
+    Ok(())
+}
+impl Host {
+    pub fn set_mode(&self, db: &mut Connection, task: &str, next: Mode) -> Result<()> {
+        if next == Mode::BuildUnrestricted {
+            return Err("Unrestricted mode requires confirmation in the local desktop app".into());
+        }
+        change_mode(db, task, next)?;
+        self.armed.lock().map_err(e)?.remove(task);
+        Ok(())
+    }
+    /// Human operation only. The caller must present an independent native OS confirmation,
+    /// verify a local-desktop origin, and call only after the user explicitly accepts.
+    pub fn enable_after_native_confirmation(&self, db: &mut Connection, task: &str) -> Result<()> {
+        #[cfg(not(unix))]
+        {
+            let _ = (db, task);
+            return Err("Unrestricted execution is unavailable on this host".into());
+        }
+        #[cfg(unix)]
+        {
+            change_mode(db, task, Mode::BuildUnrestricted)?;
+            self.armed.lock().map_err(e)?.insert(task.to_owned());
+            Ok(())
+        }
+    }
+    fn authorized_mode(&self, db: &Connection, task: &str) -> Result<Mode> {
+        let mode = mode(db, task)?;
+        if mode == Mode::BuildUnrestricted && !self.armed.lock().map_err(e)?.contains(task) {
+            return Err("Unrestricted permission expired".into());
+        }
+        Ok(mode)
+    }
+    /// Call inside the same transaction that inserts a new agent_run. Never rebind a run
+    /// after a mode change, even when the next mode happens to have the same name.
+    pub fn context_for_run(
+        &self,
+        db: &Connection,
+        task: &str,
+        run: &str,
+    ) -> Result<Option<String>> {
+        let m = self.authorized_mode(db, task)?;
+        let project = projects::bound_project(db, task)?;
+        db.execute(
+            "INSERT INTO tool_run_policy(run,task,mode,project) VALUES(?1,?2,?3,?4)",
+            params![run, task, m.value(), project],
+        )
+        .map_err(e)?;
+        self.context(db, task)
+    }
+    pub fn context(&self, db: &Connection, task: &str) -> Result<Option<String>> {
+        let mode = self.authorized_mode(db, task)?;
+        if mode == Mode::Manual {
+            return Ok(None);
+        }
+        let Some(project) = projects::bound_project(db, task)? else {
+            return Ok(None);
+        };
+        let roots = projects::scope(db, &project)?;
+        if roots.is_empty() {
+            return Ok(None);
+        }
+        let mut instructions = format!(
+            "Current mode: {}. To request exactly one tool, reply with a single JSON object matching {{\"code_one_proposal\":{{\"tool\":\"read_file\",\"root\":0,\"path\":\"relative/file\"}}}}. All actions require a separate human approval. Never claim you executed a pending action. Root indexes and directories: {}. Reads and edits are limited to 64 KiB. ",
+            mode.value(),
+            serde_json::to_string(&roots).map_err(e)?
+        );
+        if mode != Mode::Plan {
+            instructions.push_str("To edit an existing text file, use tool edit_file with root, path, expected_revision from a read, and content containing the entire new text. ");
+        }
+        if mode == Mode::BuildUnrestricted {
+            instructions.push_str("For run_command provide root and args, an array beginning with an absolute executable followed by arguments. Commands can affect files outside the project after local approval.");
+        } else {
+            instructions.push_str("For run_command provide root and args as one of [\"pwd\"], [\"ls\"], [\"ls\",\"relative-directory\"], [\"wc\",\"-l\",\"relative-file\"].");
+        }
+        Ok(Some(instructions))
+    }
+    /// Call while the issuing run is still running. Ordinary text returns None. A model's
+    /// approval-like words or embedded code block are never interpreted as a control message.
+    pub fn propose(
+        &self,
+        db: &mut Connection,
+        task: &str,
+        run: &str,
+        response: &str,
+    ) -> Result<Option<Review>> {
+        if !response.trim_start().starts_with('{') {
+            return Ok(None);
+        }
+        if !serde_json::from_str::<Value>(response)
+            .ok()
+            .is_some_and(|v| v.get("code_one_proposal").is_some())
+        {
+            return Ok(None);
+        }
+        if response.len() > 512 * 1024 {
+            return Err("Tool proposal exceeds its size limit".into());
+        }
+        let p = serde_json::from_str::<Envelope>(response)
+            .map_err(e)?
+            .code_one_proposal;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(e)?;
+        let m = self.authorized_mode(&tx, task)?;
+        p.validate(m)?;
+        let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_run r JOIN tool_run_policy p ON p.run=r.id AND p.task=r.task_id WHERE r.id=?1 AND r.task_id=?2 AND r.state='running' AND p.valid=1 AND p.mode=?3 AND p.project IS (SELECT project FROM task_project WHERE task=?2))",params![run,task,m.value()],|r|r.get(0)).map_err(e)?;
+        if !valid {
+            return Err("The issuing run is no longer active".into());
+        }
+        let project =
+            projects::bound_project(&tx, task)?.ok_or("Select a project for tool requests")?;
+        let g = policy::grant(&tx, &project, p.root())?;
+        let root = g.path.to_str().ok_or("Invalid grant")?.to_owned();
+        expire(&tx)?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let body = serde_json::to_string(&p).map_err(e)?;
+        tx.execute("INSERT INTO tool_review(id,task,run,project,root,identity,mode,proposal,state)VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'pending')",params![id,task,run,project,root,g.identity,m.value(),body]).map_err(e)?;
+        tx.commit().map_err(e)?;
+        Ok(Some(Review {
+            id,
+            task: task.into(),
+            run: run.into(),
+            mode: m,
+            root,
+            proposal: p,
+        }))
+    }
+    pub fn snapshot(&self, db: &Connection, task: &str) -> Result<Value> {
+        let mode = mode(db, task)?;
+        expire(db)?;
+        let mut q=db.prepare("SELECT id,mode,root,proposal,state,updated,output FROM tool_review WHERE task=?1 ORDER BY rowid DESC LIMIT 20").map_err(e)?;
+        let rows = q
+            .query_map([task], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, i64>(5)?,
+                    r.get::<_, Option<String>>(6)?,
+                ))
+            })
+            .map_err(e)?;
+        let mut reviews = vec![];
+        for r in rows {
+            let (id, m, root, body, state, time, output) = r.map_err(e)?;
+            let p: Proposal = serde_json::from_str(&body).map_err(e)?;
+            let reason = if state == "failed" {
+                output
+                    .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                    .and_then(|s| s["error"].as_str().map(str::to_owned))
+            } else {
+                None
+            };
+            reviews.push(json!({"id":id,"mode":m,"root":root,"kind":p.kind(),"proposal":if state=="pending"{Some(p)}else{None},"state":state,"updated":time,"reason":reason}));
+        }
+        Ok(json!({"task":task,"mode":mode,"reviews":reviews}))
+    }
+    /// Approve/refuse a stored immutable proposal by ID, without supplying any new tool arguments.
+    /// Persist the executing transition before returning an Execution. Release the DB lock before execute().
+    pub fn begin(
+        &self,
+        db: &mut Connection,
+        task: &str,
+        id: &str,
+        approve: bool,
+        local_native: bool,
+    ) -> Result<Option<Execution>> {
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(e)?;
+        expire(&tx)?;
+        let row=tx.query_row("SELECT mode,project,root,identity,proposal FROM tool_review WHERE id=?1 AND task=?2 AND state='pending'",params![id,task],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?))).optional().map_err(e)?;
+        let Some((previous, project, root, identity, raw)) = row else {
+            tx.commit().map_err(e)?;
+            return Err("There is no pending approval for this action".into());
+        };
+        if !approve {
+            tx.execute(
+                "UPDATE tool_review SET state='refused',updated=unixepoch() WHERE id=?1",
+                [id],
+            )
+            .map_err(e)?;
+            tx.commit().map_err(e)?;
+            return Ok(None);
+        }
+        let m = self.authorized_mode(&tx, task)?;
+        if m == Mode::BuildUnrestricted && !local_native {
+            return Err("Approve unrestricted actions in the local desktop app".into());
+        }
+        let p: Proposal = serde_json::from_str(&raw).map_err(e)?;
+        let grant = (|| {
+            if m.value() != previous
+                || projects::bound_project(&tx, task)?.as_deref() != Some(&project)
+            {
+                return Err("Task mode or project changed".into());
+            }
+            p.validate(m)?;
+            let g = policy::grant(&tx, &project, p.root())?;
+            if g.path.to_str() != Some(&root) || g.identity != identity {
+                return Err("The folder grant changed".into());
+            }
+            Ok(g)
+        })();
+        let g = match grant {
+            Ok(g) => g,
+            Err(error) => {
+                tx.execute(
+                    "UPDATE tool_review SET state='expired',updated=unixepoch() WHERE id=?1",
+                    [id],
+                )
+                .map_err(e)?;
+                tx.commit().map_err(e)?;
+                return Err(error);
+            }
+        };
+        tx.execute(
+            "UPDATE tool_review SET state='executing',updated=unixepoch() WHERE id=?1",
+            [id],
+        )
+        .map_err(e)?;
+        tx.commit().map_err(e)?;
+        Ok(Some(Execution {
+            id: id.to_owned(),
+            proposal: p,
+            grant: g,
+            mode: m,
+        }))
+    }
+}
+pub fn finish(db: &Connection, result: &Completed) -> Result<()> {
+    let n=db.execute("UPDATE tool_review SET state=?2,output=?3,updated=unixepoch() WHERE id=?1 AND state='executing'",params![result.id,if result.ok{"succeeded"}else{"failed"},result.output.to_string()]).map_err(e)?;
+    if n == 1 {
+        Ok(())
+    } else {
+        Err("This review is no longer executing".into())
+    }
+}
+/// Ordered, redacted audit records for the host's activity log export. Full file contents,
+/// command output and arguments remain out of the log.
+pub fn events(db: &Connection, task: &str, after: i64) -> Result<Vec<Value>> {
+    let mut q=db.prepare("SELECT e.sequence,e.at,e.state,r.id,r.run,r.mode,r.root,json_extract(r.proposal,'$.tool'),json_extract(r.proposal,'$.path') FROM tool_event e JOIN tool_review r ON r.id=e.review WHERE r.task=?1 AND e.sequence>?2 ORDER BY e.sequence LIMIT 256").map_err(e)?;
+    q.query_map(params![task,after],|r|Ok(json!({"sequence":r.get::<_,i64>(0)?,"at":r.get::<_,i64>(1)?,"state":r.get::<_,String>(2)?,"review":r.get::<_,String>(3)?,"run":r.get::<_,String>(4)?,"mode":r.get::<_,String>(5)?,"root":r.get::<_,String>(6)?,"tool":r.get::<_,String>(7)?,"path":r.get::<_,Option<String>>(8)?}))).map_err(e)?.collect::<rusqlite::Result<Vec<_>>>().map_err(e)
+}
+
+/// Call in the cancellation transaction to expire a pending approval and prevent a late model
+/// response from creating one. An already executing action retains its recorded outcome.
+pub fn cancel_run(db: &Connection, run: &str) -> Result<()> {
+    db.execute("UPDATE tool_run_policy SET valid=0 WHERE run=?1", [run])
+        .map_err(e)?;
+    db.execute("UPDATE tool_review SET state='expired',updated=unixepoch() WHERE run=?1 AND state='pending'",[run]).map_err(e)?;
+    Ok(())
+}
