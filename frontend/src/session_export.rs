@@ -1,0 +1,80 @@
+//! Export the complete stored transcript independently of the visible history page.
+use super::{Event, Workspace};
+use code_one_protocol::tasks::{Command, Reply};
+
+fn bytes(reply: Reply) -> Result<Vec<u8>, String> {
+    match reply {
+        Reply::SessionExport(document) => {
+            serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())
+        }
+        _ => Err("Unexpected session export response".into()),
+    }
+}
+
+pub fn start(s: &mut Workspace, _tx: &mut rune::Tx, id: String) {
+    if s.exporting {
+        return;
+    }
+    let (Some(sender), Some(wake)) = (s.sender.clone(), s.wake.clone()) else {
+        return;
+    };
+    s.exporting = true;
+    let name = format!("session-{id}.json");
+    let finish = move |result| {
+        let _ = sender.send(Event::ExportResult(result));
+        wake();
+    };
+    let command = Command::ExportSession { id };
+    #[cfg(not(target_arch = "wasm32"))]
+    _tx.save_file(
+        rune::FileDialogOptions {
+            title: "Export session".into(),
+            file_name: Some(name),
+            ..Default::default()
+        },
+        move |_: &mut Workspace, picked, _| match picked {
+            Ok(Some(path)) => {
+                std::thread::spawn(move || {
+                    let result = super::native::command(&command)
+                        .map_err(|e| e.to_string())
+                        .and_then(bytes)
+                        .and_then(|data| std::fs::write(path, data).map_err(|e| e.to_string()));
+                    finish(result);
+                });
+            }
+            Ok(None) => finish(Ok(())),
+            Err(e) => finish(Err(e.to_string())),
+        },
+    );
+    #[cfg(target_arch = "wasm32")]
+    wasm_bindgen_futures::spawn_local(async move {
+        let result = super::web::command(&command)
+            .await
+            .and_then(bytes)
+            .and_then(|data| download(&name, &data));
+        finish(result);
+    });
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn download(name: &str, data: &[u8]) -> Result<(), String> {
+    use wasm_bindgen::JsCast;
+    use web_sys::{Blob, HtmlAnchorElement, Url, js_sys};
+    let failed = |_| "Could not download the exported session".to_owned();
+    let document = web_sys::window()
+        .and_then(|w| w.document())
+        .ok_or("Browser document unavailable")?;
+    let link: HtmlAnchorElement = document
+        .create_element("a")
+        .map_err(failed)?
+        .unchecked_into();
+    let parts = js_sys::Array::new();
+    parts.push(&js_sys::Uint8Array::from(data));
+    let blob = Blob::new_with_u8_array_sequence(&parts).map_err(failed)?;
+    let url = Url::create_object_url_with_blob(&blob).map_err(failed)?;
+    link.set_href(&url);
+    link.set_download(name);
+    link.click();
+    let _ = Url::revoke_object_url(&url);
+    Ok(())
+}
