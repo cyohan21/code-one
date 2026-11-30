@@ -1,0 +1,240 @@
+mod buffer;
+mod drag;
+mod history;
+mod view;
+use crate::Workspace;
+use buffer::Buffer;
+use rune::{Cx, El, TextEdit};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+#[derive(Default)]
+pub struct Editor {
+    workspace: String,
+    name: String,
+    root: usize,
+    folders: BTreeMap<String, Vec<Value>>,
+    expanded: BTreeSet<String>,
+    files: BTreeMap<String, Buffer>,
+    active: Option<String>,
+    status: String,
+    selected: Option<String>,
+    target: Option<TextEdit>,
+    confirm_trash: bool,
+    discard: bool,
+    drop_dir: Option<String>,
+    pending: HashMap<String, Value>,
+    last_read: String,
+    lab: Option<String>,
+}
+
+impl Editor {
+    pub fn view(&self, _cx: &mut Cx<Workspace>) -> El {
+        view::editor(self)
+    }
+
+    pub fn receive(&mut self, response: Value) {
+        let ticket = response["ticket"].as_str().unwrap_or_default();
+        let request = self.pending.remove(ticket).unwrap_or(Value::Null);
+        let op = response["op"].as_str().unwrap_or_default();
+        if let Some(old) = response["workspace"].as_str()
+            && old != self.workspace
+        {
+            return;
+        }
+        if let Some(err) = response["error"].as_str() {
+            self.status = err.into();
+            if ticket.is_empty() {
+                self.pending.clear();
+            }
+            return;
+        }
+        let path = response["path"].as_str().unwrap_or_default();
+        let value = &response["value"];
+        match op {
+            "grant" | "pick" if !value.is_null() => {
+                *self = Self::default();
+                self.workspace = string(value, "id");
+                self.name = string(value, "name");
+                self.folders.insert(String::new(), array(value, "entries"));
+            }
+            "list" => {
+                if let Some(items) = value.as_array() {
+                    self.folders.insert(path.into(), items.clone());
+                }
+            }
+            "read" => {
+                if let (Some(text), Some(rev)) =
+                    (value["text"].as_str(), value["revision"].as_str())
+                {
+                    self.files
+                        .entry(path.into())
+                        .or_insert_with(|| Buffer::open(path, text, rev));
+                    if self.last_read == ticket {
+                        self.active = Some(path.into());
+                        self.status.clear();
+                    }
+                }
+            }
+            "save" => {
+                if let Some(buf) = self.files.get_mut(path) {
+                    if value["status"] == "conflict" {
+                        buf.conflict = Some(value["current"].clone());
+                        self.status = "File changed on disk. Your edits are still open.".into();
+                    } else if let (Some(rev), Some(text)) =
+                        (value["revision"].as_str(), request["text"].as_str())
+                    {
+                        buf.saved = text.into();
+                        buf.revision = rev.into();
+                        buf.changed();
+                        buf.conflict = None;
+                        self.status = "Saved".into();
+                    }
+                }
+            }
+            "run" => {
+                if let Some(buf) = self.files.get_mut(path) {
+                    if request["text"].as_str() != Some(buf.edit.text.as_str()) {
+                        self.status =
+                            "Cell results arrived after another edit. Run again to update outputs."
+                                .into();
+                    } else if let Err(e) = buf.apply_results(value) {
+                        self.status = e;
+                    } else {
+                        self.status = "Execution finished".into();
+                    }
+                }
+            }
+            "lab" => self.lab = value.as_str().map(str::to_string),
+            "interrupt" | "restart" | "shutdown" => self.status = format!("Kernel {op} requested"),
+            "move" | "trash" => {
+                if let Some(target) = value["target"].as_str() {
+                    self.relocate(path, Some(target));
+                } else {
+                    self.relocate(path, None);
+                }
+                self.target = None;
+                self.selected = None;
+                self.confirm_trash = false;
+                if let Some(entries) = value["directories"].as_object() {
+                    for (dir, rows) in entries {
+                        if let Some(rows) = rows.as_array() {
+                            self.folders.insert(dir.clone(), rows.clone());
+                        }
+                    }
+                }
+            }
+            _ => (),
+        }
+    }
+
+    fn relocate(&mut self, path: &str, target: Option<&str>) {
+        let mapped = |p: &str| {
+            if p == path {
+                target.map(str::to_string)
+            } else if let Some(suffix) = p.strip_prefix(&format!("{path}/")) {
+                target.map(|t| format!("{t}/{suffix}"))
+            } else {
+                Some(p.into())
+            }
+        };
+        for (key, mut buf) in std::mem::take(&mut self.files) {
+            if let Some(k) = mapped(&key) {
+                buf.path.clone_from(&k);
+                buf.highlight();
+                self.files.insert(k, buf);
+            }
+        }
+        self.active = self.active.take().and_then(|p| mapped(&p));
+        self.expanded = std::mem::take(&mut self.expanded)
+            .into_iter()
+            .filter_map(|p| mapped(&p))
+            .collect();
+        for (key, rows) in std::mem::take(&mut self.folders) {
+            if let Some(k) = mapped(&key) {
+                let rows = rows
+                    .into_iter()
+                    .filter_map(|mut row| {
+                        let path = mapped(row["path"].as_str()?)?;
+                        row["path"] = json!(path);
+                        Some(row)
+                    })
+                    .collect();
+                self.folders.insert(k, rows);
+            }
+        }
+    }
+
+    fn dirty(&self) -> usize {
+        self.files.values().filter(|f| f.dirty).count()
+    }
+    fn busy(&self, path: &str, op: &str) -> bool {
+        self.pending
+            .values()
+            .any(|p| p["path"] == path && p["op"] == op)
+    }
+}
+
+fn array(v: &Value, key: &str) -> Vec<Value> {
+    v[key].as_array().cloned().unwrap_or_default()
+}
+fn string(v: &Value, key: &str) -> String {
+    v[key].as_str().unwrap_or_default().to_owned()
+}
+fn request(s: &mut Workspace, mut req: Value) {
+    if matches!(req["op"].as_str(), Some("move" | "trash")) && !s.editor.pending.is_empty() {
+        s.editor.status = "Wait for the current file operation to finish.".into();
+        return;
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    req["workspace"] = json!(s.editor.workspace);
+    req["root"] = json!(s.editor.root);
+    req["ticket"] = json!(id);
+    if req["op"] == "read" {
+        s.editor.last_read = id.clone();
+    }
+    s.editor.pending.insert(id, req.clone());
+    s.editor_request(req);
+}
+
+fn open_file(s: &mut Workspace, path: &str) {
+    s.editor.selected = Some(path.into());
+    s.editor.discard = false;
+    s.editor.status.clear();
+    s.editor.lab = None;
+    if s.editor.files.contains_key(path) {
+        s.editor.last_read.clear();
+        s.editor.active = Some(path.into());
+    } else {
+        request(s, json!({"op":"read","path":path}));
+    }
+}
+fn save(s: &mut Workspace, path: &str) {
+    if s.editor.busy(path, "save") {
+        return;
+    }
+    if let Some(buf) = s.editor.files.get_mut(path) {
+        buf.finish_burst();
+        let req = json!({"op":"save","path":path,"revision":buf.revision,"text":buf.edit.text});
+        request(s, req);
+    }
+}
+fn kernel(s: &mut Workspace, path: &str, op: &str, cell: Option<usize>) {
+    if let Some(buf) = s.editor.files.get(path) {
+        if op == "lab" && buf.dirty {
+            s.editor.status = "Save your notebook before opening it in JupyterLab.".into();
+            return;
+        }
+        let name = buf
+            .book
+            .as_ref()
+            .and_then(|b| b.doc["metadata"]["kernelspec"]["name"].as_str())
+            .unwrap_or("python3");
+        let mut req = json!({"op":op,"path":path,"kernel":name,"cell":cell});
+        if op == "run" {
+            req["text"] = json!(buf.edit.text);
+            s.editor.status = "Running notebook…".into();
+        }
+        request(s, req);
+    }
+}

@@ -1,0 +1,536 @@
+use super::{
+    Editor, Workspace,
+    buffer::{Buffer, multiline, spans},
+    history, kernel, open_file, request, save,
+};
+use rune::{
+    El, FileDialogOptions, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col, el, icon, row,
+    text, text_input, tok,
+};
+use rune_kit::{Kit, Markdown, glyphs};
+use serde_json::json;
+
+fn button(label: &str, key: &str) -> El {
+    let p = tok::theme(true);
+    el().key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .center()
+        .h(30.)
+        .px(9.)
+        .radius(6.)
+        .fill(p.control_off)
+        .child(text(label.to_owned()).font(tok::type_::LABEL).color(p.text))
+}
+fn small(label: &str) -> El {
+    text(label.to_owned())
+        .font(tok::type_::LABEL)
+        .color(tok::theme(true).text_secondary)
+}
+fn choose(s: &mut Workspace, tx: &mut Tx) {
+    if s.editor.dirty() > 0 || !s.editor.pending.is_empty() {
+        s.editor.status = "Save or discard your edits before changing folders.".into();
+        return;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    tx.open_folder(
+        FileDialogOptions {
+            title: "Open a folder in Code: One".into(),
+            ..Default::default()
+        },
+        |s: &mut Workspace, answer, _| match answer {
+            Ok(Some(p)) => {
+                request(s, json!({"op":"grant","roots":[p]}));
+            }
+            Ok(None) => (),
+            Err(e) => s.editor.status = e.to_string(),
+        },
+    );
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = tx;
+        request(s, json!({"op":"pick"}));
+    }
+}
+
+pub(super) fn editor(e: &Editor) -> El {
+    let p = tok::theme(true);
+    if e.workspace.is_empty() {
+        let mut empty = col()
+            .grow(1.)
+            .h_full()
+            .center()
+            .gap(10.)
+            .child(icon(&glyphs::FOLDER_OPEN, 52.).color(p.text_secondary))
+            .child(button("Open folder", "editor-open-folder").on_press_tx(choose));
+        if !e.status.is_empty() {
+            empty = empty.child(small(&e.status));
+        }
+        return empty;
+    }
+    let head = row()
+        .w_full()
+        .center_y()
+        .child(small(&e.name).grow(1.))
+        .child(
+            el().key("editor-change-folder")
+                .role("button")
+                .label("Change folder")
+                .focusable(true)
+                .padding(6.)
+                .child(icon(&glyphs::FOLDER_OPEN, 17.))
+                .on_press_tx(choose),
+        );
+    let mut side = col()
+        .key("editor-tree")
+        .w(209.)
+        .h_full()
+        .padding(8.)
+        .gap(5.)
+        .fill(p.card)
+        .child(head);
+    let mut tree = col().w_full();
+    tree = folder(e, tree, "", 0);
+    side = side.child(
+        col()
+            .grow(1.)
+            .min_h(0.)
+            .w_full()
+            .scroll(ScrollSpec::default())
+            .child(tree),
+    );
+    if let Some(path) = &e.selected {
+        let a = path.clone();
+        let b = path.clone();
+        side = side.child(
+            row()
+                .gap(4.)
+                .child(
+                    button("Move…", "editor-move").on_press(move |s: &mut Workspace| {
+                        s.editor.target = Some(TextEdit::new(&a));
+                        s.editor.confirm_trash = false;
+                    }),
+                )
+                .child(
+                    button("Trash…", "editor-trash").on_press(move |s: &mut Workspace| {
+                        if s.editor.files.iter().any(|(path, buf)| {
+                            buf.dirty && (path == &b || path.starts_with(&format!("{b}/")))
+                        }) {
+                            s.editor.status =
+                                "Save or discard these edits before moving the item to Trash."
+                                    .into();
+                        } else {
+                            s.editor.confirm_trash = true;
+                            s.editor.target = None;
+                        }
+                    }),
+                ),
+        );
+        if let Some(input) = &e.target {
+            let src = path.clone();
+            side = side
+                .child(
+                    text_input(input, tok::type_::BODY)
+                        .key("editor-move-target")
+                        .label("Workspace-relative destination")
+                        .wrap()
+                        .on_edit(|s: &mut Workspace| s.editor.target.as_mut().unwrap()),
+                )
+                .child(button("Move here", "editor-confirm-move").on_press(
+                    move |s: &mut Workspace| {
+                        if let Some(input) = &s.editor.target {
+                            request(s, json!({"op":"move","path":src,"target":input.text}));
+                        }
+                    },
+                ));
+        }
+        if e.confirm_trash {
+            let src = path.clone();
+            side =
+                side.child(button("Move to Trash", "editor-confirm-trash").on_press(
+                    move |s: &mut Workspace| request(s, json!({"op":"trash","path":src})),
+                ));
+        }
+    }
+    let mut pane = col().grow(1.).shrink().min_w(0.).h_full().fill(p.bg);
+    if let Some(path) = &e.active
+        && let Some(buf) = e.files.get(path)
+    {
+        pane = document(e, pane, path, buf);
+    } else {
+        pane = pane.child(
+            col()
+                .grow(1.)
+                .w_full()
+                .center()
+                .child(small("Select a file to open")),
+        );
+    }
+    if !e.status.is_empty() {
+        pane = pane.child(small(&e.status).px(10.).py(4.));
+    }
+    row().grow(1.).h_full().min_w(0.).child(side).child(pane)
+}
+
+fn folder(e: &Editor, mut out: El, dir: &str, depth: usize) -> El {
+    let p = tok::theme(true);
+    if let Some(entries) = e.folders.get(dir) {
+        for item in entries {
+            let Some(path) = item["path"].as_str() else {
+                continue;
+            };
+            let is_dir = item["kind"] == "directory";
+            let open = e.expanded.contains(path);
+            let file_icon = if is_dir {
+                if open {
+                    &glyphs::FOLDER_OPEN
+                } else {
+                    &glyphs::FOLDER
+                }
+            } else if rune_kit::syntax::lang_for_path(path).is_some() {
+                &glyphs::FILE_CODE
+            } else {
+                &glyphs::FILE_TEXT
+            };
+            let leaf = item["name"].as_str().unwrap_or(path);
+            let leaf = if e.files.get(path).is_some_and(|f| f.dirty) {
+                format!("{leaf} •")
+            } else {
+                leaf.to_owned()
+            };
+            let selected = e.selected.as_deref() == Some(path);
+            let mut entry = row()
+                .key(format!("entry/{path}"))
+                .role("button")
+                .label(path)
+                .focusable(true)
+                .h(27.)
+                .w_full()
+                .center_y()
+                .px(6. + depth as f32 * 11.)
+                .gap(6.)
+                .radius(4.)
+                .child(icon(file_icon, 15.).color(if is_dir {
+                    p.text_secondary
+                } else {
+                    tok::accent(4, true)
+                }))
+                .child(
+                    text(leaf.to_owned())
+                        .font(tok::type_::LABEL)
+                        .color(p.text)
+                        .truncate(),
+                );
+            if selected {
+                entry = entry.fill(p.control_off);
+            }
+            if e.drop_dir
+                .as_deref()
+                .is_some_and(|d| d.is_empty() || d == path || path.starts_with(&format!("{d}/")))
+            {
+                entry = entry.radius(0.).fill(tok::accent(4, true).alpha(0.18));
+            }
+            let source = path.to_owned();
+            entry = entry
+                .drag_threshold(5.)
+                .on_drag(move |s: &mut Workspace, g, tx| super::drag::drag(s, &source, g, tx));
+            let dest = path.to_owned();
+            let secondary = dest.clone();
+            out = out.child(
+                entry
+                    .disabled(!is_dir && item["kind"] != "file")
+                    .on_secondary_press(move |s: &mut Workspace, _, _| {
+                        s.editor.selected = Some(secondary.clone());
+                        s.editor.target = None;
+                        s.editor.confirm_trash = false;
+                    })
+                    .on_press(move |s: &mut Workspace| {
+                        s.editor.target = None;
+                        s.editor.confirm_trash = false;
+                        if is_dir {
+                            s.editor.selected = Some(dest.clone());
+                            if !s.editor.expanded.remove(&dest) {
+                                s.editor.expanded.insert(dest.clone());
+                                request(s, json!({"op":"list","path":dest}));
+                            }
+                        } else {
+                            open_file(s, &dest);
+                        }
+                    }),
+            );
+            if is_dir && open {
+                out = folder(e, out, path, depth + 1);
+            }
+        }
+    }
+    out
+}
+
+fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
+    let a = path.to_owned();
+    let t = a.clone();
+    let mut bar = row()
+        .w_full()
+        .center_y()
+        .gap(6.)
+        .px(8.)
+        .py(4.)
+        .child(small(path).grow(1.).truncate());
+    if e.dirty() > 0 {
+        bar = bar.child(small(&format!("{} unsaved", e.dirty())));
+    }
+    if path.to_ascii_lowercase().ends_with(".ipynb") || path.to_ascii_lowercase().ends_with(".md") {
+        bar = bar.child(
+            button(
+                if b.preview { "Source" } else { "Preview" },
+                "editor-toggle-preview",
+            )
+            .on_press(move |s: &mut Workspace| {
+                if let Err(err) = s.editor.files.get_mut(&t).unwrap().toggle() {
+                    s.editor.status = err;
+                }
+            }),
+        );
+    }
+    bar = bar.child(
+        button("Save", "editor-save")
+            .disabled(!b.dirty || e.busy(path, "save"))
+            .on_press(move |s: &mut Workspace| save(s, &a)),
+    );
+    let close = path.to_owned();
+    bar = bar.child(
+        button("Close", "editor-close-file")
+            .disabled(e.busy(path, "save") || e.busy(path, "run"))
+            .on_press(move |s: &mut Workspace| {
+                if s.editor.files.get(&close).is_some_and(|b| b.dirty) {
+                    s.editor.discard = true;
+                } else {
+                    close_file(s, &close);
+                }
+            }),
+    );
+    pane = pane.child(bar);
+    if e.discard {
+        let close = path.to_owned();
+        pane = pane.child(
+            row()
+                .gap(5.)
+                .px(8.)
+                .child(small("Discard unsaved changes?"))
+                .child(
+                    button("Discard and close", "editor-discard-file")
+                        .on_press(move |s: &mut Workspace| close_file(s, &close)),
+                )
+                .child(
+                    button("Keep editing", "editor-keep-file")
+                        .on_press(|s: &mut Workspace| s.editor.discard = false),
+                ),
+        );
+    }
+    if let Some(disk) = &b.conflict {
+        let doc = disk.clone();
+        let k = path.to_owned();
+        pane = pane.child(
+            row()
+                .px(8.)
+                .gap(5.)
+                .child(small("Disk version changed"))
+                .child(
+                    button("Discard edits and reload", "editor-reload-disk").on_press(
+                        move |s: &mut Workspace| {
+                            let buf = Buffer::open(
+                                &k,
+                                doc["text"].as_str().unwrap(),
+                                doc["revision"].as_str().unwrap(),
+                            );
+                            s.editor.files.insert(k.clone(), buf);
+                            s.editor.status.clear();
+                        },
+                    ),
+                ),
+        );
+    }
+    if b.preview
+        && let Some(book) = &b.book
+    {
+        pane = pane.child(notebook_bar(e, path, b));
+        let mut cells = col().w_full().gap(12.).padding(15.);
+        for (i, cell) in book.doc["cells"].as_array().unwrap().iter().enumerate() {
+            let mut block = col().w_full().gap(4.);
+            if cell["cell_type"] == "code" {
+                let run = path.to_owned();
+                block = block.child(
+                    button("▶", &format!("run/{i}"))
+                        .label(format!("Run cell {}", i + 1))
+                        .disabled(e.busy(path, "run"))
+                        .on_press(move |s: &mut Workspace| kernel(s, &run, "run", Some(i))),
+                );
+            }
+            let edit = path.to_owned();
+            let changed = edit.clone();
+            let mut field = text_input(&book.cells[i], code_style())
+                .key(format!("cell/{i}"))
+                .label(format!("Edit cell {}", i + 1))
+                .w_full()
+                .min_h(32.)
+                .padding(6.)
+                .wrap()
+                .by_line()
+                .spellcheck(false)
+                .on_edit(move |s: &mut Workspace| {
+                    &mut s
+                        .editor
+                        .files
+                        .get_mut(&edit)
+                        .unwrap()
+                        .book
+                        .as_mut()
+                        .unwrap()
+                        .cells[i]
+                })
+                .on_input_change(move |s: &mut Workspace, _| {
+                    s.editor.files.get_mut(&changed).unwrap().update_cell(i)
+                });
+            if cell["cell_type"] == "code" {
+                let lang = cell["metadata"]["vscode"]["languageId"]
+                    .as_str()
+                    .or(book.doc["metadata"]["language_info"]["name"].as_str())
+                    .or(book.doc["metadata"]["kernelspec"]["language"].as_str())
+                    .or(Some("python"));
+                field = field.spans(spans(lang, &book.cells[i].text, book.cells[i].focus));
+            }
+            block = block.child(field);
+            for output in cell["outputs"].as_array().into_iter().flatten() {
+                let printable = match output["output_type"].as_str() {
+                    Some("stream") => multiline(&output["text"]),
+                    Some("error") => multiline(&output["traceback"]),
+                    _ => multiline(&output["data"]["text/plain"]),
+                };
+                if !printable.is_empty() {
+                    block = block.child(text(printable).font(code_style()).wrap());
+                }
+            }
+            cells = cells.child(block);
+        }
+        return pane.child(
+            col()
+                .grow(1.)
+                .min_h(0.)
+                .w_full()
+                .scroll(ScrollSpec::default())
+                .child(cells),
+        );
+    }
+    if b.preview {
+        return pane.child(
+            col()
+                .grow(1.)
+                .w_full()
+                .min_h(0.)
+                .padding(14.)
+                .scroll(ScrollSpec::default())
+                .child(Markdown::new(&b.edit.text).build(&Kit::neutral(true))),
+        );
+    }
+    let k = path.to_owned();
+    let c = k.clone();
+    let focus = k.clone();
+    let key = k.clone();
+    let field = text_input(&b.edit, code_style())
+        .key("editor-source")
+        .label(format!("Edit {path}"))
+        .w_full()
+        .grow(1.)
+        .min_h(140.)
+        .padding(10.)
+        .wrap()
+        .by_line()
+        .spellcheck(false)
+        .spans(b.syntax.clone())
+        .on_edit(move |s: &mut Workspace| s.editor.files.get_mut(&k).unwrap().editing())
+        .on_input_change(move |s: &mut Workspace, _| {
+            let b = s.editor.files.get_mut(&c).unwrap();
+            b.note_change();
+            b.changed();
+        })
+        .on_focus_change(move |s: &mut Workspace, has, _| {
+            if !has && let Some(b) = s.editor.files.get_mut(&focus) {
+                b.finish_burst();
+            }
+        })
+        .on_key_preview(move |s: &mut Workspace, ev, tx| shortcut(s, &key, ev, tx));
+    pane.child(
+        col()
+            .grow(1.)
+            .w_full()
+            .min_h(0.)
+            .scroll(ScrollSpec::default())
+            .child(field),
+    )
+}
+
+fn notebook_bar(e: &Editor, path: &str, b: &Buffer) -> El {
+    let mut bar = row().w_full().gap(5.).px(8.).py(4.);
+    for (title, op) in [
+        ("Run all", "run"),
+        ("Interrupt", "interrupt"),
+        ("Restart kernel", "restart"),
+        ("Shut down", "shutdown"),
+        ("JupyterLab", "lab"),
+    ] {
+        let k = path.to_owned();
+        bar = bar.child(
+            button(title, &format!("nb/{op}"))
+                .disabled((op == "run" && e.busy(path, op)) || (op == "lab" && b.dirty))
+                .on_press(move |s: &mut Workspace| kernel(s, &k, op, None)),
+        );
+    }
+    if let Some(url) = &e.lab {
+        let url = url.clone();
+        bar = bar.child(button("Open JupyterLab", "editor-open-lab").on_press_tx(
+            move |s: &mut Workspace, tx| {
+                if let Err(err) = tx.open_url(&url) {
+                    s.editor.status = err.to_string();
+                }
+            },
+        ));
+    }
+    bar
+}
+fn code_style() -> TextStyle {
+    TextStyle::new(13., 430.).lh(19.).mono()
+}
+fn shortcut(s: &mut Workspace, path: &str, ev: &KeyEvent, _: &mut Tx) -> bool {
+    if let Some(redo) = history::shortcut(ev) {
+        let b = s.editor.files.get_mut(path).unwrap();
+        b.finish_burst();
+        if redo {
+            b.edit.redo();
+        } else {
+            b.edit.undo();
+        }
+        b.changed();
+        return true;
+    }
+    let letter = match &ev.key {
+        Key::Command(c) => c.eq_ignore_ascii_case(&'s'),
+        Key::Text(t) => t.eq_ignore_ascii_case("s"),
+        _ => false,
+    };
+    if letter && (ev.mods.cmd || ev.mods.ctrl) && !ev.mods.shift && !ev.mods.alt {
+        save(s, path);
+        true
+    } else {
+        false
+    }
+}
+
+fn close_file(s: &mut Workspace, path: &str) {
+    s.editor.files.remove(path);
+    s.editor.active = None;
+    s.editor.selected = None;
+    s.editor.discard = false;
+    s.editor.lab = None;
+    s.editor.status.clear();
+}

@@ -1,0 +1,128 @@
+use super::history::Burst;
+use rune::TextEdit;
+use serde_json::{Value, json};
+
+pub(super) struct Buffer {
+    pub(super) edit: TextEdit,
+    pub(super) saved: String,
+    pub(super) revision: String,
+    pub(super) dirty: bool,
+    pub(super) burst: Burst,
+    pub(super) conflict: Option<Value>,
+    pub(super) book: Option<Book>,
+    pub(super) preview: bool,
+    pub(super) syntax: Vec<rune::Span>,
+    pub(super) path: String,
+}
+pub(super) struct Book {
+    pub(super) doc: Value,
+    pub(super) cells: Vec<TextEdit>,
+}
+pub(super) fn multiline(v: &Value) -> String {
+    v.as_str()
+        .map(str::to_string)
+        .or_else(|| {
+            v.as_array()?
+                .iter()
+                .map(Value::as_str)
+                .collect::<Option<String>>()
+        })
+        .unwrap_or_default()
+}
+impl Book {
+    fn parse(text: &str) -> Option<Self> {
+        let doc: Value = serde_json::from_str(text).ok()?;
+        if doc["nbformat"] != 4 {
+            return None;
+        }
+        let cells = doc["cells"]
+            .as_array()?
+            .iter()
+            .map(|c| TextEdit::new(multiline(&c["source"])))
+            .collect();
+        Some(Self { doc, cells })
+    }
+}
+impl Buffer {
+    pub(super) fn open(path: &str, text: &str, revision: &str) -> Self {
+        let mut edit = TextEdit::new(text);
+        edit.set_line_home_end(true);
+        let book = path
+            .to_ascii_lowercase()
+            .ends_with(".ipynb")
+            .then(|| Book::parse(text))
+            .flatten();
+        let preview = book.is_some() || path.to_ascii_lowercase().ends_with(".md");
+        let mut buf = Self {
+            edit,
+            saved: text.into(),
+            revision: revision.into(),
+            dirty: false,
+            burst: Default::default(),
+            conflict: None,
+            book,
+            preview,
+            syntax: vec![],
+            path: path.into(),
+        };
+        buf.highlight();
+        buf
+    }
+    pub(super) fn changed(&mut self) {
+        self.dirty = self.saved != self.edit.text;
+        self.highlight();
+    }
+    pub(super) fn highlight(&mut self) {
+        self.syntax = spans(
+            rune_kit::syntax::lang_for_path(&self.path),
+            &self.edit.text,
+            self.edit.focus,
+        );
+    }
+    pub(super) fn toggle(&mut self) -> Result<(), String> {
+        if !self.preview && self.path.to_ascii_lowercase().ends_with(".ipynb") {
+            self.book = Some(
+                Book::parse(&self.edit.text)
+                    .ok_or("Fix the notebook JSON before opening the cell view.")?,
+            );
+        }
+        self.preview = !self.preview;
+        Ok(())
+    }
+    pub(super) fn update_cell(&mut self, index: usize) {
+        if let Some(book) = self.book.as_mut() {
+            book.doc["cells"][index]["source"] = json!(book.cells[index].text);
+            self.sync();
+        }
+    }
+    fn sync(&mut self) {
+        if let Some(book) = self.book.as_ref() {
+            self.edit = TextEdit::new(serde_json::to_string_pretty(&book.doc).unwrap() + "\n");
+            self.dirty = self.edit.text != self.saved;
+        }
+    }
+    pub(super) fn apply_results(&mut self, results: &Value) -> Result<(), String> {
+        let mut book = Book::parse(&self.edit.text).ok_or("Invalid notebook")?;
+        for cell in results.as_array().ok_or("Invalid kernel result")? {
+            let i = cell["index"].as_u64().ok_or("Invalid cell index")? as usize;
+            let dst = book.doc["cells"].get_mut(i).ok_or("Cell was removed")?;
+            dst["outputs"] = cell["outputs"].clone();
+            dst["execution_count"] = cell["execution_count"].clone();
+        }
+        self.book = Some(book);
+        self.sync();
+        self.highlight();
+        Ok(())
+    }
+}
+pub(super) fn spans(lang: Option<&str>, src: &str, caret: usize) -> Vec<rune::Span> {
+    let Some(lang) = lang else { return vec![] };
+    // Keep work per edit bounded for very large files, without truncating the editable text.
+    const WINDOW: usize = 96 * 1024;
+    let begin = src.ceil_char_boundary(caret.min(src.len()).saturating_sub(WINDOW / 2));
+    let end = src.floor_char_boundary(begin.saturating_add(WINDOW).min(src.len()));
+    rune_kit::syntax::SyntaxTheme::neutral(true).spans(
+        &rune_kit::syntax::highlight(Some(lang), &src[begin..end]),
+        begin,
+    )
+}
