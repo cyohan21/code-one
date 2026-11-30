@@ -29,14 +29,23 @@ impl PickedText {
         if self.destination != Destination::current(s) || s.navigation.is_some() {
             return;
         }
-        match self.content {
-            Ok(block) if block.len() + s.composer.text.len() <= MAX_DRAFT => {
-                let end = s.composer.text.len();
-                s.composer.set_selection(end, end);
-                s.composer.insert(&block);
+        s.append_context(self.content);
+    }
+}
+
+impl Workspace {
+    pub(crate) fn attach_workspace_text(&mut self, name: &str, text: &str) {
+        self.append_context(block(name, text));
+    }
+    fn append_context(&mut self, block: Result<String, String>) {
+        match block {
+            Ok(block) if block.len() + self.composer.text.len() <= MAX_DRAFT => {
+                let end = self.composer.text.len();
+                self.composer.set_selection(end, end);
+                self.composer.insert(&block);
             }
-            Ok(_) => s.status = "The file and prompt exceed the 256 KiB draft limit.".into(),
-            Err(error) => s.status = error,
+            Ok(_) => self.status = "The file and prompt exceed the 256 KiB draft limit.".into(),
+            Err(error) => self.status = error,
         }
     }
 }
