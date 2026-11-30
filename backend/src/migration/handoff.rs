@@ -26,8 +26,9 @@ fn trigger(raw: &Value, tz: &str, now: i64) -> Result<Trigger> {
             }
             Ok(Trigger::Once { at_ms: ms })
         }
-        Some("every") => Trigger::interval(raw["every"].as_str().unwrap_or_default())
-            .map_err(|e| e.to_string()),
+        Some("every") => {
+            Trigger::interval(raw["every"].as_str().unwrap_or_default()).map_err(|e| e.to_string())
+        }
         Some("cron") => {
             let parts: Vec<_> = raw["cron"]
                 .as_str()
@@ -72,10 +73,7 @@ fn trigger(raw: &Value, tz: &str, now: i64) -> Result<Trigger> {
                 timezone: zone.into(),
             })
         }
-        _ => Err(
-            "Event triggers and unsupported schedules must be recreated explicitly"
-                .into(),
-        ),
+        _ => Err("Event triggers and unsupported schedules must be recreated explicitly".into()),
     }
 }
 fn inspect(dst: &Connection, src: &Connection, key: &str, id: &str, now: i64) -> Result<Handoff> {
