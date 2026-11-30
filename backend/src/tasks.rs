@@ -1,4 +1,6 @@
 mod review;
+#[cfg(test)]
+mod tests;
 use axum::{Json, extract::State, http::StatusCode};
 use code_one_protocol::tasks::{Command, Conversation, Message, Reply, Task};
 use rusqlite::{Connection, OptionalExtension, params};
