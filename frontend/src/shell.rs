@@ -380,21 +380,47 @@ pub(super) fn section(label: &str) -> El {
         .color(kit().c.text_muted)
 }
 
+fn new_session(s: &mut Workspace) {
+    s.inbox_drawer = false;
+    s.navigate(None);
+}
+
+fn recents_header() -> El {
+    const COMPOSE: rune::Icon = rune::Icon {
+        name: "compose-session",
+        view: 24.,
+        body: r#"<g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4H7a4 4 0 0 0-4 4v9a4 4 0 0 0 4 4h9a4 4 0 0 0 4-4v-5"/><path d="m10 15 1-4 7.6-7.6a1.9 1.9 0 0 1 2.7 2.7L13.7 14Z"/></g>"#,
+    };
+    row()
+        .key("recents-header")
+        .w_full()
+        .pt(6.)
+        .center_y()
+        .child(section("Recents").grow(1.).pt(0.).pb(0.))
+        .child(
+            tool_button("Create new session", "recents-new")
+                .size(36., 32.)
+                .hover_group()
+                .child(
+                    icon(&COMPOSE, 20.)
+                        .color(kit().c.icon_muted)
+                        .group_color(kit().c.icon_base),
+                )
+                .on_press(new_session),
+        )
+}
+
 fn inbox(s: &Workspace) -> El {
     let c = &kit().c;
     let mut inbox = col()
         .w(248.)
         .h_full()
+        .pt(16.)
         .pl(11.)
         .pr(19.)
         .gap(3.)
         .fill(c.bg_deep)
-        .child(
-            inbox_action(&glyph::EDIT, "New session", "new").on_press(|s: &mut Workspace| {
-                s.inbox_drawer = false;
-                s.navigate(None);
-            }),
-        )
+        .child(inbox_action(&glyph::EDIT, "New session", "new").on_press(new_session))
         .child(
             inbox_action(&CLOCK, "Automations", "automations")
                 .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::Automations)),
@@ -445,7 +471,11 @@ pub(super) fn session_list(s: &Workspace, mut items: El, project: Option<&str>) 
             "Recents"
         };
         if group != Some(heading) && (!nested || heading != "Recents") {
-            items = items.child(section(heading));
+            items = items.child(if heading == "Recents" {
+                recents_header()
+            } else {
+                section(heading)
+            });
             group = Some(heading);
         }
         let menu_id = item.id.clone();
@@ -534,6 +564,9 @@ pub(super) fn session_list(s: &Workspace, mut items: El, project: Option<&str>) 
                 .child(card)
                 .child(archive_button),
         );
+    }
+    if !nested && group != Some("Recents") {
+        items = items.child(recents_header());
     }
     for (show, caption, target) in [
         (offset > 0, "Newer sessions", offset.saturating_sub(40)),
