@@ -600,6 +600,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             let edit = path.to_owned();
             let on_blur = edit.clone();
             let changed = edit.clone();
+            let completion_path = edit.clone();
             let mut field = text_input(&book.cells[i], code_style())
                 .key(format!("cell/{i}"))
                 .label(format!("Edit cell {}", i + 1))
@@ -634,6 +635,9 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                 })
                 .on_input_change(move |s: &mut Workspace, _| {
                     s.editor.files.get_mut(&changed).unwrap().update_cell(i)
+                })
+                .on_key_preview(move |s: &mut Workspace, ev, tx| {
+                    super::notebook_completion::key(s, &completion_path, i, ev, tx)
                 });
             if cell["cell_type"] == "code" {
                 let lang = cell["metadata"]["vscode"]["languageId"]
@@ -643,7 +647,9 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                     .or(Some("python"));
                 field = field.spans(spans(lang, &book.cells[i].text, book.cells[i].focus));
             }
-            block = block.child(field);
+            block = block
+                .child(field)
+                .children(super::notebook_completion::choices(b, book, path, i));
             for (idx, output) in cell["outputs"].as_array().into_iter().flatten().enumerate() {
                 if let Some(rendered) = super::output::render(e, book, i, idx, output) {
                     block = block.child(rendered);

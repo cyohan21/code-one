@@ -6,6 +6,7 @@ mod exit;
 mod history;
 mod inline;
 mod notebook;
+mod notebook_completion;
 mod output;
 mod recovery;
 mod session;
@@ -204,6 +205,15 @@ impl Editor {
                 self.status = format!("Exported {}", string(value, "path"));
                 if let Some(rows) = value["entries"].as_array() {
                     self.folders.insert(string(value, "parent"), rows.clone());
+                }
+            }
+            "complete" => {
+                if let Some(status) = self
+                    .files
+                    .get_mut(path)
+                    .and_then(|b| notebook_completion::receive(b, &request, value))
+                {
+                    self.status = status.into();
                 }
             }
             "kernels" => {
