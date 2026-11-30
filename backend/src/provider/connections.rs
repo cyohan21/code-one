@@ -1,5 +1,5 @@
 //! Verified model catalogs are process-local and short lived. Only model/host preference persists.
-use super::{ModelInfo, direct, probe};
+use super::{direct, probe};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -15,13 +15,14 @@ fn cache() -> &'static Mutex<HashMap<String, Catalog>> {
     static CACHE: OnceLock<Mutex<HashMap<String, Catalog>>> = OnceLock::new();
     CACHE.get_or_init(Mutex::default)
 }
-fn model_list(models: Vec<ModelInfo>) -> Value {
-    json!(
-        models
-            .into_iter()
-            .map(|m| json!({"id":m.id,"name":m.name,"default":m.is_default}))
-            .collect::<Vec<_>>()
-    )
+pub fn context(id: &str, host: Option<&str>, model: &str) -> Option<super::ContextLimit> {
+    let cache = cache().lock().ok()?;
+    let c = cache.get(id)?;
+    if c.seen.elapsed() >= Duration::from_secs(300) || host.is_some_and(|h| h != c.origin) {
+        return None;
+    }
+    let model = c.models.as_array()?.iter().find(|m| m["id"] == model)?;
+    serde_json::from_value(model["context"].clone()).ok()
 }
 pub(crate) fn remember_codex(models: &Value) {
     if let Ok(mut cache) = cache().lock() {
@@ -91,7 +92,7 @@ pub(crate) fn action(request: &Value) -> Result<Value, String> {
                     id.into(),
                     Catalog {
                         origin: fixed.into(),
-                        models: model_list(list),
+                        models: json!(list),
                         seen: Instant::now(),
                     },
                 );

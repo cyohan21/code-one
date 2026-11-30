@@ -53,6 +53,7 @@ pub(super) fn observe(id: &str, data: &Value, r: &mut ResponseUsage) {
             if data["type"] == "message_start" {
                 reported = model(&data["message"]["model"]);
                 let u = &data["message"]["usage"];
+                r.cache_write = u["cache_creation_input_tokens"].as_u64();
                 r.cached_input = u["cache_read_input_tokens"].as_u64();
                 r.input = u["input_tokens"]
                     .as_u64()

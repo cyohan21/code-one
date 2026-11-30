@@ -81,6 +81,31 @@ fn text_model(id: &str, name: &str, row: &Value) -> bool {
         _ => true,
     }
 }
+fn ollama_windows(host: &str) -> Value {
+    agent(1)
+        .get(format!("{host}/api/ps"))
+        .call()
+        .ok()
+        .and_then(|mut r| {
+            r.body_mut()
+                .with_config()
+                .limit(1024 * 1024)
+                .read_json()
+                .ok()
+        })
+        .unwrap_or(Value::Null)
+}
+fn loaded_window(models: &Value, model: &str) -> Option<super::ContextLimit> {
+    let loaded = models["models"].as_array()?.iter().find(|m| {
+        m["name"] == model
+            || m["model"] == model
+            || m["name"].as_str().and_then(|s| s.strip_suffix(":latest")) == Some(model)
+    })?;
+    loaded["context_length"]
+        .as_u64()
+        .filter(|n| *n > 0)
+        .map(super::ContextLimit::Window)
+}
 pub fn models(id: &str) -> Result<Vec<ModelInfo>, String> {
     let host = connection::host(id)?;
     let key = connection::key(id, &host)?;
@@ -90,6 +115,11 @@ pub fn models(id: &str) -> Result<Vec<ModelInfo>, String> {
         "google" => "/v1beta/models",
         "anthropic" | "xai" | "openai-api" => "/v1/models",
         _ => return Err("Unknown provider.".into()),
+    };
+    let loaded = if id == "ollama" {
+        ollama_windows(&host)
+    } else {
+        Value::Null
     };
     let mut cursor = None::<String>;
     let mut models = Vec::new();
@@ -148,6 +178,21 @@ pub fn models(id: &str) -> Result<Vec<ModelInfo>, String> {
                         .unwrap_or(name)
                         .into(),
                     is_default: false,
+                    context: match id {
+                        "ollama" => loaded_window(&loaded, name),
+                        "google" | "anthropic" => row[if id == "google" {
+                            "inputTokenLimit"
+                        } else {
+                            "max_input_tokens"
+                        }]
+                        .as_u64()
+                        .filter(|n| *n > 0)
+                        .map(super::ContextLimit::Input),
+                        _ => row["context_window"]
+                            .as_u64()
+                            .filter(|n| *n > 0)
+                            .map(super::ContextLimit::Window),
+                    },
                 });
             }
         }
@@ -282,6 +327,8 @@ pub(super) fn stream_bound(
     let (tx, rx) = mpsc::sync_channel(16);
     let stopped = Arc::new(AtomicBool::new(false));
     let worker_stop = stopped.clone();
+    let run_host = host.clone();
+    let provider = id;
     let id = id.to_owned();
     std::thread::Builder::new()
         .name("provider-text-response".into())
@@ -306,7 +353,19 @@ pub(super) fn stream_bound(
         }
         match rx.recv_timeout(Duration::from_millis(60)) {
             Ok(Ok(Frame::Text(delta))) => on_delta(&delta),
-            Ok(Ok(Frame::End(usage))) => return Ok(usage),
+            Ok(Ok(Frame::End(mut usage))) => {
+                usage.context = if provider == "ollama" {
+                    let loaded = ollama_windows(&run_host);
+                    usage
+                        .model
+                        .as_deref()
+                        .and_then(|name| loaded_window(&loaded, name))
+                        .or_else(|| loaded_window(&loaded, model))
+                } else {
+                    super::catalog_context(provider, Some(&run_host), model)
+                };
+                return Ok(usage);
+            }
             Ok(Err(reason)) => return Err(ChatError::Unavailable(reason)),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(_) => {

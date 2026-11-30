@@ -1,6 +1,30 @@
 //! Measurements for one completed provider response. Cached input is a subset of input.
 use serde::{Deserialize, Serialize};
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextLimit {
+    Window(u64),
+    Input(u64),
+}
+
+impl ContextLimit {
+    pub fn tokens(self) -> u64 {
+        match self {
+            Self::Window(n) | Self::Input(n) => n,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SessionStats {
+    pub messages: u64,
+    pub user: u64,
+    pub assistant: u64,
+    pub created: Option<String>,
+    pub updated: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ResponseUsage {
     pub model: Option<String>,
@@ -10,6 +34,10 @@ pub struct ResponseUsage {
     /// Reasoning tokens are included in output when reported by the provider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<ContextLimit>,
     pub total: Option<u64>,
     /// xAI supplies the actual charge in units of 10^-10 USD.
     pub usd_ticks: Option<u64>,

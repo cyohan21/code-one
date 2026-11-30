@@ -47,6 +47,7 @@ pub(super) struct Rpc {
     input: ChildStdin,
     messages: Receiver<Value>,
     last_id: u64,
+    pub context_window: Option<(String, u64)>,
 }
 
 impl Drop for Rpc {
@@ -85,6 +86,7 @@ impl Rpc {
             input,
             messages,
             last_id: 0,
+            context_window: None,
         };
         std::thread::Builder::new()
             .name("codex-provider-output".into())
@@ -158,6 +160,14 @@ impl Rpc {
             {
                 self.write(json!({"id":id,"error":{"code":-32601,"message":"Interactive requests are unavailable."}}))?;
             } else {
+                if value["method"] == "thread/tokenUsage/updated"
+                    && let Some(thread) = value["params"]["threadId"].as_str()
+                    && let Some(n) = value["params"]["tokenUsage"]["modelContextWindow"]
+                        .as_u64()
+                        .filter(|n| *n > 0)
+                {
+                    self.context_window = Some((thread.to_owned(), n));
+                }
                 return Ok(value);
             }
         }

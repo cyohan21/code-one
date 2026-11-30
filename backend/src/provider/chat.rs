@@ -175,6 +175,13 @@ impl SampleThread {
             }
             let mut usage = super::receipt::sample(&reply["result"]);
             usage.model = self.model.clone();
+            usage.context = self
+                .rpc
+                .context_window
+                .as_ref()
+                .filter(|(thread, _)| thread == &self.id)
+                .map(|(_, n)| super::ContextLimit::Window(*n))
+                .or_else(|| super::catalog_context("codex", None, self.model.as_deref()?));
             return reply["result"]["text"]
                 .as_str()
                 .filter(|s| !s.trim().is_empty())

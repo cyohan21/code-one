@@ -2,18 +2,20 @@
 mod chat;
 mod receipt;
 pub use chat::{ChatError, stream};
-use code_one_protocol::response_usage::ResponseUsage;
+use code_one_protocol::response_usage::{ContextLimit, ResponseUsage};
 mod rpc;
 
 use rpc::{Error, Rpc};
 use serde_json::{Value, json};
 use std::sync::atomic::AtomicBool;
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 pub struct ModelInfo {
     pub id: String,
     pub name: String,
+    #[serde(rename = "default")]
     pub is_default: bool,
+    pub context: Option<ContextLimit>,
 }
 
 #[derive(Debug)]
@@ -50,6 +52,7 @@ pub fn probe() -> Result<ProviderInfo, String> {
 }
 
 fn catalog(rpc: &mut Rpc, account: &Value, cancel: &AtomicBool) -> Result<ProviderInfo, String> {
+    let windows = read_codex_windows();
     let mut cursor = Value::Null;
     let mut models = Vec::new();
     let mut pages = 0;
@@ -78,6 +81,11 @@ fn catalog(rpc: &mut Rpc, account: &Value, cancel: &AtomicBool) -> Result<Provid
             models.push(ModelInfo {
                 id: id.into(),
                 name: row["displayName"].as_str().unwrap_or(id).into(),
+                context: row["contextWindow"]
+                    .as_u64()
+                    .or_else(|| windows.get(id).copied())
+                    .filter(|n| *n > 0)
+                    .map(ContextLimit::Window),
                 is_default: row["isDefault"].as_bool().unwrap_or(false),
             });
         }
@@ -97,6 +105,31 @@ fn catalog(rpc: &mut Rpc, account: &Value, cancel: &AtomicBool) -> Result<Provid
         plan: account["planType"].as_str().map(str::to_owned),
         models,
     })
+}
+
+// Some Codex versions expose window sizes only in the local catalog behind model/list.
+fn read_codex_windows() -> std::collections::HashMap<String, u64> {
+    let home = std::env::var_os("CODEX_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::home_dir().map(|h| h.join(".codex")));
+    let load = || {
+        use std::io::Read;
+        let file = std::fs::File::open(home?.join("models_cache.json")).ok()?;
+        let data: Value = serde_json::from_reader(file.take(16 * 1024 * 1024)).ok()?;
+        Some(
+            data["models"]
+                .as_array()?
+                .iter()
+                .filter_map(|m| {
+                    Some((
+                        m["slug"].as_str()?.to_owned(),
+                        m["context_window"].as_u64()?,
+                    ))
+                })
+                .collect(),
+        )
+    };
+    load().unwrap_or_default()
 }
 
 mod usage;
@@ -120,6 +153,21 @@ pub fn dashboard() -> Result<(ProviderInfo, Result<Usage, String>), String> {
 mod reset;
 pub(crate) use reset::{change, controls};
 pub(crate) mod connections;
+pub fn catalog_context(id: &str, host: Option<&str>, model: &str) -> Option<ContextLimit> {
+    connections::context(id, host, model).or_else(|| {
+        if id != "codex" {
+            return None;
+        }
+        static WINDOWS: std::sync::OnceLock<std::collections::HashMap<String, u64>> =
+            std::sync::OnceLock::new();
+        WINDOWS
+            .get_or_init(read_codex_windows)
+            .get(model)
+            .copied()
+            .filter(|n| *n > 0)
+            .map(ContextLimit::Window)
+    })
+}
 pub mod direct;
 
 /// Route a saved model and bind self-hosted requests to the origin the user selected.

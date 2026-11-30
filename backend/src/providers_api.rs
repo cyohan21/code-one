@@ -47,12 +47,7 @@ pub fn dispatch(request: Value) -> Result<Value, String> {
                 Ok((info, usage)) => {
                     data["connected"] = json!(true);
                     data["plan"] = json!(info.plan);
-                    data["models"] = json!(
-                        info.models
-                            .into_iter()
-                            .map(|m| json!({"id":m.id,"name":m.name,"default":m.is_default}))
-                            .collect::<Vec<_>>()
-                    );
+                    data["models"] = json!(info.models);
                     provider::connections::remember_codex(&data["models"]);
                     usage
                 }
