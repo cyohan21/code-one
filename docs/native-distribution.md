@@ -13,7 +13,7 @@ The release bundle includes the Rune frontend and its loopback Rust backend. Fin
 
 Pass `--output /path/to/builds` to choose a destination or `--debug` to package a debug build. The script checks for unbundled dynamic libraries, signs the bundled backend and application ad hoc, and verifies the assembled signature. Each build targets its host architecture. The local signature is suitable for local testing. Distribution to other Macs requires a separate Developer ID signing and notarization process.
 
-Run the native smoke test from a logged-in desktop session.
+The release bundle and Finder smoke test were verified on Apple silicon. Run the native smoke test from a logged-in desktop session.
 
 ```sh
 python3 scripts/smoke-macos.py "target/package/Code One.app"
@@ -31,10 +31,18 @@ mkdir -p target/package
 tar -C target/release -czf target/package/code-one-linux.tar.gz code-one-frontend code-one-backend
 ```
 
-A Linux release still requires a launch test of the extracted binaries on the target distribution, including its folder picker, PTY and display server. Set `CODE_ONE_PROFILE` to a fresh private directory during that test.
+Both binaries were cross-linked for x86_64 using Debian Bookworm’s libxkbcommon and a glibc 2.36 target. The two ELF executables and the archive contents were verified. Both crates also passed an AArch64 Linux Rust check. A Linux release still needs a launch test of the extracted binaries on the target distribution, including its folder picker, PTY and display server. Set `CODE_ONE_PROFILE` to a fresh private directory during that test.
 
 ## Windows
 
-The backend workspace module currently depends on Unix directory descriptors and Rustix rename operations. Windows needs equivalent directory-grant and atomic-save implementations before packaging a working application.
+On a Windows build host with the pinned Rust toolchain and its C build tools, run these commands in PowerShell.
 
-The macOS release build and Finder smoke test have been exercised on Apple silicon. The Linux AArch64 frontend and backend passed a cross-target Rust check. Windows cross-checking currently reports Unix-only assumptions in editor filesystem access, Jupyter executable discovery and the host folder picker.
+```powershell
+cargo build --release --locked -p code-one-frontend -p code-one-backend
+New-Item -ItemType Directory -Force target/package | Out-Null
+Compress-Archive -Force -Path target/release/code-one-frontend.exe,target/release/code-one-backend.exe -DestinationPath target/package/code-one-windows.zip
+```
+
+The GNU x86_64 release cross-build produced a GUI frontend and a separate backend. Both PE32+ executables, their import tables, and the compressed archive were checked. A Windows runtime test is still needed before release. In a private test profile, launch `code-one-frontend.exe`, choose a directory, open a text file, create and move a new file, and exercise the terminal and folder picker.
+
+Windows workspace reads and creates use checked directory handles. Existing-file replacement and moving an entry to the Recycle Bin return an explicit unsupported result. These operations need a verified Windows implementation that preserves concurrent edits and directory grants.
