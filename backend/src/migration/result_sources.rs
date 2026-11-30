@@ -87,6 +87,27 @@ pub(super) fn browser(path: &Path) -> Result<Connection> {
     let mut previews = serde_json::Map::new();
     let mut recognized = false;
     for (k, v) in entries {
+        if k == "opencode-rune-storage:documents" {
+            let docs = v
+                .as_object()
+                .ok_or("Expected an object of IndexedDB draft documents")?;
+            db.execute_batch("CREATE TABLE document(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+                .map_err(e)?;
+            for (key, value) in docs {
+                let Some((window, _)) = key.split_once(":draft:") else {
+                    continue;
+                };
+                if window.starts_with("opencode.window.") && window.ends_with(".dat") {
+                    let raw = value
+                        .as_str()
+                        .ok_or("Expected the original draft document string")?;
+                    db.execute("INSERT INTO document VALUES(?1,?2)", params![key, raw])
+                        .map_err(e)?;
+                    recognized = true;
+                }
+            }
+            continue;
+        }
         if let Some(id) = k.strip_prefix("openly.code-one.run.") {
             let raw = v.as_str().ok_or("Expected a saved run string")?;
             let r: Value = serde_json::from_str(raw).map_err(e)?;
@@ -112,7 +133,12 @@ pub(super) fn browser(path: &Path) -> Result<Connection> {
             recognized = true;
             continue;
         }
-        let (ns, key) = if k.starts_with("code-one-library-") {
+        let (ns, key) = if let Some(key) = k.strip_prefix("opencode.global.dat:")
+            && (key.starts_with("code-one-library-")
+                || matches!(key, "rune.settings" | "settings.v3"))
+        {
+            ("opencode.global.dat", key.to_owned())
+        } else if k.starts_with("code-one-library-") {
             ("opencode.global.dat", k.clone())
         } else if k == "openly.code-one.preview.editor" {
             ("code-one-preview", "editor".to_owned())
@@ -125,8 +151,11 @@ pub(super) fn browser(path: &Path) -> Result<Connection> {
             continue;
         };
         if let Some(raw) = v.as_str() {
-            db.execute("INSERT INTO state VALUES(?1,?2,?3)", params![ns, key, raw])
-                .map_err(e)?;
+            db.execute(
+                "INSERT OR REPLACE INTO state VALUES(?1,?2,?3)",
+                params![ns, key, raw],
+            )
+            .map_err(e)?;
             recognized = true;
         }
     }
@@ -138,7 +167,7 @@ pub(super) fn browser(path: &Path) -> Result<Connection> {
         .map_err(e)?;
     }
     if !recognized {
-        return Err("No supported Code: One localStorage records in this export".into());
+        return Err("No supported Code: One records in this browser export".into());
     }
     Ok(db)
 }
