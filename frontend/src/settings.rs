@@ -174,6 +174,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             )
             .child(
                 text("Customize preferences and theme and default behavior")
+                    .font(TextStyle::new(13., 440.).lh(20.))
                     .color(p.text_secondary),
             )
             .child(el().h(20.))
