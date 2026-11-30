@@ -1,0 +1,187 @@
+use super::{Result, e};
+use crate::{projects, workspace::Workspace};
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::File,
+    path::{Component, Path, PathBuf},
+};
+
+pub const MAX_CONTENT: usize = 64 * 1024;
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    Manual,
+    Plan,
+    #[default]
+    Build,
+    BuildUnrestricted,
+}
+impl Mode {
+    pub(super) fn value(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Plan => "plan",
+            Self::Build => "build",
+            Self::BuildUnrestricted => "build_unrestricted",
+        }
+    }
+    pub fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "manual" => Ok(Self::Manual),
+            "plan" => Ok(Self::Plan),
+            "build" => Ok(Self::Build),
+            "build_unrestricted" => Ok(Self::BuildUnrestricted),
+            _ => Err("Unknown agent mode".into()),
+        }
+    }
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "tool", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Proposal {
+    ReadFile {
+        root: usize,
+        path: String,
+    },
+    EditFile {
+        root: usize,
+        path: String,
+        expected_revision: String,
+        content: String,
+    },
+    RunCommand {
+        root: usize,
+        args: Vec<String>,
+    },
+}
+impl Proposal {
+    pub(super) fn root(&self) -> usize {
+        match self {
+            Self::ReadFile { root, .. }
+            | Self::EditFile { root, .. }
+            | Self::RunCommand { root, .. } => *root,
+        }
+    }
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::ReadFile { .. } => "read_file",
+            Self::EditFile { .. } => "edit_file",
+            Self::RunCommand { .. } => "run_command",
+        }
+    }
+    pub(super) fn validate(&self, mode: Mode) -> Result<()> {
+        if mode == Mode::Manual {
+            return Err("Manual mode has no agent tools".into());
+        }
+        match self {
+            Self::ReadFile { path, .. } => relative(path),
+            Self::EditFile {
+                path,
+                expected_revision,
+                content,
+                ..
+            } => {
+                if mode == Mode::Plan {
+                    return Err("Plan mode can only inspect".into());
+                }
+                relative(path)?;
+                if expected_revision.len() != 64
+                    || !expected_revision.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    return Err("An exact read revision is required".into());
+                }
+                if content.len() > MAX_CONTENT || content.contains('\0') {
+                    return Err("Edit exceeds the text limit".into());
+                }
+                Ok(())
+            }
+            Self::RunCommand { args, .. } => {
+                if args.is_empty()
+                    || args.len() > 64
+                    || args.iter().any(|a| a.len() > 4096 || !valid_display(a))
+                    || args.iter().map(String::len).sum::<usize>() > 16384
+                {
+                    return Err("Invalid command arguments".into());
+                }
+                if mode == Mode::BuildUnrestricted {
+                    if !Path::new(&args[0]).is_absolute() {
+                        return Err("Use the absolute executable path in unrestricted mode".into());
+                    }
+                    #[cfg(not(unix))]
+                    return Err("Unrestricted execution is unavailable on this host".into());
+                    #[cfg(unix)]
+                    return Ok(());
+                }
+                match args.as_slice(){
+     [cmd] if cmd=="pwd"||cmd=="ls"=>Ok(()),
+     [cmd,path] if cmd=="ls"=>relative(path),
+     [cmd,flag,path] if cmd=="wc" && flag=="-l"=>relative(path),
+     _=>Err("Scoped commands support pwd, ls [relative-directory], and wc -l relative-file".into())
+    }
+            }
+        }
+    }
+}
+fn valid_display(s: &str) -> bool {
+    !s.chars().any(|c|c.is_control()||matches!(c,'\u{061c}'|'\u{200e}'|'\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+}
+fn relative(s: &str) -> Result<()> {
+    if s.is_empty()
+        || s.len() > 4096
+        || !valid_display(s)
+        || s.contains('\\')
+        || s.split('/').any(|n| n.is_empty() || n == "." || n == "..")
+        || !Path::new(s)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err("Use a relative path within a granted folder".into());
+    }
+    Ok(())
+}
+pub(super) struct Grant {
+    pub path: PathBuf,
+    pub identity: String,
+    pub workspace: Workspace,
+}
+pub(super) fn grant(db: &Connection, project: &str, index: usize) -> Result<Grant> {
+    let paths = projects::scope(db, project)?;
+    let path = paths
+        .get(index)
+        .ok_or("Folder has no active project grant")?
+        .clone();
+    let identity: String = db
+        .query_row(
+            "SELECT identity FROM project_folder WHERE project=?1 AND path=?2 AND enabled=1",
+            rusqlite::params![project, path.to_str().ok_or("Invalid path")?],
+            |r| r.get(0),
+        )
+        .map_err(e)?;
+    let f = File::open(&path).map_err(e)?;
+    let meta = f.metadata().map_err(e)?;
+    if !meta.is_dir() {
+        return Err("The selected directory changed".into());
+    }
+    #[cfg(unix)]
+    let actual = {
+        use std::os::unix::fs::MetadataExt;
+        format!("{}:{}", meta.dev(), meta.ino())
+    };
+    #[cfg(not(unix))]
+    let actual = meta
+        .created()
+        .map_err(e)?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(e)?
+        .as_nanos()
+        .to_string();
+    if actual != identity {
+        return Err("Folder grant changed. Choose the folder again.".into());
+    }
+    let workspace = Workspace::open_handles(vec![f]).map_err(e)?;
+    Ok(Grant {
+        path,
+        identity,
+        workspace,
+    })
+}

@@ -1,0 +1,82 @@
+use super::{
+    Mode, Proposal, Result, e,
+    policy::{Grant, MAX_CONTENT},
+};
+use crate::workspace::SaveResult;
+use serde_json::{Value, json};
+
+pub struct Execution {
+    pub(super) id: String,
+    pub(super) proposal: Proposal,
+    pub(super) grant: Grant,
+    pub(super) mode: Mode,
+}
+pub struct Completed {
+    pub id: String,
+    pub ok: bool,
+    pub output: Value,
+}
+impl Execution {
+    pub fn execute(self) -> Completed {
+        let result = self.perform();
+        let (ok, output) = match result {
+            Ok(v) => (true, v),
+            Err(reason) => (false, json!({"error":reason})),
+        };
+        Completed {
+            id: self.id,
+            ok,
+            output,
+        }
+    }
+    fn perform(&self) -> Result<Value> {
+        let ws = &self.grant.workspace;
+        match &self.proposal {
+            Proposal::ReadFile { path, .. } => Ok(json!(
+                ws.read_bounded(0, path, MAX_CONTENT as u64).map_err(e)?
+            )),
+            Proposal::EditFile {
+                path,
+                expected_revision,
+                content,
+                ..
+            } => {
+                let current = ws.read_bounded(0, path, MAX_CONTENT as u64).map_err(e)?;
+                if current.revision != *expected_revision {
+                    return Err("File changed since the reviewed revision".into());
+                }
+                match ws.save(0, path, expected_revision, content).map_err(e)? {
+                    SaveResult::Saved { revision } => {
+                        Ok(json!({"revision":revision,"bytes":content.len()}))
+                    }
+                    SaveResult::Conflict { .. } => Err("File changed while saving".into()),
+                }
+            }
+            Proposal::RunCommand { args, .. } if self.mode == Mode::BuildUnrestricted => {
+                super::command::run(&self.grant.path, args)
+            }
+            Proposal::RunCommand { args, .. } => match args[0].as_str() {
+                "pwd" => Ok(json!({"directory":self.grant.path})),
+                "ls" => {
+                    let list = ws
+                        .list(0, args.get(1).map(String::as_str).unwrap_or(""))
+                        .map_err(e)?;
+                    let total = list.len();
+                    let shown = list
+                        .into_iter()
+                        .take(128)
+                        .map(|f| json!({"name":f.name,"kind":f.kind}))
+                        .collect::<Vec<_>>();
+                    Ok(json!({"entries":shown,"total":total}))
+                }
+                "wc" => {
+                    let d = ws
+                        .read_bounded(0, &args[2], MAX_CONTENT as u64)
+                        .map_err(e)?;
+                    Ok(json!({"lines":d.text.bytes().filter(|b|*b==b'\n').count(),"path":args[2]}))
+                }
+                _ => Err("Unsupported scoped command".into()),
+            },
+        }
+    }
+}
