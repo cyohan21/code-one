@@ -37,11 +37,15 @@ pub fn usage() -> Result<Usage, String> {
     let cancel = AtomicBool::new(false);
     let mut rpc = Rpc::connect(&cancel).map_err(message)?;
     let account = account(&mut rpc, &cancel).map_err(message)?;
+    read(&mut rpc, &account, &cancel)
+}
+
+pub(super) fn read(rpc: &mut Rpc, account: &Value, cancel: &AtomicBool) -> Result<Usage, String> {
     let data = rpc
         .call(
             "account/rateLimits/read",
             json!({"excludeResetCreditDetails":true}),
-            &cancel,
+            cancel,
         )
         .map_err(message)?;
     let mut output = Vec::new();
