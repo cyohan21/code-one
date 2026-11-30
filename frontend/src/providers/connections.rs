@@ -1,0 +1,338 @@
+use super::{Providers, button, heading, label, now};
+use crate::Workspace;
+use rune::{Cx, El, ScrollSpec, TextEdit, col, row, text_input, tok};
+use serde_json::{Value, json};
+
+#[derive(Default)]
+pub(super) struct Connections {
+    catalog: Value,
+    received: u64,
+    generation: u64,
+    busy: bool,
+    error: String,
+    form: Option<String>,
+    key: TextEdit,
+    host: TextEdit,
+    picker: bool,
+}
+fn name(id: &str) -> &str {
+    match id {
+        "codex" => "ChatGPT subscription",
+        "openai-api" => "OpenAI API",
+        "anthropic" => "Claude",
+        "google" => "Gemini",
+        "xai" => "Grok",
+        "ollama" => "Ollama",
+        _ => id,
+    }
+}
+impl Connections {
+    pub(super) fn busy(&self) -> bool {
+        self.busy
+    }
+    pub(super) fn apply(&mut self, catalog: Value) {
+        self.catalog = catalog;
+        self.received = now();
+    }
+    pub(super) fn failure(&mut self) {
+        self.catalog = Value::Null;
+        self.busy = false;
+        self.key.replace_text("");
+        self.form = None;
+        self.picker = false;
+    }
+    pub(super) fn rows(&self) -> &[Value] {
+        self.catalog["rows"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+    fn models<'a>(&self, row: &'a Value) -> &'a [Value] {
+        if now().saturating_sub(self.received) >= row["validFor"].as_u64().unwrap_or(0) {
+            return &[];
+        }
+        row["models"].as_array().map(Vec::as_slice).unwrap_or(&[])
+    }
+    fn request(&mut self, mut input: Value) -> Value {
+        self.generation = self.generation.wrapping_add(1);
+        input["generation"] = json!(self.generation);
+        self.busy = true;
+        self.error.clear();
+        self.picker = false;
+        input
+    }
+    pub(super) fn receive(&mut self, reply: Value) {
+        if reply["generation"] != self.generation {
+            return;
+        }
+        self.busy = false;
+        self.error = reply["error"].as_str().unwrap_or("").to_owned();
+        self.apply(reply["catalog"].clone());
+    }
+    fn selection(&self) -> Option<(&Value, &Value)> {
+        if self.busy {
+            return None;
+        }
+        let choice = &self.catalog["selection"];
+        let id = if choice.is_null() {
+            "codex"
+        } else {
+            choice["provider"].as_str()?
+        };
+        let row = self
+            .rows()
+            .iter()
+            .find(|r| r["id"] == id && (choice.is_null() || r["host"] == choice["host"]))?;
+        let list = self.models(row);
+        let model = if choice.is_null() {
+            list.iter().find(|m| m["default"] == true).or(list.first())
+        } else {
+            list.iter().find(|m| m["id"] == choice["model"])
+        }?;
+        Some((row, model))
+    }
+}
+fn send(s: &mut Workspace, input: Value) {
+    let req = s.providers.connections.request(input);
+    s.providers_request(req);
+}
+
+impl Providers {
+    pub fn connections_refresh(&mut self) -> Value {
+        self.connections.request(json!({"action":"connections"}))
+    }
+    pub fn selection(&self) -> Option<(&str, &str)> {
+        let (row, model) = self.connections.selection()?;
+        Some((row["id"].as_str()?, model["id"].as_str()?))
+    }
+    pub fn selection_host(&self) -> Option<&str> {
+        let (row, _) = self.connections.selection()?;
+        if row["id"] == "ollama" {
+            row["host"].as_str()
+        } else {
+            None
+        }
+    }
+    pub fn chat_picker(&self) -> El {
+        let c = &self.connections;
+        let title = c
+            .selection()
+            .and_then(|(_, m)| m["name"].as_str())
+            .unwrap_or("Choose model");
+        let mut pane = col().w_fit().gap(4.).child(
+            button(title, "chat-model")
+                .label("Choose AI model")
+                .on_press(|s: &mut Workspace| {
+                    s.providers.connections.picker = !s.providers.connections.picker;
+                }),
+        );
+        if !c.picker {
+            return pane;
+        }
+        let mut menu = col().w_full().gap(3.);
+        for row in c.rows() {
+            let Some(id) = row["id"].as_str() else {
+                continue;
+            };
+            let models = c.models(row);
+            menu = menu.child(heading(name(id)));
+            if models.is_empty() {
+                menu = menu.child(button("Unavailable", &format!("disabled-{id}")).disabled(true));
+            }
+            for model in models {
+                let Some(model_id) = model["id"].as_str() else {
+                    continue;
+                };
+                let request =
+                    json!({"action":"choose","provider":id,"model":model_id,"host":row["host"]});
+                menu = menu.child(
+                    button(
+                        model["name"].as_str().unwrap_or(model_id),
+                        &format!("model-{id}-{model_id}"),
+                    )
+                    .on_press(move |s: &mut Workspace| send(s, request.clone())),
+                );
+            }
+        }
+        if c.rows().is_empty() {
+            menu = menu.child(label("Check connections in Settings."));
+        }
+        pane = pane.child(
+            col()
+                .max_h(260.)
+                .w(270.)
+                .padding(8.)
+                .radius(6.)
+                .fill(tok::theme(true).card)
+                .scroll(ScrollSpec::default())
+                .child(menu),
+        );
+        pane
+    }
+    pub fn connections_view(&self, _: &mut Cx<Workspace>) -> El {
+        let c = &self.connections;
+        let p = tok::theme(true);
+        let mut body = col().w_full().gap(12.).child(
+            row()
+                .w_full()
+                .center_y()
+                .child(heading("Providers").grow(1.))
+                .child(
+                    button("Refresh", "provider-connections-refresh")
+                        .disabled(c.busy)
+                        .on_press(|s: &mut Workspace| send(s, json!({"action":"connections"}))),
+                ),
+        );
+        if c.busy {
+            body = body.child(label("Checking provider settings…"));
+        }
+        if !c.error.is_empty() {
+            body = body.child(label(&c.error));
+        }
+        if c.rows().is_empty() && !c.busy {
+            body = body.child(label("Refresh to load provider connections."));
+        }
+        for entry in c.rows() {
+            let row = entry;
+            let Some(id) = row["id"].as_str() else {
+                continue;
+            };
+            let host = row["host"].as_str().unwrap_or("");
+            let auth = row["auth"].as_str().unwrap_or("Unavailable");
+            let models = c.models(row);
+            let verified = row["models"].is_array()
+                && now().saturating_sub(c.received) < row["validFor"].as_u64().unwrap_or(0);
+            let status = if verified {
+                format!("Verified · {} models", models.len())
+            } else {
+                format!("{auth} · Unverified")
+            };
+            let mut card = col()
+                .w_full()
+                .gap(7.)
+                .radius(8.)
+                .padding(12.)
+                .fill(p.card)
+                .child(
+                    row_el()
+                        .w_full()
+                        .child(heading(name(id)).grow(1.))
+                        .child(label(&status)),
+                );
+            card = card.child(label(if id == "codex" {
+                "Uses the account signed in to Codex on this computer."
+            } else {
+                host
+            }));
+            let check = json!({"action":"check","provider":id});
+            let mut actions = row_el().child(
+                button("Verify connection", &format!("check-{id}"))
+                    .disabled(c.busy || auth == "Missing key")
+                    .on_press(move |s: &mut Workspace| send(s, check.clone())),
+            );
+            if id != "codex" {
+                let id = id.to_owned();
+                let host = host.to_owned();
+                actions = actions.child(
+                    button("Configure", &format!("edit-{id}"))
+                        .disabled(c.busy)
+                        .on_press(move |s: &mut Workspace| {
+                            let c = &mut s.providers.connections;
+                            c.key.replace_text("");
+                            c.host.replace_text(host.clone());
+                            c.form = if c.form.as_deref() == Some(id.as_str()) {
+                                None
+                            } else {
+                                Some(id.clone())
+                            };
+                        }),
+                );
+            }
+            card = card.child(actions);
+            if c.form.as_deref() == Some(id) {
+                card = card.child(self.connection_form(row));
+            }
+            body = body.child(card);
+        }
+        col()
+            .w_full()
+            .h_full()
+            .padding(24.)
+            .fill(p.bg)
+            .scroll(ScrollSpec::default())
+            .child(body)
+    }
+    fn connection_form(&self, row: &Value) -> El {
+        let c = &self.connections;
+        let p = tok::theme(true);
+        let id = row["id"].as_str().unwrap_or("");
+        let host = row["host"].as_str().unwrap_or("");
+        let mut form = col().w_full().gap(6.);
+        if id == "ollama" {
+            let edit = text_input(&c.host, tok::type_::BODY)
+                .key("ollama-address")
+                .label("Ollama server address")
+                .w_full()
+                .h(36.)
+                .padding(8.)
+                .fill(p.bg)
+                .color(p.text)
+                .on_edit(|s: &mut Workspace| &mut s.providers.connections.host);
+            form = form.child(label("Server address")).child(edit).child(
+                button("Save address", "save-ollama-address")
+                    .disabled(c.busy)
+                    .on_press(|s: &mut Workspace| {
+                        let host = s.providers.connections.host.text.clone();
+                        s.providers.connections.form = None;
+                        send(s, json!({"action":"set_host","host":host}));
+                    }),
+            );
+        }
+        if row["canStore"] == true {
+            let secret = text_input(&c.key, tok::type_::BODY)
+                .secure()
+                .key("provider-api-key")
+                .label("API key")
+                .placeholder("API key", p.text_secondary)
+                .w_full()
+                .h(36.)
+                .padding(8.)
+                .fill(p.bg)
+                .color(p.text)
+                .on_edit(|s: &mut Workspace| &mut s.providers.connections.key);
+            let (id, host) = (id.to_owned(), host.to_owned());
+            form = form
+                .child(label("Save an API key to this computer’s Keychain."))
+                .child(secret)
+                .child(
+                    button("Save key", "save-provider-key")
+                        .disabled(c.busy || c.key.text.trim().is_empty())
+                        .on_press(move |s: &mut Workspace| {
+                            let c = &mut s.providers.connections;
+                            let key = std::mem::take(&mut c.key.text);
+                            c.key.replace_text("");
+                            c.form = None;
+                            send(
+                                s,
+                                json!({"action":"set_key","provider":id,"host":host,"key":key}),
+                            );
+                        }),
+                );
+        }
+        if let Some(env) = row["environment"].as_str() {
+            form = form.child(label(&format!("Environment variable · {env}")));
+        }
+        if row["auth"] == "Keychain" {
+            let request = json!({"action":"forget_key","provider":id,"host":host});
+            form = form.child(
+                button("Remove saved key", "forget-provider-key")
+                    .disabled(c.busy)
+                    .on_press(move |s: &mut Workspace| send(s, request.clone())),
+            );
+        }
+        form
+    }
+}
+fn row_el() -> El {
+    row().gap(6.).center_y()
+}

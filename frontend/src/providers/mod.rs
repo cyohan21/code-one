@@ -1,9 +1,11 @@
+mod connections;
 use crate::Workspace;
 use rune::{Cx, El, ScrollSpec, col, el, row, text, tok};
 use serde_json::{Value, json};
 
 #[derive(Default)]
 pub struct Providers {
+    connections: connections::Connections,
     generation: u64,
     state: Value,
     loading: bool,
@@ -35,15 +37,23 @@ impl Providers {
         json!({"action":"refresh","generation":self.generation})
     }
     pub fn receive(&mut self, value: Value) {
+        if value["action"] == "connections" {
+            self.connections.receive(value);
+            return;
+        }
         if value["generation"].as_u64() != Some(self.generation) || value["action"] != "refresh" {
             return;
         }
         self.loading = false;
         self.failed = false;
+        if !self.connections.busy() && value["catalog"].is_object() {
+            self.connections.apply(value["catalog"].clone());
+        }
         self.state = value;
         self.next_monitor = now().saturating_add(60);
     }
     pub fn failed(&mut self) {
+        self.connections.failure();
         self.generation = self.generation.wrapping_add(1);
         self.confirm = None;
         self.state = Value::Null;
@@ -154,19 +164,31 @@ impl Providers {
                 );
             }),
         );
+        for connected in self.connections.rows() {
+            if !matches!(connected["auth"].as_str(), Some("Keychain" | "Environment")) {
+                continue;
+            }
+            let Some((id, title)) = connected["id"].as_str().and_then(|id| {
+                Some((
+                    id,
+                    match id {
+                        "openai-api" => "OpenAI API usage",
+                        "anthropic" => "Claude API usage",
+                        "google" => "Gemini API usage",
+                        "xai" => "Grok API usage",
+                        _ => return None,
+                    },
+                ))
+            }) else {
+                continue;
+            };
+            let id = id.to_owned();
+            body=body.child(button(title,&format!("usage-{id}")).on_press(move|s:&mut Workspace|
+                s.providers_request(json!({"action":"open_usage","provider":id,"generation":s.providers.generation}))
+            ));
+        }
         if self.fresh() && self.state["controls"]["ticket"].is_string() {
             body = body.child(self.reset_controls());
-        }
-        body = body.child(heading("Providers"));
-        let model_count = self.state["models"].as_array().map_or(0, Vec::len);
-        let status = if self.state["connected"] == true && self.fresh() {
-            format!("Connected · {model_count} models")
-        } else {
-            "Connection unverified".into()
-        };
-        body = body.child(provider_row("OpenAI / Codex", &status));
-        for name in ["Claude", "Gemini", "Grok", "Ollama"] {
-            body = body.child(provider_row(name, "Unavailable"));
         }
         col()
             .w_full()
@@ -271,13 +293,6 @@ fn button(title: &str, key: &str) -> El {
         .radius(6.)
         .fill(tok::theme(true).control_off)
         .child(heading(title))
-}
-fn provider_row(name: &str, status: &str) -> El {
-    row()
-        .w_full()
-        .center_y()
-        .child(heading(name).grow(1.))
-        .child(label(status))
 }
 fn limit(window: &Value) -> El {
     let p = tok::theme(true);

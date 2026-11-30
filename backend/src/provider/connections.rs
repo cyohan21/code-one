@@ -1,0 +1,129 @@
+//! Verified model catalogs are process-local and short lived. Only model/host preference persists.
+use super::{ModelInfo, direct, probe};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+struct Catalog {
+    origin: String,
+    models: Value,
+    seen: Instant,
+}
+fn cache() -> &'static Mutex<HashMap<String, Catalog>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Catalog>>> = OnceLock::new();
+    CACHE.get_or_init(Mutex::default)
+}
+fn model_list(models: Vec<ModelInfo>) -> Value {
+    json!(
+        models
+            .into_iter()
+            .map(|m| json!({"id":m.id,"name":m.name,"default":m.is_default}))
+            .collect::<Vec<_>>()
+    )
+}
+pub(crate) fn remember_codex(models: &Value) {
+    if let Ok(mut cache) = cache().lock() {
+        cache.insert(
+            "codex".into(),
+            Catalog {
+                origin: String::new(),
+                models: models.clone(),
+                seen: Instant::now(),
+            },
+        );
+    }
+}
+pub(crate) fn forget(id: &str) {
+    if let Ok(mut cache) = cache().lock() {
+        cache.remove(id);
+    }
+}
+fn rows() -> Result<Vec<Value>, String> {
+    let mut rows = direct::statuses()?;
+    rows.insert(
+        0,
+        json!({"id":"codex","host":"","auth":"Local Codex login","canStore":false}),
+    );
+    let mut cache = cache()
+        .lock()
+        .map_err(|_| "Could not load verified models.")?;
+    cache.retain(|_, c| c.seen.elapsed() < Duration::from_secs(300));
+    for row in &mut rows {
+        if let Some(c) = row["id"]
+            .as_str()
+            .and_then(|id| cache.get(id))
+            .filter(|c| row["host"] == c.origin && row["auth"] != "Missing key")
+        {
+            row["models"] = c.models.clone();
+            row["validFor"] = json!(300u64.saturating_sub(c.seen.elapsed().as_secs()));
+        }
+    }
+    Ok(rows)
+}
+pub(crate) fn snapshot() -> Result<Value, String> {
+    Ok(json!({"rows":rows()?,"selection":direct::choice()?}))
+}
+pub(crate) fn action(request: &Value) -> Result<Value, String> {
+    let id = request["provider"].as_str().unwrap_or("");
+    let before = rows()?;
+    let provider = before.iter().find(|r| r["id"] == id);
+    let fixed = provider.and_then(|r| r["host"].as_str()).unwrap_or("");
+    match request["action"].as_str() {
+        Some("connections") => {}
+        Some("check") => {
+            forget(id);
+            let list = if id == "codex" {
+                probe()?.models
+            } else {
+                direct::models(id)?
+            };
+            // The host might have changed while model discovery was in flight.
+            let after = rows()?;
+            if !after.iter().any(|r| r["id"] == id && r["host"] == fixed) {
+                return Err("The provider address changed. Verify the connection again.".into());
+            }
+            cache()
+                .lock()
+                .map_err(|_| "Could not save the verified model list.")?
+                .insert(
+                    id.into(),
+                    Catalog {
+                        origin: fixed.into(),
+                        models: model_list(list),
+                        seen: Instant::now(),
+                    },
+                );
+        }
+        Some("set_host") => {
+            direct::set_host(request["host"].as_str().ok_or("Enter an Ollama host.")?)?;
+            forget("ollama");
+        }
+        Some("set_key") => {
+            direct::save_key(
+                id,
+                request["host"].as_str().unwrap_or(""),
+                request["key"].as_str().ok_or("Enter an API key.")?,
+            )?;
+            forget(id);
+        }
+        Some("forget_key") => {
+            direct::forget_key(id, request["host"].as_str().unwrap_or(""))?;
+            forget(id);
+        }
+        Some("choose") => {
+            let model = request["model"].as_str().ok_or("Choose a model.")?;
+            if !provider
+                .and_then(|r| r["models"].as_array())
+                .is_some_and(|models| models.iter().any(|m| m["id"] == model))
+                || request["host"] != fixed
+            {
+                return Err("Verify the connection before choosing this model.".into());
+            }
+            direct::set_choice(id, model, fixed)?;
+        }
+        _ => return Err("Unknown connection operation.".into()),
+    }
+    snapshot()
+}

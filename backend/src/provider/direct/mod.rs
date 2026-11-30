@@ -2,7 +2,7 @@
 mod connection;
 mod stream;
 use super::{ChatError, ModelInfo};
-pub use connection::{forget_key, save_key, set_host, statuses};
+pub use connection::{choice, forget_key, save_key, set_choice, set_host, statuses};
 use serde_json::{Value, json};
 use std::{
     sync::{

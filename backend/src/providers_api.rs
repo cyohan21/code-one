@@ -8,9 +8,27 @@ pub fn dispatch(request: Value) -> Result<Value, String> {
         .as_u64()
         .ok_or("Missing provider request generation.")?;
     match request["action"].as_str() {
+        Some("connections" | "check" | "set_host" | "set_key" | "forget_key" | "choose") => {
+            let mut reply = json!({"generation":generation,"action":"connections"});
+            match provider::connections::action(&request) {
+                Ok(catalog) => reply["catalog"] = catalog,
+                Err(reason) => {
+                    reply["error"] = json!(reason);
+                    reply["catalog"] = provider::connections::snapshot().unwrap_or(Value::Null);
+                }
+            }
+            Ok(reply)
+        }
         Some("open_usage") => {
-            open::that("https://chatgpt.com/codex/settings/usage")
-                .map_err(|_| "Could not open the Codex usage dashboard.")?;
+            let link = match request["provider"].as_str() {
+                None | Some("codex") => "https://chatgpt.com/codex/settings/usage",
+                Some("openai-api") => "https://platform.openai.com/usage",
+                Some("anthropic") => "https://console.anthropic.com/settings/usage",
+                Some("google") => "https://aistudio.google.com/usage",
+                Some("xai") => "https://console.x.ai/team/default/usage",
+                _ => return Err("This provider has no plan dashboard.".into()),
+            };
+            open::that(link).map_err(|_| "Could not open the Codex usage dashboard.")?;
             Ok(json!({"generation":generation,"action":"open_usage"}))
         }
         Some("refresh" | "redeem" | "auto" | "monitor") => {
@@ -32,14 +50,18 @@ pub fn dispatch(request: Value) -> Result<Value, String> {
                             .map(|m| json!({"id":m.id,"name":m.name,"default":m.is_default}))
                             .collect::<Vec<_>>()
                     );
+                    provider::connections::remember_codex(&data["models"]);
                     usage
                 }
                 Err(reason) => {
+                    provider::connections::forget("codex");
+                    data["catalog"] = provider::connections::snapshot().unwrap_or(Value::Null);
                     data["connected"] = json!(false);
                     data["error"] = json!(reason);
                     return Ok(data);
                 }
             };
+            data["catalog"] = provider::connections::snapshot().unwrap_or(Value::Null);
             match usage {
                 Ok(usage) => {
                     data["controls"] = provider::controls(&usage)?;
