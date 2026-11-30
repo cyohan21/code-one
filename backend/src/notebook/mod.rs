@@ -1,4 +1,5 @@
 //! nbformat 4 documents. Only explicitly requested code cells run.
+mod export;
 mod kernel;
 mod server;
 use crate::workspace::{SaveResult, Workspace};

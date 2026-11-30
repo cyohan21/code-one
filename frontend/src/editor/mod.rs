@@ -26,6 +26,8 @@ pub struct Editor {
     pending: HashMap<String, Value>,
     last_read: String,
     lab: Option<String>,
+    kernel_states: HashMap<String, String>,
+    export_menu: bool,
 }
 
 impl Editor {
@@ -93,6 +95,7 @@ impl Editor {
                 }
             }
             "run" => {
+                self.kernel_states.insert(path.into(), "idle".into());
                 if let Some(buf) = self.files.get_mut(path) {
                     if request["text"].as_str() != Some(buf.edit.text.as_str()) {
                         self.status =
@@ -105,8 +108,33 @@ impl Editor {
                     }
                 }
             }
+            "export" => {
+                self.export_menu = false;
+                self.status = format!("Exported {}", string(value, "path"));
+                if let Some(rows) = value["entries"].as_array() {
+                    self.folders.insert(string(value, "parent"), rows.clone());
+                }
+            }
+            "kernelStatus" => {
+                self.kernel_states
+                    .insert(path.into(), string(value, "state"));
+            }
             "lab" => self.lab = value.as_str().map(str::to_string),
-            "interrupt" | "restart" | "shutdown" => self.status = format!("Kernel {op} requested"),
+            "interrupt" | "restart" | "shutdown" => {
+                self.status = match op {
+                    "interrupt" => "Interrupt sent",
+                    "restart" => "Kernel restarted",
+                    _ => "Kernel shut down",
+                }
+                .into();
+                if op != "interrupt" {
+                    self.kernel_states.insert(
+                        path.into(),
+                        if op == "restart" { "idle" } else { "stopped" }.into(),
+                    );
+                }
+                self.lab = None;
+            }
             "move" | "trash" => {
                 if let Some(target) = value["target"].as_str() {
                     self.relocate(path, Some(target));
@@ -199,6 +227,11 @@ fn request(s: &mut Workspace, mut req: Value) {
 
 fn open_file(s: &mut Workspace, path: &str) {
     s.editor.selected = Some(path.into());
+    s.editor.export_menu = false;
+    if path.to_ascii_lowercase().ends_with(".ipynb") {
+        request(s, json!({"op":"kernelStatus","path":path}));
+    }
+
     s.editor.discard = false;
     s.editor.status.clear();
     s.editor.lab = None;

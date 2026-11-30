@@ -125,6 +125,34 @@ impl EditorApi {
                 }
                 Ok(result)
             }
+            "export" => {
+                let book = Notebook::parse(field(r, "text")?, String::new())?;
+                let target = book.export(workspace, root, path, field(r, "format")?)?;
+                let parent = target.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+                Ok(
+                    json!({"path":target,"parent":parent,"entries":workspace.list(root,parent).ok()}),
+                )
+            }
+            "kernelStatus" => {
+                let slot = lock(&project.kernels)?
+                    .get(&(root, path.to_string()))
+                    .cloned();
+                let state = if let Some(slot) = slot {
+                    match slot.try_lock() {
+                        Ok(guard) => match guard.as_ref() {
+                            Some(k) if k.busy() => "busy",
+                            Some(_) => "idle",
+                            None => "stopped",
+                        },
+                        Err(_) => "starting",
+                    }
+                } else if Kernel::available() {
+                    "stopped"
+                } else {
+                    "unavailable"
+                };
+                Ok(json!({"state":state}))
+            }
             "notebook" => Ok(json!(Notebook::open(workspace, root, path)?)),
             "run" | "complete" | "interrupt" | "restart" | "lab" => {
                 let name = r["kernel"].as_str().unwrap_or("python3");
