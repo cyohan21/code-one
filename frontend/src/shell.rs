@@ -541,7 +541,7 @@ fn inbox(s: &Workspace) -> El {
     inbox
 }
 
-fn project_badge(project: &str) -> El {
+pub(super) fn project_badge(project: &str) -> El {
     let initial = project
         .chars()
         .next()
@@ -745,7 +745,12 @@ fn conversation_message(role: &str, source: &str, hit: Option<std::ops::Range<us
 fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     let p = palette();
     let compose = crate::composer::view(s, _cx);
-    let mut body = col().grow(1.).shrink().h_full().fill(p.bg);
+    let mut body = col()
+        .key("agent-conversation-panel")
+        .grow(1.)
+        .shrink()
+        .h_full()
+        .fill(p.bg);
     if let Some(task) = s.current.as_ref().filter(|c| !c.task.parked) {
         let mut messages = col().w_full().max_w(720.).px(12.).gap(10.);
         if let Some(anchor) = task.older {
@@ -936,7 +941,7 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             .max_w(720.)
             .gap(4.)
             .child(compose)
-            .child(crate::composer::location(s));
+            .child(crate::location::view(s));
         body = if s.editor_layout {
             body.child(el().grow(1.)).child(draft)
         } else {
