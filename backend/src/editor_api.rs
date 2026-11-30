@@ -174,7 +174,13 @@ impl EditorApi {
                     json!({"target":target,"parent":parent,"entries":workspace.list(root,parent).ok()}),
                 )
             }
-            "read" => recovery::read(project.drafts.as_deref(), workspace, root, path),
+            "read" => {
+                if let Some(image) = workspace.image_preview(root, path)? {
+                    Ok(image)
+                } else {
+                    recovery::read(project.drafts.as_deref(), workspace, root, path)
+                }
+            }
             "compareFiles" => {
                 let mut pair = json!({});
                 for version in ["left", "right"] {

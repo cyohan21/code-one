@@ -4,6 +4,7 @@
 mod directory;
 mod explorer;
 mod handoff;
+mod image;
 #[cfg(unix)]
 mod save;
 #[cfg(windows)]

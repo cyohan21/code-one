@@ -17,6 +17,7 @@ open = "5"
 serde.workspace = true
 sha2 = "0.10"
 base64 = "0.22"
+imagesize = { version = "0.15", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 pulldown-cmark = {version = "0.13.6", default-features = false, features = ["html"]}
 portable-pty = "0.9"
 vt100 = "0.18"
