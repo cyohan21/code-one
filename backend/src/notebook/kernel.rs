@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct Kernel {
+    pub name: String,
     server: Arc<Server>,
     running: Arc<Mutex<()>>,
 }
@@ -58,6 +59,30 @@ impl Kernel {
     }
 
     pub fn launch(workspace: &Workspace, root: usize, path: &str, name: &str) -> io::Result<Self> {
+        let server = Self::start_server(workspace, root, path, Some(name))?;
+        Ok(Self {
+            name: name.to_owned(),
+            server: Arc::new(server),
+            running: Arc::new(Mutex::new(())),
+        })
+    }
+    pub fn installed(
+        workspace: &Workspace,
+        root: usize,
+        path: &str,
+        current: Option<&Kernel>,
+    ) -> io::Result<Vec<Value>> {
+        if let Some(kernel) = current {
+            return kernel.server.specs();
+        }
+        Self::start_server(workspace, root, path, None)?.specs()
+    }
+    fn start_server(
+        workspace: &Workspace,
+        root: usize,
+        path: &str,
+        name: Option<&str>,
+    ) -> io::Result<Server> {
         let (_pin, cwd) = workspace.tool_directory(root, path)?;
         let filename = path
             .rsplit('/')
@@ -66,11 +91,7 @@ impl Kernel {
             .ok_or_else(|| invalid("Choose a notebook"))?;
         let command =
             std::env::var_os("CODE_ONE_JUPYTER_LAB").unwrap_or_else(|| "jupyter-lab".into());
-        let server = Server::launch(&command, &cwd, filename, name)?;
-        Ok(Self {
-            server: Arc::new(server),
-            running: Default::default(),
-        })
+        Server::launch(&command, &cwd, filename, name)
     }
 
     /// Contains a short-lived bearer credential. Open in the local browser only.

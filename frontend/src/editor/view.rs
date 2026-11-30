@@ -889,12 +889,7 @@ fn notebook_bar(e: &Editor, path: &str, b: &Buffer) -> El {
                 }
             }),
     );
-    if let Some(name) = book.doc["metadata"]["kernelspec"]["display_name"]
-        .as_str()
-        .or(book.doc["metadata"]["kernelspec"]["name"].as_str())
-    {
-        bar = bar.child(small(name));
-    }
+    bar = bar.child(super::notebook::kernel_button(e, path, book, state));
     let mut extra = row().w_full().flex_wrap().center_y().gap(4.).px(6.);
     for (label, op) in [("Restart kernel", "restart"), ("Shut down", "shutdown")] {
         let path = path.to_owned();
@@ -940,7 +935,10 @@ fn notebook_bar(e: &Editor, path: &str, b: &Buffer) -> El {
             _ => "Kernel state unavailable",
         }
     };
-    let mut area = col().w_full().child(bar);
+    let mut area = col()
+        .w_full()
+        .child(bar)
+        .children(super::notebook::kernel_choices(e, path, book));
     if book.more {
         area = area.child(extra).child(more_actions(e, path, b, state));
     }
