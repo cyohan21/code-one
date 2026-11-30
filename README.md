@@ -7,3 +7,5 @@ For a browser build on macOS or Linux, install the pinned Rust toolchain's `wasm
 Build a local macOS app, portable Linux tarball or Windows ZIP using the [native distribution guide](docs/native-distribution.md).
 
 If you build the web preview before packaging, the native packages include it. Open **Settings → General → Open browser preview** in the running app to use the same local profile in your browser.
+
+Full replacement requires visual and functional parity with the customized OpenCode Rune app. The [parity inventory](docs/parity.md) tracks the retained workflows and intentional removals. The [release qualification](docs/qualification.md) records verified platforms and the remaining cutover gates.

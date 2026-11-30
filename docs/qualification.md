@@ -1,6 +1,6 @@
 # Local release qualification
 
-The replacement uses an independent profile. Live cutover requires distribution, migration and performance qualification on macOS, Windows and Linux. The packaged code revision is `c741f73`. The live profile is still served by the reference app.
+The replacement uses an independent profile. Live cutover requires distribution, migration and performance qualification on macOS, Windows and Linux. The previous cross-platform qualification used `c741f73`. Newer builds also have to pass the [visual and functional parity inventory](parity.md). The live profile is still served by the reference app.
 
 | Workflow | Evidence | Remaining qualification |
 | --- | --- | --- |
