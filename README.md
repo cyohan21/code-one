@@ -2,6 +2,6 @@
 
 Code: One has a native Rune frontend and a loopback Rust backend. From the workspace root, build both with `cargo build --workspace --locked` and start the native app with `cargo run -p code-one-frontend`. It starts or reconnects to the backend for the current profile. Set `CODE_ONE_PROFILE` to a private directory to use a separate profile.
 
-For the browser, install the wasm32-unknown-unknown Rust target and Trunk, then run `trunk build`. Serve the generated dist directory by starting the backend from the workspace root, or set `CODE_ONE_DIST` to its absolute path. With the backend running, `cargo run -p code-one-backend -- --open` opens the authorized preview. Connections stay on loopback. Each service restart issues a new browser credential.
+For a browser build on macOS or Linux, install the pinned Rust toolchain's `wasm32-unknown-unknown` target. Put Trunk 0.22.2 and wasm-bindgen 0.2.129 on your PATH and point `WASI_SDK_PATH` to WASI SDK 33. The SDK compiles Rune's C++ dependencies. From the repo root, run `./scripts/build-web.sh --release` to produce `dist/`. Run `cargo run -p code-one-backend` in one terminal, then `cargo run -p code-one-backend -- --open` in another terminal with the same profile to open the authenticated preview. Use `CODE_ONE_DIST` for a different asset directory. Reopen the preview after restarting the service.
 
 Build a locally signed macOS app bundle and run its Finder launch check using the [native distribution guide](docs/native-distribution.md).
