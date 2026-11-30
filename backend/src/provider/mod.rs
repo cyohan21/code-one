@@ -119,3 +119,24 @@ mod reset;
 pub(crate) use reset::{change, controls};
 pub(crate) mod connections;
 pub mod direct;
+
+/// Route a saved model and bind self-hosted requests to the origin the user selected.
+pub fn stream_selected(
+    provider: &str,
+    model: Option<&str>,
+    host: Option<&str>,
+    prompt: &str,
+    cancel: &std::sync::atomic::AtomicBool,
+    collect: impl FnMut(&str),
+) -> Result<(), ChatError> {
+    if provider == "codex" {
+        return stream(prompt, model, cancel, collect);
+    }
+    let model = model.ok_or_else(|| ChatError::Unavailable("Select a model".into()))?;
+    if provider == "ollama" {
+        let host = host.ok_or_else(|| ChatError::Unavailable("Select an Ollama server".into()))?;
+        direct::stream_at(host, provider, prompt, model, cancel, collect)
+    } else {
+        direct::stream(provider, prompt, model, cancel, collect)
+    }
+}

@@ -86,9 +86,15 @@ fn execute(db: &Db, job: &Run) -> Result<String, String> {
         ));
     }
     let mut result = String::new();
-    provider::stream(&prompt, None, &AtomicBool::new(false), |part| {
-        result.push_str(part)
-    })
+    let choice = job.spec.model.as_ref();
+    provider::stream_selected(
+        choice.map_or("codex", |m| m.provider.as_str()),
+        choice.map(|m| m.id.as_str()),
+        choice.and_then(|m| m.host.as_deref()),
+        &prompt,
+        &AtomicBool::new(false),
+        |part| result.push_str(part),
+    )
     .map_err(|e| match e {
         provider::ChatError::Cancelled => "Automation cancelled".into(),
         provider::ChatError::Unavailable(msg) => msg,

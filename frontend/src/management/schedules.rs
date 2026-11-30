@@ -172,7 +172,12 @@ impl Management {
                 .child(
                     button("Create automation", "schedule-create")
                         .disabled(self.busy || !f.ready())
-                        .on_press(|s: &mut Workspace| send(s, s.management.schedule.request())),
+                        .on_press(|s: &mut Workspace| {
+                            let Some((provider,id))=s.providers.selection() else {s.status="Select a connected model for this automation.".into();return;};
+                            let mut r=s.management.schedule.request();
+                            r["model"]=json!({"provider":provider,"id":id,"host":s.providers.selection_host()});
+                            send(s,r)
+                        }),
                 )
                 .child(
                     button("Cancel", "schedule-cancel")

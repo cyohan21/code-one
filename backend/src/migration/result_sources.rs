@@ -184,6 +184,7 @@ pub(super) fn run(c: &mut Copy<'_>, id: &str, v: Value, seen: bool) -> Result<()
     let local = c.id("archived-run", id);
     if c.add("archived-run", id, &json!([name, at, status, summary]))? && c.apply {
         let spec = crate::automations::ScheduleSpec {
+            model: None,
             name: name.into(),
             project: None,
             prompt: String::new(),

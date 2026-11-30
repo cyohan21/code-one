@@ -75,7 +75,12 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     }
     let body = match s.settings {
         Some(Page::Editor) => s.editor.settings(cx),
-        Some(Page::Skills | Page::Automations) => s.management.view(cx),
+        Some(Page::Skills) => s.management.view(cx),
+        Some(Page::Automations) => col()
+            .w_full()
+            .h_full()
+            .child(s.providers.chat_picker())
+            .child(s.management.view(cx)),
         Some(Page::Projects) => s.projects.view(cx),
         Some(Page::Connections) => s.providers.connections_view(cx),
         Some(Page::Usage) => s.providers.view(cx),

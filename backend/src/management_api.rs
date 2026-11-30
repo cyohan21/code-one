@@ -36,6 +36,8 @@ enum Action {
     Automations,
     #[serde(rename = "automations.create")]
     Create {
+        #[serde(default)]
+        model: Option<automations::Model>,
         name: String,
         prompt: String,
         #[serde(default)]
@@ -169,6 +171,7 @@ pub fn dispatch(db: &mut Connection, request: Value) -> Result<Value, String> {
         _ => {
             match command {
                 Action::Create {
+                    model,
                     name,
                     prompt,
                     skills: attached,
@@ -184,6 +187,7 @@ pub fn dispatch(db: &mut Connection, request: Value) -> Result<Value, String> {
                     // Validate explicit prompt references before persisting the schedule.
                     skills::resolve(db, project.as_deref(), &prompt).map_err(|e| e.to_string())?;
                     let spec = automations::ScheduleSpec {
+                        model,
                         name,
                         project: project.clone(),
                         prompt,
@@ -209,7 +213,7 @@ pub fn dispatch(db: &mut Connection, request: Value) -> Result<Value, String> {
             }
             let schedules=automations::list(db).map_err(|e|e.to_string())?.into_iter().map(|s|json!({
                 "id":s.id,"name":s.spec.name,"project":s.spec.project,"status":s.status,"trigger":s.spec.trigger,
-                "next":s.next_due_ms.map(stamp),"skills":s.spec.skills,"prompt":s.spec.prompt
+                "next":s.next_due_ms.map(stamp),"model":s.spec.model,"skills":s.spec.skills,"prompt":s.spec.prompt
             })).collect::<Vec<_>>();
             let mut history =
                 automations::recent_summaries(db, before, 21).map_err(|e| e.to_string())?;

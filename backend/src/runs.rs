@@ -255,23 +255,14 @@ impl Jobs {
                     jobs.1.notify_waiters();
                 }
             };
-            let result = match which.as_str() {
-                "codex" => provider::stream(&prompt, model.as_deref(), &cancel, collect),
-                "ollama" => match (host.as_deref(), model.as_deref()) {
-                    (Some(host), Some(model)) => {
-                        provider::direct::stream_at(host, &which, &prompt, model, &cancel, collect)
-                    }
-                    _ => Err(provider::ChatError::Unavailable(
-                        "Select an Ollama server and model".into(),
-                    )),
-                },
-                _ => match model.as_deref() {
-                    Some(model) => {
-                        provider::direct::stream(&which, &prompt, model, &cancel, collect)
-                    }
-                    None => Err(provider::ChatError::Unavailable("Select a model".into())),
-                },
-            };
+            let result = provider::stream_selected(
+                &which,
+                model.as_deref(),
+                host.as_deref(),
+                &prompt,
+                &cancel,
+                collect,
+            );
             if let Ok(mut db) = store.lock() {
                 let (state, error) = match result {
                     Ok(()) if !cancel.load(Ordering::Acquire) => {
