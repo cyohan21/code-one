@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Build, ad-hoc sign and verify a local macOS app containing both Rust executables."""
+"""Package the macOS app with local signing or an explicitly selected Developer ID."""
 import argparse
 import json
 import os
 from pathlib import Path
 import platform
 import plistlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -21,13 +22,43 @@ def run(*args):
     subprocess.run(args, cwd=ROOT, check=True)
 
 
+def signing_flags(identity, parser):
+    if identity is None:
+        return ["--sign", "-", "--timestamp=none"]
+    found = subprocess.check_output(["/usr/bin/security", "find-identity", "-v", "-p", "codesigning"], text=True)
+    matches = [digest for digest, name in re.findall(r'([0-9A-Fa-f]{40}) "(Developer ID Application: [^"]+)"', found)
+               if identity == name or identity.upper() == digest.upper()]
+    if len(matches) != 1:
+        parser.error("Choose a valid Developer ID Application identity in the current keychain.")
+    return ["--sign", matches[0], "--options", "runtime", "--timestamp"]
+
+
+def notarize(bundle, profile):
+    archive = bundle.parent / "submission.zip"
+    run("/usr/bin/ditto", "-c", "-k", "--keepParent", bundle, archive)
+    result = json.loads(subprocess.check_output(
+        ["/usr/bin/xcrun", "notarytool", "submit", archive, "--keychain-profile", profile,
+         "--wait", "--output-format", "json"], text=True))
+    if result.get("status") != "Accepted":
+        raise RuntimeError(f"Apple notarization {result.get('id')} returned {result.get('status')}")
+    run("/usr/bin/xcrun", "stapler", "staple", bundle)
+    run("/usr/bin/xcrun", "stapler", "validate", bundle)
+    run("/usr/sbin/spctl", "--assess", "--type", "execute", bundle)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="output directory (default: Cargo target directory/package)")
     parser.add_argument("--debug", action="store_true", help="package an unoptimized debug build")
+    parser.add_argument("--sign-identity", help="Developer ID Application common name or SHA-1 identity")
+    parser.add_argument("--notary-profile", help="submit the signed app to Apple using this Keychain profile")
     args = parser.parse_args()
     if platform.system() != "Darwin":
         parser.error("Run this packaging step on macOS with Xcode Command Line Tools.")
+
+    if args.notary_profile and not args.sign_identity:
+        parser.error("--notary-profile requires --sign-identity")
+    flags = signing_flags(args.sign_identity, parser)
 
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--format-version", "1", "--no-deps"], cwd=ROOT
@@ -88,9 +119,12 @@ def main():
                 if library and not library.startswith(("/usr/lib/", "/System/Library/")):
                     raise RuntimeError(f"{name} requires an unbundled library: {library}")
         run("/usr/bin/plutil", "-lint", bundle / "Contents/Info.plist")
-        run("/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", binaries / BACKEND)
-        run("/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", bundle)
+        run("/usr/bin/codesign", "--force", *flags, binaries / BACKEND)
+        run("/usr/bin/codesign", "--force", *flags, bundle)
         run("/usr/bin/codesign", "--verify", "--deep", "--strict", bundle)
+
+        if args.notary_profile:
+            notarize(bundle, args.notary_profile)
 
         previous = stage / "previous.app"
         if destination.exists():
