@@ -162,6 +162,8 @@ pub enum InboxEdit {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Task {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_attention: bool,
     #[serde(default)]
     pub parked: bool,
     #[serde(default)]

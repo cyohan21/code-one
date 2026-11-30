@@ -21,6 +21,7 @@ pub fn init(db: &Connection) -> rusqlite::Result<()> {
         id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
         state TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT '',
         model TEXT, submitted TEXT, created INTEGER NOT NULL DEFAULT (unixepoch()));
+        CREATE INDEX IF NOT EXISTS agent_run_waiting ON agent_run(task_id) WHERE state='awaiting_approval';
         CREATE UNIQUE INDEX IF NOT EXISTS agent_run_active ON agent_run(task_id) WHERE state='running';
         CREATE TABLE IF NOT EXISTS run_connection(id TEXT PRIMARY KEY REFERENCES agent_run(id) ON DELETE CASCADE,provider TEXT NOT NULL,host TEXT);
         CREATE TABLE IF NOT EXISTS run_principal(id TEXT PRIMARY KEY REFERENCES agent_run(id) ON DELETE CASCADE, scope TEXT);

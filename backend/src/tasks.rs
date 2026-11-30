@@ -371,14 +371,14 @@ impl Store {
                 }
                 tx.execute("INSERT INTO app_view(slot,selected,editor) VALUES(1,?1,?2) ON CONFLICT(slot) DO UPDATE SET selected=excluded.selected, editor=excluded.editor",params![selected,editor]).map_err(db_error)?;
                 if let Some(pane) = pane {
-                    tx.execute("INSERT INTO app_panel VALUES(1,?1,?2) ON CONFLICT(slot) DO UPDATE SET open=excluded.open,width=excluded.width",params![pane.open,pane.width.clamp(220,700)]).map_err(db_error)?;
+                    tx.execute("INSERT INTO app_panel VALUES(1,?1,?2) ON CONFLICT(slot) DO UPDATE SET open=excluded.open,width=excluded.width",params![pane.open,pane.width.max(220)]).map_err(db_error)?;
                 }
                 tx.commit().map_err(db_error)?;
                 Ok(Reply::Saved)
             }
             Command::List { archived } => {
                 let mut query = db
-                    .prepare("SELECT t.id,t.title,p.project,coalesce(i.pinned,0),coalesce(i.unread,0),EXISTS(SELECT 1 FROM new_draft d WHERE d.task=t.id) FROM task t LEFT JOIN task_project p ON p.task=t.id LEFT JOIN task_inbox i ON i.task=t.id WHERE t.archived=?1 ORDER BY coalesce(i.pinned,0) DESC,t.rowid DESC")
+                    .prepare("SELECT t.id,t.title,p.project,coalesce(i.pinned,0),coalesce(i.unread,0),EXISTS(SELECT 1 FROM new_draft d WHERE d.task=t.id),EXISTS(SELECT 1 FROM agent_run a WHERE a.task_id=t.id AND a.state='awaiting_approval') AS needs_attention FROM task t LEFT JOIN task_project p ON p.task=t.id LEFT JOIN task_inbox i ON i.task=t.id WHERE t.archived=?1 ORDER BY needs_attention DESC,coalesce(i.pinned,0) DESC,t.rowid DESC")
                     .map_err(db_error)?;
                 let rows = query
                     .query_map([archived], |row| {
@@ -389,6 +389,7 @@ impl Store {
                             pinned: row.get(3)?,
                             unread: row.get(4)?,
                             parked: row.get(5)?,
+                            needs_attention: row.get(6)?,
                         })
                     })
                     .map_err(db_error)?;
@@ -545,9 +546,9 @@ fn export_session(path: &Path, id: &str) -> Result<Reply, Failure> {
     ))
 }
 fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<Reply, Failure> {
-    let (title, draft, pinned, unread, parked) = db
-        .query_row("SELECT t.title,t.draft,coalesce(i.pinned,0),coalesce(i.unread,0),EXISTS(SELECT 1 FROM new_draft d WHERE d.task=t.id) FROM task t LEFT JOIN task_inbox i ON i.task=t.id WHERE t.id=?1", [id], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+    let (title, draft, pinned, unread, parked, needs_attention) = db
+        .query_row("SELECT t.title,t.draft,coalesce(i.pinned,0),coalesce(i.unread,0),EXISTS(SELECT 1 FROM new_draft d WHERE d.task=t.id),EXISTS(SELECT 1 FROM agent_run a WHERE a.task_id=t.id AND a.state='awaiting_approval') FROM task t LEFT JOIN task_inbox i ON i.task=t.id WHERE t.id=?1", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
         })
         .optional()
         .map_err(db_error)?
@@ -603,6 +604,7 @@ fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<
         latest_run,
         project: project.clone(),
         task: Task {
+            needs_attention,
             pinned,
             unread,
             parked,

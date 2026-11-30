@@ -52,6 +52,13 @@ pub(super) fn init(db: &Connection) -> rusqlite::Result<()> {
             false,
         ),
         (
+            "attention",
+            "UPDATE OF state ON agent_run WHEN (OLD.state='awaiting_approval') != (NEW.state='awaiting_approval')",
+            "NEW.task_id",
+            "permissions",
+            true,
+        ),
+        (
             "mode",
             "UPDATE OF mode ON task_tool_mode",
             "NEW.task",

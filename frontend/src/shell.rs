@@ -439,9 +439,16 @@ fn inbox(s: &Workspace) -> El {
     let offset = s.inbox_offset.min(count.saturating_sub(1) / 40 * 40);
     let mut group = None;
     for item in filtered.skip(offset).take(40) {
-        if group != Some(item.pinned) {
-            items = items.child(section(if item.pinned { "Pinned" } else { "Recent" }));
-            group = Some(item.pinned);
+        let heading = if item.needs_attention {
+            "Needs attention"
+        } else if item.pinned {
+            "Pinned"
+        } else {
+            "Recent"
+        };
+        if group != Some(heading) {
+            items = items.child(section(heading));
+            group = Some(heading);
         }
         let menu_id = item.id.clone();
         let id = item.id.clone();
@@ -479,7 +486,13 @@ fn inbox(s: &Workspace) -> El {
                             s.navigate(Some(id.clone()));
                         }),
                 )
-                .children(item.unread.then(|| {
+                .children(item.needs_attention.then(|| {
+                    el().size(6., 6.)
+                        .radius(3.)
+                        .fill(crate::appearance::color("state-fg-warning"))
+                        .label("Approval requested")
+                }))
+                .children((item.unread && !item.needs_attention).then(|| {
                     el().size(6., 6.)
                         .radius(3.)
                         .fill(c.icon_accent)
