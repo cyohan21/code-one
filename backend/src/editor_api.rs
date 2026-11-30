@@ -135,6 +135,10 @@ impl EditorApi {
             .unwrap_or_default()
             .try_into()
             .map_err(io::Error::other)?;
+        if op == "filterFiles" {
+            let (paths, limited) = workspace.filter_files(root, field(r, "query")?)?;
+            return Ok(json!({"paths":paths,"limited":limited}));
+        }
         let path = field(r, "path")?;
         match op {
             "inlineComplete" | "inlineCancel" => {
@@ -142,10 +146,6 @@ impl EditorApi {
                     workspace.tool_directory(root, path)?;
                 }
                 self.inline.complete(op, r)
-            }
-            "filterFiles" => {
-                let (paths, limited) = workspace.filter_files(root, field(r, "query")?)?;
-                Ok(json!({"paths":paths,"limited":limited}))
             }
             "list" => Ok(json!(workspace.list(root, path)?)),
             "newFolder" | "newFile" | "copyEntry" => {
