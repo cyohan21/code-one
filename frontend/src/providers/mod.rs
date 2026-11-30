@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 #[derive(Default)]
 pub struct Providers {
     connections: connections::Connections,
+    catalog_generation: u64,
     generation: u64,
     state: Value,
     loading: bool,
@@ -29,6 +30,7 @@ fn now() -> u64 {
 
 impl Providers {
     pub fn refresh(&mut self) -> Value {
+        self.catalog_generation = self.connections.generation();
         self.generation = self.generation.wrapping_add(1);
         self.confirm = None;
         self.state = Value::Null;
@@ -46,7 +48,10 @@ impl Providers {
         }
         self.loading = false;
         self.failed = false;
-        if !self.connections.busy() && value["catalog"].is_object() {
+        if self.catalog_generation == self.connections.generation()
+            && !self.connections.busy()
+            && value["catalog"].is_object()
+        {
             self.connections.apply(value["catalog"].clone());
         }
         self.state = value;

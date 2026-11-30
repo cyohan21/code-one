@@ -50,7 +50,12 @@ pub fn probe() -> Result<ProviderInfo, String> {
 fn catalog(rpc: &mut Rpc, account: &Value, cancel: &AtomicBool) -> Result<ProviderInfo, String> {
     let mut cursor = Value::Null;
     let mut models = Vec::new();
+    let mut pages = 0;
     loop {
+        pages += 1;
+        if pages > 32 {
+            return Err("Codex returned too many model pages.".into());
+        }
         let page = rpc
             .call(
                 "model/list",
