@@ -33,7 +33,10 @@ fn account(rpc: &mut Rpc, cancel: &AtomicBool) -> Result<Value, Error> {
     if account["type"] != "chatgpt" {
         return Err("Sign in to ChatGPT in your local Codex client to use this provider.".into());
     }
-    Ok(account.clone())
+    let mut identity = account.clone();
+    identity["userId"] = reply["userId"].clone();
+    identity["workspaceId"] = reply["workspaceRouting"]["chatgptAccountId"].clone();
+    Ok(identity)
 }
 
 /// Read-only probe of the existing login and its selectable provider models.
@@ -99,10 +102,13 @@ pub fn dashboard() -> Result<(ProviderInfo, Result<Usage, String>), String> {
     let mut rpc = Rpc::connect(&cancel).map_err(message)?;
     let before = account(&mut rpc, &cancel).map_err(message)?;
     let info = catalog(&mut rpc, &before, &cancel)?;
-    let usage = usage::read(&mut rpc, &before, &cancel);
+    let usage = usage::read(&mut rpc, &before, &cancel, true);
     let after = account(&mut rpc, &cancel).map_err(message)?;
     if before != after {
         return Err("The local Codex account changed. Refresh Usage.".into());
     }
     Ok((info, usage))
 }
+
+mod reset;
+pub(crate) use reset::{change, controls};

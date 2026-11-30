@@ -8,6 +8,8 @@ pub struct Providers {
     state: Value,
     loading: bool,
     failed: bool,
+    confirm: Option<String>,
+    next_monitor: u64,
 }
 
 fn now() -> u64 {
@@ -26,6 +28,7 @@ fn now() -> u64 {
 impl Providers {
     pub fn refresh(&mut self) -> Value {
         self.generation = self.generation.wrapping_add(1);
+        self.confirm = None;
         self.state = Value::Null;
         self.loading = true;
         self.failed = false;
@@ -38,12 +41,36 @@ impl Providers {
         self.loading = false;
         self.failed = false;
         self.state = value;
+        self.next_monitor = now().saturating_add(60);
     }
     pub fn failed(&mut self) {
         self.generation = self.generation.wrapping_add(1);
+        self.confirm = None;
         self.state = Value::Null;
         self.loading = false;
         self.failed = true;
+    }
+    fn action(&mut self, mut request: Value) -> Option<Value> {
+        if !self.fresh() || self.loading {
+            return None;
+        }
+        request["ticket"] = self.state["controls"]["ticket"].as_str()?.into();
+        request["generation"] = self.refresh()["generation"].clone();
+        Some(request)
+    }
+    /// The application may call this from its normal wake/poll cycle.
+    /// An expired view can only trigger a fresh read, never a redemption.
+    pub fn monitor_if_due(&mut self) -> Option<Value> {
+        if self.loading || self.state["controls"]["enabled"] != true || now() < self.next_monitor {
+            return None;
+        }
+        if !self.fresh() {
+            return Some(self.refresh());
+        }
+        if self.confirm.is_some() {
+            return None;
+        }
+        self.action(json!({"action":"monitor"}))
     }
     fn fresh(&self) -> bool {
         self.state["checkedAt"]
@@ -127,6 +154,9 @@ impl Providers {
                 );
             }),
         );
+        if self.fresh() && self.state["controls"]["ticket"].is_string() {
+            body = body.child(self.reset_controls());
+        }
         body = body.child(heading("Providers"));
         let model_count = self.state["models"].as_array().map_or(0, Vec::len);
         let status = if self.state["connected"] == true && self.fresh() {
@@ -145,6 +175,78 @@ impl Providers {
             .fill(p.bg)
             .scroll(ScrollSpec::default())
             .child(body)
+    }
+    fn reset_controls(&self) -> El {
+        let enabled = self.state["controls"]["enabled"] == true;
+        let title = if enabled {
+            "Automatic resets · On"
+        } else {
+            "Automatic resets · Off"
+        };
+        let mut group = col().w_full().gap(8.).child(heading("Usage resets"));
+        if let Some(message) = self.state["notice"].as_str() {
+            group = group.child(label(message));
+        }
+        group=group.child(label("Use one available credit when a Codex limit falls below 5% while Code: One is open."))
+            .child(button(title,"toggle-auto-reset").on_press(move |s:&mut Workspace|{
+                if let Some(request)=s.providers.action(json!({"action":"auto","enabled":!enabled})){s.providers_request(request);}
+            }));
+        for (index, credit) in self.state["controls"]["credits"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let Some(id) = credit["id"].as_str() else {
+                continue;
+            };
+            let name = credit["title"].as_str().unwrap_or("Usage reset");
+            let status = credit["status"].as_str().unwrap_or("unavailable");
+            let mut item = row()
+                .w_full()
+                .center_y()
+                .gap(8.)
+                .child(heading(name).grow(1.));
+            if status != "available" || credit["expiresAt"].as_u64().is_some_and(|t| t <= now()) {
+                item = item.child(label(if status == "available" {
+                    "expired"
+                } else {
+                    status
+                }));
+            } else if self.confirm.as_deref() == Some(id) {
+                let id = id.to_owned();
+                item = item
+                    .child(label("Spend this credit?"))
+                    .child(
+                        button("Cancel", &format!("cancel-reset-{index}"))
+                            .on_press(|s: &mut Workspace| s.providers.confirm = None),
+                    )
+                    .child(
+                        button("Use credit", &format!("confirm-reset-{index}")).on_press(
+                            move |s: &mut Workspace| {
+                                if s.providers.confirm.as_deref() == Some(id.as_str())
+                                    && let Some(request) = s.providers.action(
+                                        json!({"action":"redeem","credit":id,"confirmed":true}),
+                                    )
+                                {
+                                    s.providers_request(request);
+                                }
+                            },
+                        ),
+                    );
+            } else {
+                let id = id.to_owned();
+                item = item.child(button("Use reset", &format!("use-reset-{index}")).on_press(
+                    move |s: &mut Workspace| {
+                        if s.providers.fresh() {
+                            s.providers.confirm = Some(id.clone());
+                        }
+                    },
+                ));
+            }
+            group = group.child(item);
+        }
+        group
     }
 }
 fn label(value: &str) -> El {
