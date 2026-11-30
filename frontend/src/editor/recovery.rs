@@ -233,7 +233,9 @@ impl Editor {
         }
     }
     pub(super) fn request_action(&mut self, path: &str, kind: Action) {
-        if let Some(b) = self.files.get_mut(path) {
+        if let Some(b) = self.files.get_mut(path)
+            && b.image.is_none()
+        {
             b.finish_burst();
             b.draft.action = Some(kind);
         }

@@ -82,7 +82,9 @@ pub(super) fn view(e: &Editor, main: El) -> El {
         .h_full()
         .border_sides([0., 0., 0., 1.], tone("border-border-base"))
         .child(heading);
-    if let Some(buf) = e.files.get(path) {
+    if let Some(image) = e.files.get(path).and_then(|b| b.image.as_ref()) {
+        side = side.child(image.view(path, true));
+    } else if let Some(buf) = e.files.get(path) {
         let edit = path.clone();
         let change = edit.clone();
         let blur = edit.clone();

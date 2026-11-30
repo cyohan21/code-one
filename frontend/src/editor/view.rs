@@ -371,6 +371,9 @@ fn folder(e: &Editor, mut out: El, dir: &str, depth: usize) -> El {
 }
 
 fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
+    if let Some(image) = &b.image {
+        return pane.child(image.view(path, false));
+    }
     let a = path.to_owned();
     let t = a.clone();
     let mut bar = row()

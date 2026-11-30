@@ -79,6 +79,18 @@ impl Editor {
             return None;
         }
         let active = &self.active;
+        // Hidden image tabs retain their place and reload from their grant when selected.
+        let side = self.explorer.side.as_ref();
+        self.files.retain(|path, b| {
+            if b.image.is_some() && Some(path) != active.as_ref() && Some(path) != side {
+                self.session.lazy.insert(
+                    path.clone(),
+                    json!({"path":path,"preview":true,"scroll":[0,0],"caret":0,"anchor":0}),
+                );
+                return false;
+            }
+            true
+        });
         let current=self.files.iter().map(|(path,b)|json!({"path":path,"scroll":b.viewport.scroll.get(),"caret":b.edit.focus,"anchor":b.edit.anchor,"preview":b.preview}));
         let mut files = self
             .session

@@ -6,6 +6,7 @@ mod exit;
 mod explorer;
 mod find;
 mod history;
+mod image;
 mod inline;
 mod notebook;
 mod notebook_completion;
@@ -55,7 +56,10 @@ pub struct Editor {
 
 impl Editor {
     pub(super) fn context_text(&self, path: &str) -> Option<&str> {
-        self.files.get(path).map(|buf| buf.edit.text.as_str())
+        self.files
+            .get(path)
+            .filter(|b| b.image.is_none())
+            .map(|buf| buf.edit.text.as_str())
     }
 
     pub fn grant(&self) -> Option<(&str, usize)> {
@@ -172,6 +176,23 @@ impl Editor {
                 }
             }
             "read" => {
+                if value["image"].is_string() {
+                    match image::Preview::open(self, value) {
+                        Ok(image) => {
+                            let mut b = Buffer::open(path, "", "");
+                            b.preview = true;
+                            b.image = Some(image);
+                            self.files.insert(path.into(), b);
+                            self.recall_file(path);
+                            if self.last_read == ticket {
+                                self.active = Some(path.into());
+                                self.status.clear();
+                            }
+                        }
+                        Err(err) => self.status = err.into(),
+                    }
+                    return;
+                }
                 if let (Some(text), Some(rev)) =
                     (value["text"].as_str(), value["revision"].as_str())
                 {
