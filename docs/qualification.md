@@ -55,3 +55,11 @@ The Debian and Wine extractions each included all 21 optimized preview resources
 | Dictation, notifications and pairing | On a supported OS, verify permission grant/denial/revocation and delivery to the intended device. |
 | Localization and accessibility | Native macOS Accessibility confirmed named controls, forward and reverse keyboard traversal, draft retention and the folder picker. Spoken feedback, editing with a screen reader and localization still need coverage. [Native accessibility results](native-accessibility-qualification.md) |
 | Signed updates | Install a signed package, preserve a recoverable profile, apply a verified update and exercise rollback. |
+
+## Session workflow package at `b0b6f3b`
+
+The macOS bundle opened through LaunchServices and passed strict ad-hoc signature verification. Its backend served the packaged browser UI. Chromium 158, Firefox 150.0.2 and WebKit 26.4 each exercised conversation Find, paged Fork and retained drafts. In Editor layout, keyboard Find searched the file or the chat according to focus. Paired light and dark screenshots matched the reference shell, conversation and Editor measurements.
+
+The preceding macOS bundle imported 132 service records and two desktop records from fresh SQLite copies. A repeat imported zero. The updated app reopened the inbox and archived an item. Restoring the cold backup reproduced its exact bytes and the preceding bundle reopened the original inbox.
+
+Both portable packages contained the matching web resources. Debian and Wine ran Find, forked an image-bearing prompt and archived just the fork. On Debian, assistive technology exposed distinct session and Archive buttons, and pressing Enter on Archive worked. The Linux tarball SHA-256 is `cb934c988703264a0308b22b7d01f76df76e040760d02b92b179cc4c7b938800`. The Windows ZIP SHA-256 is `d5cfc4b8f4875bc1bb6d30fbc69a61d7de339653a241ffcf583fb4ac1bd2253d`. RustSec reported zero known vulnerabilities and five unmaintained dependencies.

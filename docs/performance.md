@@ -62,3 +62,7 @@ Across 30 alternating measured launches of the two packaged native apps, input-r
 On the same matched idle workload described above, the reference backend and frontend used 720.7 and 187.7 MiB. The rebuilt processes used 19.0 and 102.8 MiB. The combined totals were 908.4 and 121.8 MiB. The 15-second sample recorded 259 combined interrupt wakeups for the reference and 74 for the rebuild, with zero and one package-idle wakeups respectively.
 
 The package at `1dbeb46`, which includes image attachments and configurable shortcuts, measured 150.069 ms reference versus 131.912 ms rebuilt input-ready p95 over 30 matched launches (12.1% lower). First frame p95 was 100.902 versus 84.055 ms (16.7% lower). The packaged WebAssembly was 14,230,162 bytes or 5,526,883 bytes with gzip. The 20% warm-start target remains open.
+
+## Session workflow package at `b0b6f3b`
+
+Across 30 alternating warm launches per app on the shared Mac, input-ready p95 was 204.627 ms for the reference and 153.185 ms for Code: One (25.1% lower). The respective medians were 146.73 and 128.38 ms. First presented frame p95 was 154.405 and 100.629 ms. The 20% input-ready target was reached in this sample. Both binaries ran slower than in the previous measurements, and the spread across runs still calls for a quiet-machine repeat. The trace measures application readiness; physical input-to-display latency remains open.
