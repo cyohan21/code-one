@@ -27,6 +27,9 @@ fn name(id: &str) -> &str {
     }
 }
 impl Connections {
+    pub(super) fn generation(&self) -> u64 {
+        self.generation
+    }
     pub(super) fn busy(&self) -> bool {
         self.busy
     }
@@ -35,6 +38,7 @@ impl Connections {
         self.received = now();
     }
     pub(super) fn failure(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
         self.catalog = Value::Null;
         self.busy = false;
         self.key.replace_text("");
