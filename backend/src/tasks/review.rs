@@ -11,10 +11,37 @@ impl Store {
         let action = r["action"].as_str().unwrap_or_default();
         let snapshot = || {
             let db = self.0.lock().map_err(|_| invalid("Storage unavailable"))?;
-            self.5
-                .snapshot(&db, task)
-                .map(Reply::Permissions)
-                .map_err(|e| invalid(&e))
+            let mut state = self.5.snapshot(&db, task).map_err(|e| invalid(&e))?;
+            if let Some(reviews) = state["reviews"].as_array_mut() {
+                for row in reviews.iter_mut().filter(|r| r["state"] == "pending") {
+                    let connection: Option<(String,Option<String>,Option<String>)> = db.query_row(
+                        "SELECT c.provider,a.model,c.host FROM tool_review r JOIN agent_run a ON a.id=r.run JOIN run_connection c ON c.id=r.run
+                         WHERE r.id=?1 AND r.task=?2 AND a.task_id=r.task",params![row["id"].as_str(),task],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(db_error)?;
+                    if let Some((provider, model, host)) = connection {
+                        let provider = match provider.as_str() {
+                            "codex" => "Codex",
+                            "ollama" => "Ollama",
+                            "anthropic" => "Anthropic",
+                            "google" => "Google",
+                            "xai" => "xAI",
+                            "openai-api" => "OpenAI API",
+                            other => other,
+                        };
+                        let mut label = format!(
+                            "{provider} · {}",
+                            model.as_deref().unwrap_or("default model")
+                        );
+                        if provider == "Ollama"
+                            && let Some(host) = host
+                        {
+                            label.push_str(" · ");
+                            label.push_str(&host);
+                        }
+                        row["destination"] = Value::String(label);
+                    }
+                }
+            }
+            Ok(Reply::Permissions(state))
         };
         match action {
             "tools.list" => return snapshot(),

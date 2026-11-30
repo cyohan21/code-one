@@ -129,14 +129,38 @@ pub fn stream_selected(
     cancel: &std::sync::atomic::AtomicBool,
     collect: impl FnMut(&str),
 ) -> Result<(), ChatError> {
+    stream_bound(provider, model, host, prompt, cancel, |_| Ok(()), collect)
+}
+
+/// The callback receives only an opaque, process-local account fingerprint. It runs
+/// on the same connection that submits the prompt. Returning an error stops delivery.
+pub fn stream_bound(
+    provider: &str,
+    model: Option<&str>,
+    host: Option<&str>,
+    prompt: &str,
+    cancel: &AtomicBool,
+    bind: impl FnOnce(Option<String>) -> Result<(), String>,
+    collect: impl FnMut(&str),
+) -> Result<(), ChatError> {
     if provider == "codex" {
-        return stream(prompt, model, cancel, collect);
+        return chat::stream_bound(prompt, model, cancel, bind, collect);
     }
     let model = model.ok_or_else(|| ChatError::Unavailable("Select a model".into()))?;
-    if provider == "ollama" {
-        let host = host.ok_or_else(|| ChatError::Unavailable("Select an Ollama server".into()))?;
-        direct::stream_at(host, provider, prompt, model, cancel, collect)
-    } else {
-        direct::stream(provider, prompt, model, cancel, collect)
+    if provider == "ollama" && host.is_none() {
+        return Err(ChatError::Unavailable("Select an Ollama server".into()));
     }
+    direct::stream_bound(host, provider, prompt, model, cancel, bind, collect)
+}
+
+fn scope(fields: &[&str]) -> String {
+    use sha2::{Digest, Sha256};
+    static SALT: std::sync::OnceLock<uuid::Uuid> = std::sync::OnceLock::new();
+    let mut digest = Sha256::new();
+    digest.update(SALT.get_or_init(uuid::Uuid::new_v4).as_bytes());
+    for value in fields {
+        digest.update((value.len() as u64).to_be_bytes());
+        digest.update(value.as_bytes());
+    }
+    format!("{:x}", digest.finalize())
 }

@@ -64,6 +64,7 @@ impl SampleThread {
     fn start(model: Option<&str>, cancel: &AtomicBool) -> Result<Self, Error> {
         let mut rpc = Rpc::connect(cancel)?;
         account(&mut rpc, cancel)?;
+
         let scratch = Scratch::new()?;
         let params = json!({
             "ephemeral":false, "sandbox":"read-only", "environments":[],
@@ -125,8 +126,23 @@ impl SampleThread {
         }
     }
 
-    fn sample(&mut self, prompt: &str, cancel: &AtomicBool) -> Result<String, Error> {
+    fn sample(
+        &mut self,
+        prompt: &str,
+        cancel: &AtomicBool,
+        bind: impl FnOnce(Option<String>) -> Result<(), String>,
+    ) -> Result<String, Error> {
         let turn = self.seed(cancel)?;
+        let owner = account(&mut self.rpc, cancel)?;
+        let user = owner["userId"]
+            .as_str()
+            .or(owner["email"].as_str())
+            .filter(|s| !s.is_empty());
+        let workspace = owner["workspaceId"].as_str().filter(|s| !s.is_empty());
+        let scope = user
+            .zip(workspace)
+            .map(|(u, w)| super::scope(&["codex", u, w]));
+        bind(scope).map_err(Error::Failed)?;
         let id = self.rpc.start("thread/sample",json!({
             "threadId":self.id,"expectedTurnId":turn,"prompt":prompt,"disableMcp":true,"interruptOnCancel":true
         }))?;
@@ -171,6 +187,16 @@ pub fn stream(
     prompt: &str,
     model: Option<&str>,
     cancel: &AtomicBool,
+    on_text: impl FnMut(&str),
+) -> Result<(), ChatError> {
+    stream_bound(prompt, model, cancel, |_| Ok(()), on_text)
+}
+
+pub(super) fn stream_bound(
+    prompt: &str,
+    model: Option<&str>,
+    cancel: &AtomicBool,
+    bind: impl FnOnce(Option<String>) -> Result<(), String>,
     mut on_text: impl FnMut(&str),
 ) -> Result<(), ChatError> {
     if prompt.trim().is_empty() || prompt.len() > 512 * 1024 {
@@ -182,7 +208,7 @@ pub fn stream(
         return Err(ChatError::Cancelled);
     }
     let mut thread = SampleThread::start(model, cancel)?;
-    let reply = thread.sample(prompt, cancel)?;
+    let reply = thread.sample(prompt, cancel, bind)?;
     if cancel.load(Ordering::Acquire) {
         return Err(ChatError::Cancelled);
     }
