@@ -137,7 +137,11 @@ impl Providers {
             let models = c.models(row);
             menu = menu.child(heading(name(id)));
             if models.is_empty() {
-                menu = menu.child(button("Unavailable", &format!("disabled-{id}")).disabled(true));
+                menu = menu.child(
+                    button("Unavailable", &format!("disabled-{id}"))
+                        .disabled(true)
+                        .opacity(0.48),
+                );
             }
             for model in models {
                 let Some(model_id) = model["id"].as_str() else {
@@ -203,7 +207,11 @@ impl Providers {
             let verified = row["models"].is_array()
                 && now().saturating_sub(c.received) < row["validFor"].as_u64().unwrap_or(0);
             let status = if verified {
-                format!("Verified · {} models", models.len())
+                format!(
+                    "Verified · {} {}",
+                    models.len(),
+                    if models.len() == 1 { "model" } else { "models" }
+                )
             } else {
                 format!("{auth} · Unverified")
             };
@@ -228,6 +236,11 @@ impl Providers {
             let mut actions = row_el().child(
                 button("Verify connection", &format!("check-{id}"))
                     .disabled(c.busy || auth == "Missing key")
+                    .opacity(if c.busy || auth == "Missing key" {
+                        0.48
+                    } else {
+                        1.
+                    })
                     .on_press(move |s: &mut Workspace| send(s, check.clone())),
             );
             if id != "codex" {

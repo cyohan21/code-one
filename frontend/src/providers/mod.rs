@@ -59,6 +59,7 @@ impl Providers {
         self.state = Value::Null;
         self.loading = false;
         self.failed = true;
+        self.next_monitor = now().saturating_add(60);
     }
     fn action(&mut self, mut request: Value) -> Option<Value> {
         if !self.fresh() || self.loading {
@@ -71,7 +72,7 @@ impl Providers {
     /// The application may call this from its normal wake/poll cycle.
     /// An expired view can only trigger a fresh read, never a redemption.
     pub fn monitor_if_due(&mut self) -> Option<Value> {
-        if self.loading || self.state["controls"]["enabled"] != true || now() < self.next_monitor {
+        if self.generation == 0 || self.loading || now() < self.next_monitor {
             return None;
         }
         if !self.fresh() {
@@ -80,7 +81,11 @@ impl Providers {
         if self.confirm.is_some() {
             return None;
         }
-        self.action(json!({"action":"monitor"}))
+        if self.state["controls"]["enabled"] == true {
+            self.action(json!({"action":"monitor"}))
+        } else {
+            Some(self.refresh())
+        }
     }
     fn fresh(&self) -> bool {
         self.state["checkedAt"]
@@ -200,19 +205,42 @@ impl Providers {
     }
     fn reset_controls(&self) -> El {
         let enabled = self.state["controls"]["enabled"] == true;
-        let title = if enabled {
-            "Automatic resets · On"
-        } else {
-            "Automatic resets · Off"
-        };
+        let p = tok::theme(true);
+        let mut switch = row()
+            .key("toggle-auto-reset")
+            .role("switch")
+            .label("Allow automatic usage resets")
+            .checked(enabled)
+            .focusable(true)
+            .w(38.)
+            .h(22.)
+            .px(3.)
+            .center_y()
+            .radius(11.)
+            .fill(if enabled {
+                rune::oklch(0.74, 0.13, 157.)
+            } else {
+                p.indicator
+            });
+        if enabled {
+            switch = switch.child(el().grow(1.));
+        }
+        switch = switch
+            .child(el().w(16.).h(16.).radius(8.).fill(p.knob))
+            .on_press(move |s: &mut Workspace| {
+                if let Some(request) = s
+                    .providers
+                    .action(json!({"action":"auto","enabled":!enabled}))
+                {
+                    s.providers_request(request);
+                }
+            });
         let mut group = col().w_full().gap(8.).child(heading("Usage resets"));
         if let Some(message) = self.state["notice"].as_str() {
             group = group.child(label(message));
         }
-        group=group.child(label("Use one available credit when a Codex limit falls below 5% while Code: One is open."))
-            .child(button(title,"toggle-auto-reset").on_press(move |s:&mut Workspace|{
-                if let Some(request)=s.providers.action(json!({"action":"auto","enabled":!enabled})){s.providers_request(request);}
-            }));
+        group=group.child(row().w_full().center_y().gap(12.).child(col().grow(1.).gap(4.)
+            .child(heading("Automatic resets")).child(label("Use one credit when a Codex limit falls below 5% while Code: One is open."))).child(switch));
         for (index, credit) in self.state["controls"]["credits"]
             .as_array()
             .into_iter()
@@ -224,11 +252,17 @@ impl Providers {
             };
             let name = credit["title"].as_str().unwrap_or("Usage reset");
             let status = credit["status"].as_str().unwrap_or("unavailable");
-            let mut item = row()
-                .w_full()
-                .center_y()
-                .gap(8.)
-                .child(heading(name).grow(1.));
+            let mut details = col().grow(1.).gap(3.).child(heading(name));
+            if let Some(at) = credit["expiresAt"].as_u64().filter(|t| *t > now()) {
+                let hours = (at - now()).div_ceil(3600);
+                let expiry = if hours > 48 {
+                    format!("Expires in {} days", hours.div_ceil(24))
+                } else {
+                    format!("Expires in {hours}h")
+                };
+                details = details.child(label(&expiry));
+            }
+            let mut item = row().w_full().center_y().gap(8.).child(details);
             if status != "available" || credit["expiresAt"].as_u64().is_some_and(|t| t <= now()) {
                 item = item.child(label(if status == "available" {
                     "expired"

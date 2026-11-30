@@ -32,6 +32,9 @@ pub fn dispatch(request: Value) -> Result<Value, String> {
             Ok(json!({"generation":generation,"action":"open_usage"}))
         }
         Some("refresh" | "redeem" | "auto" | "monitor") => {
+            if request["action"] == "refresh" {
+                provider::connections::restore_choice();
+            }
             let notice = if request["action"] == "refresh" {
                 None
             } else {

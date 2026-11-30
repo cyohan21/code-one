@@ -13,11 +13,11 @@ use std::{
     time::Duration,
 };
 
-fn agent() -> ureq::Agent {
+fn agent(timeout_secs: u64) -> ureq::Agent {
     ureq::Agent::config_builder()
         .max_redirects(0)
         .timeout_connect(Some(Duration::from_secs(5)))
-        .timeout_global(Some(Duration::from_secs(180)))
+        .timeout_global(Some(Duration::from_secs(timeout_secs)))
         .build()
         .into()
 }
@@ -83,7 +83,7 @@ fn text_model(id: &str, name: &str, row: &Value) -> bool {
 pub fn models(id: &str) -> Result<Vec<ModelInfo>, String> {
     let host = connection::host(id)?;
     let key = connection::key(id, &host)?;
-    let agent = agent();
+    let agent = agent(12);
     let path = match id {
         "ollama" => "/api/tags",
         "google" => "/v1beta/models",
@@ -252,7 +252,7 @@ pub fn stream_at(
         .name("provider-text-response".into())
         .spawn(move || {
             let result = (|| {
-                let mut request = agent().post(format!("{host}{path}"));
+                let mut request = agent(180).post(format!("{host}{path}"));
                 for (k, v) in headers(&id, key.as_deref()) {
                     request = request.header(k, v);
                 }

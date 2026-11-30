@@ -127,3 +127,41 @@ pub(crate) fn action(request: &Value) -> Result<Value, String> {
     }
     snapshot()
 }
+
+/// Restore a user's chosen provider after restarting Code One or catalog expiry.
+/// Never poll a new origin merely because the Ollama address changed.
+pub(crate) fn restore_choice() {
+    let Ok(selection) = direct::choice() else {
+        return;
+    };
+    let Some(id) = selection["provider"].as_str().filter(|id| *id != "codex") else {
+        return;
+    };
+    let Ok(rows) = rows() else {
+        return;
+    };
+    let Some(row) = rows
+        .iter()
+        .find(|r| r["id"] == id && r["host"] == selection["host"])
+    else {
+        return;
+    };
+    if row["models"].is_array() || row["auth"] == "Missing key" {
+        return;
+    }
+    static LAST: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    let key = format!("{id}:{}", row["host"]);
+    {
+        let Ok(mut checks) = LAST.get_or_init(Mutex::default).lock() else {
+            return;
+        };
+        if checks
+            .get(&key)
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(60))
+        {
+            return;
+        }
+        checks.insert(key, Instant::now());
+    }
+    let _ = action(&json!({"action":"check","provider":id}));
+}
