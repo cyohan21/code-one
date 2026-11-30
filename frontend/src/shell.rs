@@ -1,5 +1,5 @@
 use super::Workspace;
-use code_one_protocol::tasks::Command;
+
 use rune::{Cx, El, ScrollSpec, col, el, row, text, text_input, tok};
 
 fn button(label: &str, key: &str) -> El {
@@ -34,23 +34,22 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 .color(p.text)
                 .grow(1.),
         )
-        .child(
-            button(switch, "layout")
-                .on_press(|s: &mut Workspace| s.editor_layout = !s.editor_layout),
-        );
+        .child(button(switch, "layout").on_press(|s: &mut Workspace| {
+            s.editor_layout = !s.editor_layout;
+            s.remember();
+        }));
     let mut inbox = col()
         .w(216.)
         .h_full()
         .padding(10.)
         .gap(7.)
         .fill(p.card)
-        .child(button("New task", "new").on_press(Workspace::new_task));
+        .child(button("New task", "new").on_press(|s: &mut Workspace| s.navigate(None)));
     for item in &s.tasks {
         let id = item.id.clone();
         inbox = inbox.child(button(&item.title, &format!("task-{}", item.id)).on_press(
             move |s: &mut Workspace| {
-                s.save_draft();
-                s.request(Command::Open { id: id.clone() });
+                s.navigate(Some(id.clone()));
             },
         ));
     }

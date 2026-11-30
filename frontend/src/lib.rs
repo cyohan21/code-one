@@ -29,6 +29,7 @@ pub struct Workspace {
     queue: VecDeque<Command>,
     busy: bool,
     connected: bool,
+    navigation: Option<Option<String>>,
 }
 impl Workspace {
     fn request(&mut self, cmd: Command) {
@@ -85,10 +86,36 @@ impl Workspace {
             text: self.composer.text.clone(),
         });
     }
-    fn new_task(&mut self) {
-        self.save_draft();
-        self.current = None;
-        self.composer.clear();
+    fn remember(&mut self) {
+        self.request(Command::Remember {
+            selected: self.current.as_ref().map(|c| c.task.id.clone()),
+            editor: self.editor_layout,
+        });
+    }
+    fn navigate(&mut self, target: Option<String>) {
+        self.navigation = Some(target);
+        self.finish_navigation();
+    }
+    fn finish_navigation(&mut self) {
+        if self.busy || self.navigation.is_none() {
+            return;
+        }
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|task| task.draft != self.composer.text)
+        {
+            self.save_draft();
+            return;
+        }
+        match self.navigation.take().flatten() {
+            Some(id) => self.request(Command::Open { id }),
+            None => {
+                self.current = None;
+                self.composer.clear();
+                self.remember();
+            }
+        }
     }
     fn handle(&mut self, msg: Event) {
         match msg {
@@ -96,12 +123,19 @@ impl Workspace {
                 self.connected = true;
                 self.status.clear();
                 self.request(Command::List { archived: false });
+                self.request(Command::Restore);
             }
             Event::Connected(Err(e)) => self.status = e,
             Event::Reply(cmd, reply) => {
                 self.busy = false;
                 match reply {
                     Ok(Reply::Tasks(list)) => self.tasks = list,
+                    Ok(Reply::View { selected, editor }) => {
+                        self.editor_layout = editor;
+                        if let Some(id) = selected {
+                            self.request(Command::Open { id });
+                        }
+                    }
                     Ok(Reply::Conversation(conversation)) => {
                         if matches!(cmd.as_ref(), Command::Create { .. })
                             && !self.tasks.iter().any(|t| t.id == conversation.task.id)
@@ -110,6 +144,7 @@ impl Workspace {
                         }
                         self.composer = TextEdit::new(&conversation.draft);
                         self.current = Some(conversation);
+                        self.remember();
                     }
                     Ok(Reply::Saved) => {
                         if let Command::Draft { id, text, .. } = *cmd
@@ -119,9 +154,13 @@ impl Workspace {
                             task.draft = text;
                         }
                     }
-                    Err(e) => self.status = e,
+                    Err(e) => {
+                        self.status = e;
+                        self.navigation = None;
+                    }
                 }
                 self.dispatch();
+                self.finish_navigation();
             }
         }
     }

@@ -26,6 +26,7 @@ impl Store {
         db.execute_batch("PRAGMA foreign_keys=ON;
             CREATE TABLE IF NOT EXISTS task(id TEXT PRIMARY KEY,title TEXT NOT NULL,draft TEXT NOT NULL DEFAULT '',archived INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS message(sequence INTEGER PRIMARY KEY,task_id TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,role TEXT NOT NULL,body TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS app_view(slot INTEGER PRIMARY KEY CHECK(slot=1), selected TEXT REFERENCES task(id) ON DELETE SET NULL,editor INTEGER NOT NULL);
             CREATE INDEX IF NOT EXISTS message_task ON message(task_id,sequence);")?;
         Ok(Self(Arc::new(Mutex::new(db))))
     }
@@ -38,6 +39,22 @@ impl Store {
             )
         })?;
         match command {
+            Command::Restore => {
+                let (selected, editor) = db
+                    .query_row(
+                        "SELECT selected,editor FROM app_view WHERE slot=1",
+                        [],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()
+                    .map_err(db_error)?
+                    .unwrap_or_default();
+                Ok(Reply::View { selected, editor })
+            }
+            Command::Remember { selected, editor } => {
+                db.execute("INSERT INTO app_view(slot,selected,editor) VALUES(1,?1,?2) ON CONFLICT(slot) DO UPDATE SET selected=excluded.selected, editor=excluded.editor",params![selected,editor]).map_err(db_error)?;
+                Ok(Reply::Saved)
+            }
             Command::List { archived } => {
                 let mut query = db
                     .prepare("SELECT id,title FROM task WHERE archived=?1 ORDER BY rowid DESC")

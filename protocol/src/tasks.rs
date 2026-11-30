@@ -5,6 +5,11 @@ pub const COMMAND: &str = "/api/command";
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Command {
+    Restore,
+    Remember {
+        selected: Option<String>,
+        editor: bool,
+    },
     List {
         archived: bool,
     },
@@ -42,6 +47,10 @@ pub struct Conversation {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Reply {
+    View {
+        selected: Option<String>,
+        editor: bool,
+    },
     Tasks(Vec<Task>),
     Conversation(Conversation),
     Saved,
