@@ -71,6 +71,15 @@ pub(crate) fn quick_open(s: &mut Workspace, tx: &mut rune::Tx) {
     tx.focus_when_shown("explorer-filter", true);
 }
 impl Editor {
+    pub(super) fn primary_source_visible(&self) -> bool {
+        self.explorer.comparison.is_none()
+            && self
+                .active
+                .as_ref()
+                .and_then(|path| self.files.get(path))
+                .is_some_and(|b| !b.preview && b.image.is_none() && b.review.is_none())
+    }
+
     pub(super) fn context_text(&self, path: &str) -> Option<&str> {
         self.files
             .get(path)
