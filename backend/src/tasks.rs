@@ -127,6 +127,7 @@ impl Store {
                         Ok(Task {
                             id: r.get(0)?,
                             title: r.get(1)?,
+                            project: None,
                         })
                     })
                     .map_err(db_error)?
@@ -247,13 +248,14 @@ impl Store {
             }
             Command::List { archived } => {
                 let mut query = db
-                    .prepare("SELECT id,title FROM task WHERE archived=?1 ORDER BY rowid DESC")
+                    .prepare("SELECT t.id,t.title,p.project FROM task t LEFT JOIN task_project p ON p.task=t.id WHERE t.archived=?1 ORDER BY t.rowid DESC")
                     .map_err(db_error)?;
                 let rows = query
                     .query_map([archived], |row| {
                         Ok(Task {
                             id: row.get(0)?,
                             title: row.get(1)?,
+                            project: row.get(2)?,
                         })
                     })
                     .map_err(db_error)?;
@@ -399,8 +401,9 @@ fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<
     let project = code_one_backend::projects::bound_project(db, id).map_err(|e| invalid(&e))?;
     Ok(Reply::Conversation(Conversation {
         latest_run,
-        project,
+        project: project.clone(),
         task: Task {
+            project,
             id: id.to_owned(),
             title,
         },

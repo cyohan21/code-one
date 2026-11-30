@@ -73,12 +73,11 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             .on_press(|s: &mut Workspace| s.agent_panel = !s.agent_panel),
         );
     }
-    if let Some(project) = s.projects.selected_name() {
-        bar = bar.child(
-            button(project, "project-selection")
-                .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::Projects)),
-        );
-    }
+    let project = s.projects.selected_name().unwrap_or("All sessions");
+    bar = bar.child(
+        button(project, "project-selection")
+            .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::Projects)),
+    );
     if let Some(task) = &s.current {
         let id = task.task.id.clone();
         bar = bar.child(
@@ -123,10 +122,14 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         .gap(4.)
         .scroll(ScrollSpec::default())
         .grow(1.);
-    let offset = s
-        .inbox_offset
-        .min(s.tasks.len().saturating_sub(1) / 40 * 40);
-    for item in s.tasks.iter().skip(offset).take(40) {
+    let selected = s.projects.selected();
+    let filtered = s
+        .tasks
+        .iter()
+        .filter(|task| selected.is_none() || task.project == selected);
+    let count = filtered.clone().count();
+    let offset = s.inbox_offset.min(count.saturating_sub(1) / 40 * 40);
+    for item in filtered.skip(offset).take(40) {
         let id = item.id.clone();
         let archive = id.clone();
         items = items.child(
@@ -158,7 +161,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 .on_press(move |s: &mut Workspace| s.inbox_offset = offset.saturating_sub(40)),
         );
     }
-    if offset + 40 < s.tasks.len() {
+    if offset + 40 < count {
         inbox = inbox.child(
             button("Older sessions", "older-sessions")
                 .on_press(move |s: &mut Workspace| s.inbox_offset = offset + 40),

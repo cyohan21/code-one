@@ -228,7 +228,15 @@ impl Workspace {
                         }
                     }
                     Ok(Reply::Activity { id, text }) => self.activity = Some((id, text)),
-                    Ok(Reply::Projects(value)) => self.projects.receive(value),
+                    Ok(Reply::Projects(value)) => {
+                        let changed = value["action"] == "projects.select"
+                            && value["selected"].as_str() != self.projects.selected().as_deref();
+                        self.projects.receive(value);
+                        if changed {
+                            self.inbox_offset = 0;
+                            self.navigate(None);
+                        }
+                    }
                     Ok(Reply::Home { skills, unread }) => {
                         self.skill_names = skills;
                         self.unread = unread;

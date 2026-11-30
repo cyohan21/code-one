@@ -84,6 +84,8 @@ pub enum Command {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Task {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
     pub id: String,
     pub title: String,
 }
