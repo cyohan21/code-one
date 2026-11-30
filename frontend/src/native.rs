@@ -37,7 +37,45 @@ fn hello() -> Result<Hello> {
     Ok(response)
 }
 
-pub fn connect() -> Result<String> {
+type InitialView = Result<code_one_protocol::tasks::Reply>;
+static STARTUP: std::sync::Mutex<Option<thread::JoinHandle<InitialView>>> =
+    std::sync::Mutex::new(None);
+
+fn load_initial_view() -> InitialView {
+    connect()?;
+    command(&code_one_protocol::tasks::Command::Bootstrap)
+}
+
+/// Read the initial workspace while the OS creates the native window.
+pub fn prefetch() {
+    *STARTUP.lock().expect("startup lock") = Some(thread::spawn(load_initial_view));
+}
+
+pub fn attach(sender: std::sync::mpsc::Sender<crate::Event>, wake: rune::Waker) {
+    let initial = STARTUP.lock().expect("startup lock").take();
+    let ready = initial
+        .as_ref()
+        .is_some_and(thread::JoinHandle::is_finished);
+    let deliver = move || {
+        let reply = match initial {
+            Some(worker) => worker
+                .join()
+                .unwrap_or_else(|_| Err("Could not load the initial workspace".into())),
+            None => load_initial_view(),
+        };
+        let _ = sender.send(crate::Event::Connected(
+            reply.map(Some).map_err(|e| e.to_string()),
+        ));
+        wake();
+    };
+    if ready {
+        deliver();
+    } else {
+        thread::spawn(deliver);
+    }
+}
+
+fn connect() -> Result<String> {
     let handshake = match hello() {
         Ok(found) => found,
         Err(_) => {

@@ -24,7 +24,7 @@ use std::{
 enum Event {
     #[cfg(not(target_arch = "wasm32"))]
     PreviewError(String),
-    Connected(Result<(), String>),
+    Connected(Result<Option<Reply>, String>),
     Reply(Box<Command>, Result<Reply, String>, bool),
 }
 #[derive(Default)]
@@ -218,11 +218,15 @@ impl Workspace {
         match msg {
             #[cfg(not(target_arch = "wasm32"))]
             Event::PreviewError(msg) => self.status = msg,
-            Event::Connected(Ok(())) => {
+            Event::Connected(Ok(initial)) => {
                 self.connected = true;
                 self.status.clear();
                 self.next_home = self.now + 12.;
-                self.request(Command::Bootstrap);
+                if let Some(reply) = initial {
+                    self.handle(Event::Reply(Box::new(Command::Bootstrap), Ok(reply), false));
+                } else {
+                    self.request(Command::Bootstrap);
+                }
                 let request = self.providers.refresh();
                 self.providers_request(request);
             }
@@ -513,14 +517,10 @@ fn setup(s: &mut Workspace, wake: Waker) {
     s.editor.set_waker(wake.clone());
     s.status = "Connecting…".into();
     #[cfg(not(target_arch = "wasm32"))]
-    std::thread::spawn(move || {
-        let result = native::connect().map(|_| ()).map_err(|e| e.to_string());
-        let _ = tx.send(Event::Connected(result));
-        wake();
-    });
+    native::attach(tx, wake);
     #[cfg(target_arch = "wasm32")]
     wasm_bindgen_futures::spawn_local(async move {
-        let _ = tx.send(Event::Connected(web::connect().await));
+        let _ = tx.send(Event::Connected(web::connect().await.map(|()| None)));
         wake();
     });
 }
@@ -648,6 +648,9 @@ pub fn run_desktop() {
             s.editor_layout = true;
         }
         dirty
+    }
+    if std::env::args_os().len() == 1 {
+        native::prefetch();
     }
     rune::App::new(app())
         .on_close_request(|s, _| {
