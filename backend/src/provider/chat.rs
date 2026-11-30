@@ -5,7 +5,7 @@ use super::{
     account,
     rpc::{Error, Rpc},
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     fs,
     path::PathBuf,

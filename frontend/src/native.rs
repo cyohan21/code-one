@@ -74,5 +74,9 @@ pub fn command(cmd: &code_one_protocol::tasks::Command) -> Result<code_one_proto
     if !response.status().is_success() {
         return Err(response.body_mut().read_to_string()?.into());
     }
-    Ok(response.body_mut().read_json()?)
+    Ok(response
+        .body_mut()
+        .with_config()
+        .limit(128 * 1024 * 1024)
+        .read_json()?)
 }

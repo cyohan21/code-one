@@ -7,7 +7,10 @@ use std::{
 };
 
 #[derive(Clone)]
-pub struct Store(Arc<Mutex<Connection>>);
+pub struct Store(
+    Arc<Mutex<Connection>>,
+    Arc<code_one_backend::editor_api::EditorApi>,
+);
 type Failure = (StatusCode, String);
 fn db_error(e: rusqlite::Error) -> Failure {
     (StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
@@ -20,7 +23,7 @@ fn missing() -> Failure {
 }
 
 impl Store {
-    pub fn open(root: &Path) -> rusqlite::Result<Self> {
+    pub fn open(root: &Path) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let db = Connection::open(root.join("code-one.sqlite"))?;
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.execute_batch("PRAGMA foreign_keys=ON;
@@ -28,10 +31,19 @@ impl Store {
             CREATE TABLE IF NOT EXISTS message(sequence INTEGER PRIMARY KEY,task_id TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,role TEXT NOT NULL,body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS app_view(slot INTEGER PRIMARY KEY CHECK(slot=1), selected TEXT REFERENCES task(id) ON DELETE SET NULL,editor INTEGER NOT NULL);
             CREATE INDEX IF NOT EXISTS message_task ON message(task_id,sequence);")?;
-        Ok(Self(Arc::new(Mutex::new(db))))
+        code_one_backend::skills::init(&db)?;
+        code_one_backend::automations::init(&db)?;
+        Ok(Self(Arc::new(Mutex::new(db)), Arc::default()))
     }
 
     pub fn run(&self, command: Command) -> Result<Reply, Failure> {
+        if let Command::Editor { request } = command {
+            return self
+                .1
+                .dispatch(request)
+                .map(Reply::Editor)
+                .map_err(|e| invalid(&e));
+        }
         let mut db = self.0.lock().map_err(|_| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -39,6 +51,12 @@ impl Store {
             )
         })?;
         match command {
+            Command::Editor { .. } => unreachable!(),
+            Command::Management { request } => {
+                code_one_backend::management_api::dispatch(&mut db, request)
+                    .map(Reply::Management)
+                    .map_err(|e| invalid(&e))
+            }
             Command::Restore => {
                 let (selected, editor) = db
                     .query_row(
@@ -173,8 +191,15 @@ fn conversation(db: &Connection, id: &str) -> Result<Reply, Failure> {
 }
 pub async fn command(
     State(store): State<Store>,
+    headers: axum::http::HeaderMap,
     Json(cmd): Json<Command>,
 ) -> Result<Json<Reply>, Failure> {
+    if let Command::Editor { request } = &cmd
+        && request["op"] == "grant"
+        && (headers.contains_key("origin") || headers.contains_key("sec-fetch-site"))
+    {
+        return Err((StatusCode::FORBIDDEN, "Use the host folder picker".into()));
+    }
     tokio::task::spawn_blocking(move || store.run(cmd))
         .await
         .map_err(|_| {

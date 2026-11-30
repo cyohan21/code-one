@@ -108,7 +108,7 @@ async fn main() -> io::Result<()> {
     let service = Router::new()
         .route(HELLO, get(hello))
         .with_state(Uuid::new_v4().to_string())
-        .merge(task_api)
+        .merge(task_api.layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)))
         .route_layer(middleware::from_fn_with_state(connection, authorize))
         .fallback_service(tower_http::services::ServeDir::new(
             std::env::var_os("CODE_ONE_DIST").unwrap_or_else(|| "dist".into()),

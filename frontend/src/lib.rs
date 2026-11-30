@@ -129,6 +129,7 @@ impl Workspace {
             Event::Reply(cmd, reply) => {
                 self.busy = false;
                 match reply {
+                    Ok(Reply::Management(_) | Reply::Editor(_)) => {}
                     Ok(Reply::Tasks(list)) => self.tasks = list,
                     Ok(Reply::View { selected, editor }) => {
                         self.editor_layout = editor;

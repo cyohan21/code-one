@@ -5,6 +5,12 @@ pub const COMMAND: &str = "/api/command";
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Command {
+    Management {
+        request: serde_json::Value,
+    },
+    Editor {
+        request: serde_json::Value,
+    },
     Restore,
     Remember {
         selected: Option<String>,
@@ -47,6 +53,8 @@ pub struct Conversation {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Reply {
+    Management(serde_json::Value),
+    Editor(serde_json::Value),
     View {
         selected: Option<String>,
         editor: bool,
