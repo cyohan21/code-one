@@ -1,5 +1,7 @@
 #[path = "shell_brand.rs"]
 mod brand;
+#[path = "shell_icons.rs"]
+mod icons;
 use super::Workspace;
 
 use rune::{Cx, El, ScrollSpec, col, el, row, text, text_input, tok};
@@ -30,8 +32,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     };
     let mut bar = row()
         .child(
-            button("⚙", "settings")
-                .label("Settings")
+            icons::control(&icons::SETTINGS, "Settings", "settings")
                 .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::General)),
         )
         .child(usage_ring(s))
@@ -62,7 +63,8 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             .on_press(|s: &mut Workspace| s.terminal_panel = !s.terminal_panel),
         );
         bar = bar.child(
-            button(
+            icons::control(
+                &icons::PANEL,
                 if s.agent_panel {
                     "Hide agent"
                 } else {
@@ -143,14 +145,17 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                         .on_press(move |s: &mut Workspace| s.navigate(Some(id.clone()))),
                 )
                 .child(
-                    button("⌑", &format!("archive-{}", item.id))
-                        .label("Archive task")
-                        .group_opacity(0., 1.)
-                        .on_press(move |s: &mut Workspace| {
-                            s.request(code_one_protocol::tasks::Command::Archive {
-                                id: archive.clone(),
-                            })
-                        }),
+                    icons::control(
+                        &icons::ARCHIVE,
+                        "Archive task",
+                        &format!("archive-{}", item.id),
+                    )
+                    .group_opacity(0., 1.)
+                    .on_press(move |s: &mut Workspace| {
+                        s.request(code_one_protocol::tasks::Command::Archive {
+                            id: archive.clone(),
+                        })
+                    }),
                 ),
         );
     }
@@ -199,9 +204,8 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         .child(s.providers.chat_picker())
         .child(el().grow(1.))
         .child(
-            button("↑", "send")
-                .label("Send")
-                .size(32., 32.)
+            icons::control(&icons::SEND, "Send", "send")
+                .fill(p.control_off)
                 .disabled(
                     !s.connected || s.busy || s.composer.text.trim().is_empty() || s.running(),
                 )
