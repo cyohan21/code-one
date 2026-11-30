@@ -139,6 +139,9 @@ pub(crate) fn shortcut(s: &mut Workspace, event: &KeyEvent, tx: &mut Tx) -> bool
     if s.settings == Some(Page::Shortcuts) && s.shortcuts.record(event) {
         return true;
     }
+    if crate::settings::search::shortcut(s, event, tx) {
+        return true;
+    }
     if !s.editor_layout && crate::transcript_find::shortcut(s, event, tx) {
         return true;
     }

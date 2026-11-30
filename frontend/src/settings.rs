@@ -1,3 +1,4 @@
+pub(crate) mod search;
 pub(crate) mod shortcuts;
 use super::{Workspace, shell::button};
 use crate::appearance::kit;
@@ -60,23 +61,24 @@ impl Workspace {
         }
     }
 }
+const PAGES: &[(&str, Page, &rune::Icon)] = &[
+    ("Preferences", Page::General, &glyph::SLIDERS),
+    ("Editor", Page::Editor, &glyph::SLIDERS),
+    ("Appearance", Page::Appearance, &glyph::SLIDERS),
+    ("Shortcuts", Page::Shortcuts, &glyph::KEYBOARD),
+    ("Archived sessions", Page::Archive, &glyph::ARCHIVE),
+    ("Providers", Page::Connections, &glyph::SERVER),
+    ("Usage", Page::Usage, &glyph::INFO),
+    ("Skills", Page::Skills, &glyph::CODE_LINES),
+    ("Projects", Page::Projects, &glyph::FOLDER),
+    ("Automations", Page::Automations, &glyph::TERMINAL),
+    ("About", Page::About, &glyph::INFO),
+];
 pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let p = crate::appearance::palette();
     let page = s.settings.unwrap_or(Page::General);
-    let pages = [
-        ("Preferences", Page::General, &glyph::SLIDERS),
-        ("Editor", Page::Editor, &glyph::SLIDERS),
-        ("Appearance", Page::Appearance, &glyph::SLIDERS),
-        ("Shortcuts", Page::Shortcuts, &glyph::KEYBOARD),
-        ("Archived sessions", Page::Archive, &glyph::ARCHIVE),
-        ("Providers", Page::Connections, &glyph::SERVER),
-        ("Usage", Page::Usage, &glyph::INFO),
-        ("Skills", Page::Skills, &glyph::CODE_LINES),
-        ("Projects", Page::Projects, &glyph::FOLDER),
-        ("Automations", Page::Automations, &glyph::TERMINAL),
-        ("About", Page::About, &glyph::INFO),
-    ];
-    let current = pages.iter().find(|(_, p, _)| *p == page).unwrap().0;
+
+    let current = PAGES.iter().find(|(_, p, _)| *p == page).unwrap().0;
     let back = nav_button("Back to app", "back", &glyph::ARROW_LEFT, false)
         .on_press(|s: &mut Workspace| s.settings = None);
     let search = row()
@@ -96,6 +98,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .shrink()
                 .min_w(0.)
                 .on_edit(|s: &mut Workspace| &mut s.settings_filter)
+                .on_input_key(search::key)
                 .on_focus_change(|s: &mut Workspace, focused, _| {
                     if focused {
                         s.shortcuts.cancel_recording();
@@ -105,7 +108,21 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let mut list = col().w_full().gap(4.);
     let query = s.settings_filter.text.trim().to_lowercase();
     let mut found = false;
-    for (label, destination, glyph) in pages {
+    for search::Entry(destination, label, key, _) in search::entries(&query) {
+        found = true;
+        list = list.child(
+            nav_button(
+                label,
+                &format!("search-{key}"),
+                &glyph::MAGNIFYING_GLASS,
+                false,
+            )
+            .on_press_tx(move |s: &mut Workspace, tx| {
+                search::reveal(s, destination, Some(key), tx)
+            }),
+        );
+    }
+    for &(label, destination, glyph) in PAGES {
         if !label.to_lowercase().contains(&query)
             && !(destination == Page::Shortcuts
                 && "keyboard shortcuts keybindings".contains(&query))
@@ -116,7 +133,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         found = true;
         list = list.child(
             nav_button(label, label, glyph, page == destination)
-                .on_press(move |s: &mut Workspace| s.open_settings(destination)),
+                .on_press_tx(move |s: &mut Workspace, tx| search::reveal(s, destination, None, tx)),
         );
     }
     if !found {
@@ -126,7 +143,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .color(p.text_secondary),
         );
     }
-    let nav = |list| {
+    let nav = |list, search| {
         col()
             .w(216.)
             .gap(16.)
@@ -251,7 +268,9 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 ),
         );
         if s.settings_menu {
-            compact = compact.child(list);
+            compact = compact
+                .child(search)
+                .child(list.max_h(240.).scroll(ScrollSpec::default()));
         }
         compact.child(col().grow(1.).min_h(0.).w_full().child(body))
     } else {
@@ -261,7 +280,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .px(16.)
             .gap(36.)
             .justify_center()
-            .child(nav(list))
+            .child(nav(list, search))
             .child(
                 col()
                     .grow(1.)
