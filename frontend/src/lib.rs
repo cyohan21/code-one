@@ -276,7 +276,10 @@ impl Workspace {
     }
     fn handle(&mut self, msg: Event) {
         match msg {
-            Event::FileContext(file) => file.apply(self),
+            Event::FileContext(file) => {
+                file.apply(self);
+                self.finish_navigation();
+            }
             Event::ExportResult(outcome) => {
                 self.exporting = false;
                 if let Err(error) = outcome {
@@ -315,6 +318,7 @@ impl Workspace {
                     Command::PutPicture { .. } | Command::GetPicture { .. }
                 ) {
                     pictures::receive(self, &cmd, reply);
+                    self.finish_navigation();
                     return;
                 }
                 if let Command::PromptHistory { ticket, .. } = cmd.as_ref() {
@@ -695,12 +699,14 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     }
     let dirty = s.draft_dirty();
     #[cfg(target_arch = "wasm32")]
-    s.draft_exit.update(dirty);
+    let pending_pictures = pictures::uploading(s);
+    #[cfg(target_arch = "wasm32")]
+    s.draft_exit.update(dirty || pending_pictures);
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(quit) = s.closing_for_draft {
         if s.saved_alternative.is_some() || s.draft_retry_at > now {
             s.closing_for_draft = None;
-        } else if !dirty && !s.busy {
+        } else if !dirty && !s.busy && !pictures::uploading(s) {
             s.closing_for_draft = None;
             if !s.editor.defer_exit(quit) {
                 if quit {
@@ -793,7 +799,7 @@ pub fn rune_app() -> rune::App<Workspace> {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_desktop() {
     fn defer(s: &mut Workspace, quit: bool) -> bool {
-        if s.draft_dirty() {
+        if s.draft_dirty() || pictures::uploading(s) {
             s.settings = None;
             s.activity = None;
             if s.editor_layout {

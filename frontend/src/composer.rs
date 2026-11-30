@@ -1,5 +1,6 @@
 pub(crate) mod commands;
 mod context;
+pub(crate) use context::paste_files;
 pub(crate) mod history;
 pub(crate) mod mentions;
 use crate::{Workspace, appearance::kit, shell::button};
