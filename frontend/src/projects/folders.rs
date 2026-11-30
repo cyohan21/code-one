@@ -42,19 +42,23 @@ impl Projects {
                 continue;
             };
             let name = string(project, "name");
-            let selected = self.snapshot["selected"].as_str() == Some(id);
-            let target = (!selected).then(|| id.to_owned());
+            let expanded = self.expanded.as_deref() == Some(id);
+            let target = (!expanded).then(|| id.to_owned());
             let folder = shell::inbox_action(&glyph::FOLDER, name, &format!("inbox-folder-{id}"))
                 .pr(34.)
-                .expanded(selected)
-                .fill(if selected {
+                .expanded(expanded)
+                .fill(if expanded {
                     kit().c.pressed
                 } else {
                     rune::Color::TRANSPARENT
                 })
-                .disabled(self.busy)
-                .on_press(move |s: &mut Workspace| {
-                    send(s, json!({"action":"projects.select","project":target}));
+                .on_press_tx({
+                    let row_key = format!("project-row-{id}");
+                    move |s: &mut Workspace, tx| {
+                        s.projects.expanded = target.clone();
+                        s.project_offset = 0;
+                        tx.keep_on_screen(row_key.clone());
+                    }
                 });
             let edit = shell::tool_button(&format!("Edit {name}"), &format!("edit-folder-{id}"))
                 .size(26., 26.)
@@ -86,7 +90,7 @@ impl Projects {
                         .child(folder)
                         .child(edit),
                 );
-            if selected {
+            if expanded {
                 branch = branch.child(shell::session_list(
                     s,
                     col()

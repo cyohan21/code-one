@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 #[derive(Default)]
 pub struct Projects {
     snapshot: Value,
+    expanded: Option<String>,
     dialog: Option<dialog::Mode>,
     pending: Vec<(String, String)>,
     name: TextEdit,
@@ -158,6 +159,15 @@ impl Projects {
         #[cfg(target_arch = "wasm32")]
         if let Some(store) = web_sys::window().and_then(|w| w.session_storage().ok().flatten()) {
             let _ = store.set_item("workspace.project", &reply["selected"].to_string());
+        }
+        if explicit || self.snapshot.is_null() {
+            self.expanded = reply["selected"].as_str().map(str::to_owned);
+        } else if self
+            .expanded
+            .as_deref()
+            .is_some_and(|id| !entries(&reply, "projects").iter().any(|p| p["id"] == id))
+        {
+            self.expanded = None;
         }
         self.snapshot = reply;
     }
