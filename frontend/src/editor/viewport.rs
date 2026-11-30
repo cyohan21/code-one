@@ -26,15 +26,22 @@ impl Viewport {
         self.starts.clear();
         self.large = source.len() > LARGE;
         self.longest = 0;
+        let bytes = source.as_bytes();
         let mut start = 0;
-        for line in source.split('\n') {
-            self.starts.push(start);
-            // Rune expands tabs. Four columns per tab is a safe upper bound.
-            self.longest = self
-                .longest
-                .max(line.len() + 3 * line.matches('\t').count());
-            start += line.len() + 1;
+        let mut tab_extra = 0;
+        self.starts.push(0);
+        for offset in memchr::memchr2_iter(b'\n', b'\t', bytes) {
+            if bytes[offset] == b'\t' {
+                // Rune expands a tab to at most four columns.
+                tab_extra += 3;
+            } else {
+                self.longest = self.longest.max(offset - start + tab_extra);
+                start = offset + 1;
+                self.starts.push(start);
+                tab_extra = 0;
+            }
         }
+        self.longest = self.longest.max(bytes.len() - start + tab_extra);
     }
     pub fn height(&self) -> f32 {
         (self.starts.len() as f32 * LINE_HEIGHT + 20.).max(140.)
@@ -148,6 +155,23 @@ impl Viewport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reindex_preserves_line_starts_and_tab_expanded_width() {
+        let mut view = Viewport::default();
+        for source in ["", "\t", "\n", "\n\n", "a\n\t界\r\n", "λ\t\tz", "short"] {
+            view.index(source);
+            let mut starts = vec![0];
+            starts.extend(source.match_indices('\n').map(|(at, _)| at + 1));
+            let widest = source
+                .split('\n')
+                .map(|s| s.len() + 3 * s.matches('\t').count())
+                .max();
+            assert_eq!(view.starts, starts);
+            assert_eq!(view.longest, widest.unwrap_or_default());
+            assert_eq!(view.position(source, source.len()).0, starts.len());
+        }
+    }
+
     #[test]
     fn long_lines_keep_layout_width_as_characters_are_inserted() {
         let style = rune::TextStyle::new(13., 430.).lh(19.).mono();
