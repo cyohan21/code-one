@@ -650,6 +650,7 @@ pub fn run_desktop() {
         dirty
     }
     rune::App::new(app())
+        .tab_visits_controls(true)
         .on_close_request(|s, _| {
             if defer(s, false) {
                 rune::CloseResponse::Defer
