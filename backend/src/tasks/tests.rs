@@ -608,3 +608,57 @@ fn imported_sessions_can_attach_and_reopen_new_images() {
 }
 
 mod legacy_pictures;
+
+#[test]
+fn historical_and_new_response_traces_reach_the_same_session_file_once() {
+    let home = tempfile::tempdir().unwrap();
+    let store = Store::open(home.path()).unwrap();
+    let id = create(&store);
+    {
+        let db = store.0.lock().unwrap();
+        db.execute_batch("DROP TRIGGER activity_response").unwrap();
+        db.execute(
+            "INSERT INTO agent_run(id,task_id,state,model) VALUES('r',?,'completed','m')",
+            [&id],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO response_receipt VALUES('r',?)",
+            [r#"{"input":7,"output":3,"total":10,"cached_input":2,"reasoning":1}"#],
+        )
+        .unwrap();
+    }
+    drop(store);
+    let store = Store::open(home.path()).unwrap();
+    {
+        let db = store.0.lock().unwrap();
+        db.execute(
+            "INSERT INTO response_receipt VALUES('r',?)",
+            [r#"{"input":0,"output":0,"total":0}"#],
+        )
+        .unwrap();
+        db.execute("INSERT INTO response_receipt VALUES('r','{}')", [])
+            .unwrap();
+    }
+    drop(store);
+    let store = Store::open(home.path()).unwrap();
+    let Reply::Activity {
+        text,
+        path,
+        details,
+        ..
+    } = store.run_from(Command::Activity { id }, false).unwrap()
+    else {
+        panic!("Expected activity")
+    };
+    assert_eq!(text.matches("Provider response").count(), 3);
+    assert!(text.contains("Time unavailable  Provider response · m · 10 tokens · input 7 · output 3 · cached input 2 · reasoning 1"));
+    assert!(text.contains("0 tokens · input 0 · output 0"));
+    assert!(text.contains("Token total unavailable"));
+    let session = details.unwrap().session.unwrap();
+    assert_eq!(
+        (session.tokens, session.with_tokens, session.receipts),
+        (Some(10), 2, 3)
+    );
+    assert_eq!(std::fs::read_to_string(path.unwrap()).unwrap(), text);
+}

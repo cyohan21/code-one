@@ -18,6 +18,7 @@ pub(super) fn sample(result: &Value) -> ResponseUsage {
     ResponseUsage {
         input,
         output,
+        reasoning: result["reasoningOutputTokens"].as_u64(),
         cached_input: result["cachedInputTokens"].as_u64(),
         total: sum(input, output),
         ..Default::default()
@@ -42,6 +43,7 @@ pub(super) fn observe(id: &str, data: &Value, r: &mut ResponseUsage) {
                 r.input = u["promptTokenCount"].as_u64();
                 r.total = u["totalTokenCount"].as_u64();
                 r.cached_input = u["cachedContentTokenCount"].as_u64();
+                r.reasoning = u["thoughtsTokenCount"].as_u64();
                 r.output = u["candidatesTokenCount"]
                     .as_u64()
                     .and_then(|n| n.checked_add(u["thoughtsTokenCount"].as_u64().unwrap_or(0)));
@@ -73,6 +75,7 @@ pub(super) fn observe(id: &str, data: &Value, r: &mut ResponseUsage) {
             r.input = u["input_tokens"].as_u64();
             r.output = u["output_tokens"].as_u64();
             r.total = u["total_tokens"].as_u64();
+            r.reasoning = u["output_tokens_details"]["reasoning_tokens"].as_u64();
             r.cached_input = u["input_tokens_details"]["cached_tokens"].as_u64();
         }
         "xai" if data["usage"].is_object() => {
@@ -80,6 +83,7 @@ pub(super) fn observe(id: &str, data: &Value, r: &mut ResponseUsage) {
             r.input = u["prompt_tokens"].as_u64();
             r.output = u["completion_tokens"].as_u64();
             r.total = u["total_tokens"].as_u64();
+            r.reasoning = u["completion_tokens_details"]["reasoning_tokens"].as_u64();
             r.cached_input = u["prompt_tokens_details"]["cached_tokens"].as_u64();
             r.usd_ticks = u["cost_in_usd_ticks"].as_u64();
         }

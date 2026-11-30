@@ -228,7 +228,24 @@ impl Store {
                 if let Some(details) = &mut details {
                     details.session = Some(crate::runs_usage::session(&db, &id).map_err(db_error)?);
                 }
-                Ok(Reply::Activity { id, text, details })
+                let file = self.4.join(crate::activity::filename(&id));
+                let dirty: bool = db
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM activity_dirty WHERE task_id=?)",
+                        [&id],
+                        |r| r.get(0),
+                    )
+                    .map_err(db_error)?;
+                if dirty || (!file.is_file() && !text.is_empty()) {
+                    crate::activity::sync(&db, &self.4, &id).map_err(|e| invalid(&e))?;
+                }
+                let path = file.is_file().then(|| file.to_string_lossy().into_owned());
+                Ok(Reply::Activity {
+                    id,
+                    text,
+                    path,
+                    details,
+                })
             }
             Command::ExportSession { .. }
             | Command::FindText { .. }

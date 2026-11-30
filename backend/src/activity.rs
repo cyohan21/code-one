@@ -28,6 +28,7 @@ pub fn init(db: &Connection, root: &Path) -> Result<Vec<String>, String> {
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     db.execute_batch("CREATE TRIGGER IF NOT EXISTS activity_tool AFTER INSERT ON tool_event BEGIN
         INSERT INTO activity(task_id,detail) SELECT task,'Tool '||json_extract(proposal,'$.tool')||' · '||NEW.state||' · '||COALESCE(json_extract(proposal,'$.path'),json_extract(proposal,'$.name'),'') FROM tool_review WHERE id=NEW.review; END;").map_err(|e| e.to_string())?;
+    init_response_traces(db).map_err(|e| e.to_string())?;
     let mut q = db
         .prepare("SELECT task_id FROM activity_dirty")
         .map_err(|e| e.to_string())?;
@@ -38,9 +39,31 @@ pub fn init(db: &Connection, root: &Path) -> Result<Vec<String>, String> {
         .map_err(|e| e.to_string())?;
     Ok(dirty)
 }
+// The trigger and backfill commit together so restarting never duplicates receipts.
+fn init_response_traces(db: &Connection) -> rusqlite::Result<()> {
+    let tx = db.unchecked_transaction()?;
+    if !tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='activity_response')", [], |r| r.get::<_, bool>(0))? {
+        let detail = "SELECT a.task_id, 'Provider response' ||
+            coalesce(' · ' || c.provider, '') ||
+            coalesce(' · ' || coalesce(json_extract(r.receipt,'$.model'), a.model), '') ||
+            ' · ' || coalesce(json_extract(r.receipt,'$.total') || ' tokens', 'Token total unavailable') ||
+            coalesce(' · input ' || json_extract(r.receipt,'$.input'), '') ||
+            coalesce(' · output ' || json_extract(r.receipt,'$.output'), '') ||
+            coalesce(' · cached input ' || json_extract(r.receipt,'$.cached_input'), '') ||
+            coalesce(' · reasoning ' || json_extract(r.receipt,'$.reasoning'), '') ||
+            CASE WHEN json_extract(r.receipt,'$.usd_ticks') IS NOT NULL
+                 THEN printf(' · $%.10f', json_extract(r.receipt,'$.usd_ticks') / 10000000000.0) ELSE '' END AS detail
+            FROM response_receipt r JOIN agent_run a ON a.id=r.run LEFT JOIN run_connection c ON c.id=a.id";
+        tx.execute_batch(&format!("CREATE TRIGGER activity_response AFTER INSERT ON response_receipt BEGIN
+            INSERT INTO activity(task_id,detail) {detail} WHERE r.rowid=NEW.rowid; END;
+            INSERT INTO activity(task_id,detail,at)
+            SELECT task_id,detail,'Time unavailable' FROM ({detail} ORDER BY r.rowid);"))?;
+    }
+    tx.commit()
+}
 pub fn read(db: &Connection, id: &str) -> Result<String, String> {
     let mut q = db
-        .prepare("SELECT line FROM (SELECT 0 AS imported,rowid AS seq,line FROM legacy_activity WHERE task=?1 UNION ALL SELECT 1,sequence,at || '  ' || detail FROM activity WHERE task_id=?1) ORDER BY imported,seq")
+        .prepare("SELECT line FROM (SELECT 0 AS imported,0 AS historic,rowid AS seq,line FROM legacy_activity WHERE task=?1 UNION ALL SELECT 1,at='Time unavailable',sequence,at || '  ' || detail FROM activity WHERE task_id=?1) ORDER BY imported, historic DESC, seq")
         .map_err(|e| e.to_string())?;
     let rows = q
         .query_map([id], |r| Ok(format!("{}\n", r.get::<_, String>(0)?)))
@@ -51,7 +74,7 @@ pub fn read(db: &Connection, id: &str) -> Result<String, String> {
     }
     Ok(text)
 }
-fn filename(id: &str) -> String {
+pub(crate) fn filename(id: &str) -> String {
     use sha2::{Digest, Sha256};
     match uuid::Uuid::parse_str(id) {
         Ok(uuid) if uuid.to_string() == id => format!("{id}.log"),

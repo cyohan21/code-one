@@ -295,6 +295,8 @@ pub enum Reply {
     Activity {
         id: String,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
         #[serde(default)]
         details: Option<crate::response_usage::RunDetails>,
     },

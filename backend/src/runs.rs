@@ -75,11 +75,11 @@ pub(crate) fn latest(
     task: &str,
 ) -> rusqlite::Result<Option<(String, code_one_protocol::response_usage::RunDetails)>> {
     db.query_row(
-       "SELECT c.provider,a.model,a.response_usage,a.id FROM agent_run a LEFT JOIN run_connection c ON c.id=a.id
+       "SELECT c.provider,a.model,a.response_usage,a.id,a.state FROM agent_run a LEFT JOIN run_connection c ON c.id=a.id
        WHERE a.task_id=?1 ORDER BY a.rowid DESC LIMIT 1", [task], |row| {
            let receipt: Option<String> = row.get(2)?;
            Ok((row.get(3)?, code_one_protocol::response_usage::RunDetails {
-               session: None, provider: row.get(0)?, selected_model: row.get(1)?,
+               state: row.get(4)?, session: None, provider: row.get(0)?, selected_model: row.get(1)?,
                response: receipt.as_deref().map(serde_json::from_str).transpose().map_err(|e|rusqlite::Error::FromSqlConversionFailure(2,rusqlite::types::Type::Text,Box::new(e)))?,
            }))
        }).optional()
