@@ -1,0 +1,148 @@
+//! Copy selected OpenCode service or desktop SQLite records. Only a human-selected source
+//! reaches this API. No old credential, executable job, directory grant or permission is reused.
+//! Reuse the same source_key for subsequent snapshots from the same logical service/profile.
+mod desktop;
+mod service;
+mod source;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeMap, path::Path};
+pub type Result<T> = std::result::Result<T, String>;
+fn e(v: impl std::fmt::Display) -> String {
+    v.to_string()
+}
+pub fn init(db: &Connection) -> Result<()> {
+    db.execute_batch("CREATE TABLE IF NOT EXISTS legacy_import(source TEXT NOT NULL,kind TEXT NOT NULL,original TEXT NOT NULL,local_id TEXT NOT NULL,fingerprint TEXT NOT NULL,PRIMARY KEY(source,kind,original));
+ CREATE TABLE IF NOT EXISTS legacy_archive(source TEXT NOT NULL,kind TEXT NOT NULL,original TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(source,kind,original));").map_err(e)
+}
+#[derive(Default, Serialize)]
+pub struct Report {
+    pub database: String,
+    pub applied: bool,
+    pub added: BTreeMap<String, usize>,
+    pub existing: BTreeMap<String, usize>,
+    pub changed_kept: BTreeMap<String, usize>,
+    pub skipped: BTreeMap<String, usize>,
+    pub notes: Vec<String>,
+}
+fn inc(map: &mut BTreeMap<String, usize>, k: &str) {
+    *map.entry(k.to_owned()).or_default() += 1;
+}
+struct Copy<'a> {
+    src: &'a Connection,
+    dst: &'a Connection,
+    source: &'a str,
+    apply: bool,
+    has_receipts: bool,
+    report: Report,
+}
+fn has(db: &Connection, table: &str) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+        [table],
+        |r| r.get(0),
+    )
+    .map_err(e)
+}
+impl Copy<'_> {
+    fn id(&self, kind: &str, id: &str) -> String {
+        let bytes = serde_json::to_vec(&(self.source, kind, id)).expect("strings serialize");
+        format!("legacy-{:x}", Sha256::digest(bytes))
+    }
+    fn add(&mut self, kind: &str, id: &str, payload: &Value) -> Result<bool> {
+        let data = serde_json::to_vec(payload).map_err(e)?;
+        let fp = format!("{:x}", Sha256::digest(data));
+        let old: Option<String> = if self.has_receipts {
+            self.dst.query_row("SELECT fingerprint FROM legacy_import WHERE source=?1 AND kind=?2 AND original=?3",params![self.source,kind,id],|r|r.get(0)).optional().map_err(e)?
+        } else {
+            None
+        };
+        if let Some(old) = old {
+            if old == fp {
+                inc(&mut self.report.existing, kind)
+            } else {
+                inc(&mut self.report.changed_kept, kind)
+            }
+            return Ok(false);
+        }
+        inc(&mut self.report.added, kind);
+        if self.apply {
+            self.dst.execute("INSERT INTO legacy_import(source,kind,original,local_id,fingerprint)VALUES(?1,?2,?3,?4,?5)",params![self.source,kind,id,self.id(kind,id),fp]).map_err(e)?;
+        }
+        Ok(true)
+    }
+    fn archive(&mut self, kind: &str, id: &str, payload: Value) -> Result<()> {
+        if self.add(kind, id, &payload)? && self.apply {
+            self.dst
+                .execute(
+                    "INSERT INTO legacy_archive(source,kind,original,payload)VALUES(?1,?2,?3,?4)",
+                    params![self.source, kind, id, payload.to_string()],
+                )
+                .map_err(e)?;
+        }
+        Ok(())
+    }
+    fn note(&mut self, text: &str) {
+        self.report.notes.push(text.to_owned());
+    }
+    fn skip(&mut self, what: &str) {
+        inc(&mut self.report.skipped, what);
+    }
+}
+pub fn dry_run(dst: &Connection, path: &Path, source_key: &str) -> Result<Report> {
+    let snap = source::Snapshot::open(path)?;
+    run(dst, &snap.db, source_key, false)
+}
+pub fn import(dst: &mut Connection, path: &Path, source_key: &str) -> Result<Report> {
+    if let Some(dest) = dst.path().filter(|p| !p.is_empty()) {
+        let dest = Path::new(dest).canonicalize().map_err(e)?;
+        let source = path.canonicalize().map_err(e)?;
+        if dest == source {
+            return Err("Source and destination must be distinct databases".into());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let a = dest.metadata().map_err(e)?;
+            let b = source.metadata().map_err(e)?;
+            if (a.dev(), a.ino()) == (b.dev(), b.ino()) {
+                return Err("Source and destination must be distinct databases".into());
+            }
+        }
+    }
+
+    let snap = source::Snapshot::open(path)?;
+    let tx = dst
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(e)?;
+    init(&tx)?;
+    let report = run(&tx, &snap.db, source_key, true)?;
+    tx.commit().map_err(e)?;
+    Ok(report)
+}
+fn run(dst: &Connection, src: &Connection, key: &str, apply: bool) -> Result<Report> {
+    if key.trim().is_empty() || key.len() > 256 {
+        return Err("Choose a stable source profile identifier".into());
+    }
+    let mut c = Copy {
+        dst,
+        src,
+        source: key,
+        apply,
+        has_receipts: has(dst, "legacy_import")?,
+        report: Report {
+            applied: apply,
+            ..Default::default()
+        },
+    };
+    if has(src, "session_v2")? && has(src, "project")? && has(src, "session_message")? {
+        service::copy(&mut c)?;
+    } else if has(src, "state")? {
+        desktop::copy(&mut c)?;
+    } else {
+        return Err("Unrecognized source schema. Select an OpenCode v2 service or Rune desktop state SQLite snapshot.".into());
+    }
+    Ok(c.report)
+}
