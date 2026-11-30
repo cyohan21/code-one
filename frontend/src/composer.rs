@@ -293,7 +293,7 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .w_full()
         .max_w(720.)
         .radius(10.)
-        .fill(p.layer_01)
+        .fill(if k.dark { p.layer_01 } else { p.bg_base })
         .child(rune::auto_grow(field, 1, 9));
     let mut form = k.elevate(form, &k.elevation.raised);
     if s.saved_alternative.is_some() {
