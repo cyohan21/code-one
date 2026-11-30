@@ -44,6 +44,7 @@ pub struct Workspace {
     inbox: Option<Receiver<Event>>,
     wake: Option<Waker>,
     tasks: Vec<Task>,
+    inbox_working: bool,
     new_drafts: new_drafts::NewDrafts,
     inbox_offset: usize,
     session_menu: Option<(String, Option<rune::PointerPress>)>,
@@ -485,6 +486,7 @@ impl Workspace {
                             {
                                 current.task = task.clone();
                             }
+                            self.inbox_working = list.iter().any(|t| t.running_since_ms.is_some());
                             self.tasks = list;
                         }
                     }
@@ -695,6 +697,19 @@ impl Workspace {
     }
 }
 
+fn unix_seconds() -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        (web_sys::js_sys::Date::now() / 1000.) as u64
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |t| t.as_secs())
+    }
+}
+
 fn setup(s: &mut Workspace, wake: Waker) {
     s.agent_panel = true;
     s.appearance = appearance_preferences::Preferences::load();
@@ -714,8 +729,14 @@ fn setup(s: &mut Workspace, wake: Waker) {
 }
 
 fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
+    let interval = if s.inbox_working { 1. } else { 60. };
+    let mut changed = !s.editor_layout
+        && s.settings.is_none()
+        && (s.now / interval).floor() != (now / interval).floor();
+    if s.inbox_working && !s.editor_layout && s.settings.is_none() {
+        tx.wake_after(Duration::from_secs(1));
+    }
     s.now = now;
-    let mut changed = false;
     while let Some(event) = s.inbox.as_ref().and_then(|rx| rx.try_recv().ok()) {
         s.handle(event);
         changed = true;
