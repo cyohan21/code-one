@@ -46,7 +46,16 @@ impl Viewport {
         !self.starts.is_empty()
     }
     pub fn width(&self, style: rune::TextStyle) -> f32 {
-        (self.longest.min(120_000) as f32 * rune::text::advance("M", style) + 20.).max(1.)
+        // Rune's paragraph layouts are keyed by wrap width. When the longest
+        // source line grows, reserve a short run of columns so a keystroke
+        // does not invalidate every unchanged paragraph in the document.
+        let columns = self.longest.min(120_000);
+        let width = if columns > 256 {
+            columns.next_multiple_of(32)
+        } else {
+            columns
+        };
+        (width as f32 * rune::text::advance("M", style) + 20.).max(1.)
     }
     pub fn watch(&self, wake: Option<Waker>) -> impl Fn(rune::ScrollPos) + 'static {
         let band = self.band.clone();
@@ -87,5 +96,29 @@ impl Viewport {
         );
         *self.cache.borrow_mut() = Some((band, spans.clone()));
         spans
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn long_lines_keep_layout_width_as_characters_are_inserted() {
+        let style = rune::TextStyle::new(13., 430.).lh(19.).mono();
+        let mut view = Viewport {
+            longest: 8193,
+            ..Viewport::default()
+        };
+        let initial = view.width(style);
+        for width in 8193..=8224 {
+            view.longest = width;
+            assert_eq!(initial, view.width(style));
+        }
+        view.longest = 8225;
+        assert!(view.width(style) > initial);
+        view.longest = 255;
+        let short = view.width(style);
+        view.longest = 256;
+        assert!(view.width(style) > short);
     }
 }
