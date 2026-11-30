@@ -42,7 +42,7 @@ The x86_64 package was built for glibc 2.36 and exercised on Debian Bookworm und
 
 ## Windows
 
-The GNU x86_64 release cross-build produced a GUI frontend and a separate backend. Both PE32+ executables, their import tables, and the compressed archive were checked. A Windows runtime test is still needed before release. In a private test profile, launch `code-one-frontend.exe`, choose a directory, open a text file, create and move a new file, and exercise the terminal and folder picker.
+The GNU x86_64 release cross-build produced a GUI frontend and a separate backend. Under Wine 11 on Apple silicon, the extracted `fe83467` frontend opened a 1120 × 760 window, presented its first frame and started the backend in a disposable profile. Win32 mouse and keyboard messages targeted that window. A window capture showed the typed composer text, and the backend confirmed the layout switched to Editor. The backend answered the authenticated handshake and served every packaged preview resource from an unrelated working directory. Wine's missing DirectComposition API selected Rune's CPU renderer. Native Windows presentation, Explorer integration, driver behavior and performance still need a Windows desktop run.
 
 Windows workspace saves stage and flush a sibling file, then use the Windows replacement API with a backup of the displaced entry. Under Wine 11, the Windows backend saved a changed revision, preserved the other name of a hard-linked file, returned the current disk text on a stale save, and refused to replace a file held by an external writer.
 

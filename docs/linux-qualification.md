@@ -37,4 +37,11 @@ CODE_ONE_PROFILE="$run_dir/profile" CODE_ONE_CODEX_BIN=/nonexistent/disabled \
 
 In the editor, choose the fixture workspace, change the file, press Ctrl+S and read the result back from disk. Start a terminal in the same workspace and check both its directory and its output. For a Wayland run, provide a working Wayland session and unset `DISPLAY` before launch.
 
-Physical x86_64 hardware, hardware GPU drivers, high DPI, other distributions, installer integration and production-account services still require separate qualification. Timing under Rosetta and the virtual displays does not establish a performance baseline for physical Linux machines. The tested Linux archive contains the two native binaries and notices. It has no bundled web-preview assets.
+Physical x86_64 hardware, hardware GPU drivers, high DPI, other distributions, installer integration and production-account services still require separate qualification. Timing under Rosetta and the virtual displays does not establish a performance baseline for physical Linux machines. The original `31a98ff` archive contained the native binaries and notices only.
+
+
+## Portable browser preview
+
+A subsequent Linux package of `fe83467` bundled a release web build from the same revision. The test launched the extracted desktop frontend from an unrelated working directory containing a decoy `dist/index.html`. Its backend returned the real packaged index, JavaScript, WebAssembly, imported snippets and web notices; all 13 uncompressed responses matched the files in the archive byte for byte. Requests with gzip negotiated the packaged JS and Wasm streams and decompressed to the expected bytes. A separate run verified both the explicit `CODE_ONE_DIST` override and the development fallback to the working directory's `dist`.
+
+Clicking **Settings → General → Open browser preview** in the packaged Linux desktop opened Chromium 156 in the VM. It rendered Code: One, cleared the temporary connection fragment from the address, and displayed text typed into the composer.
