@@ -149,7 +149,7 @@ pub(super) fn copy(c: &mut Copy<'_>) -> Result<()> {
         }
     }
     c.note("A latest-run snapshot creates one historical result for local review; service SQLite alone does not establish whether it was seen. Import the result archive or browser export with the same legacy server ID as the profile key to reconcile read markers. Prior missing executions are never fabricated.");
-    c.note("Only rendered text enters the new transcript. Message payloads and ordered part JSON are retained in the migration archive; attachments, blobs, tool execution state, provider credentials, grants, events and worktree contents are not imported.");
+    c.note("User messages can include up to eight validated inline PNG, JPEG, GIF or WebP pictures. Messages previously imported without a stable local link and newly discovered pictures preceding imported history stay in the migration archive. A fresh destination can recover them in source order. External links, blob references, executable tool state and provider credentials are never followed.");
     Ok(())
 }
 fn project_exists(db: &Connection, id: &str) -> Result<bool> {
@@ -161,7 +161,7 @@ fn project_exists(db: &Connection, id: &str) -> Result<bool> {
     .map_err(e)
 }
 fn messages(c: &mut Copy<'_>) -> Result<()> {
-    let mut msgs=c.src.prepare("SELECT id,session_id,type,data FROM session_message ORDER BY session_id,seq,time_created,id").map_err(e)?;
+    let mut msgs=c.src.prepare("SELECT id,session_id,type,data,seq,time_created FROM session_message ORDER BY session_id,seq,time_created,id").map_err(e)?;
     let has_parts = has(c.src, "session_part")?;
     let mut parts = if has_parts {
         Some(c.src.prepare("SELECT ordinal,type,data FROM session_part WHERE session_id=?1 AND message_id=?2 ORDER BY ordinal").map_err(e)?)
@@ -182,6 +182,7 @@ fn messages(c: &mut Copy<'_>) -> Result<()> {
             deleted.insert(item.map_err(e)?);
         }
     }
+    let mut boundary: Option<(String, Option<Position>)> = None;
     for item in msgs
         .query_map([], |r| {
             Ok((
@@ -189,11 +190,13 @@ fn messages(c: &mut Copy<'_>) -> Result<()> {
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
+                r.get::<_, Option<i64>>(4)?,
+                r.get::<_, Option<i64>>(5)?,
             ))
         })
         .map_err(e)?
     {
-        let (id, sid, role, raw) = item.map_err(e)?;
+        let (id, sid, role, raw, seq, time) = item.map_err(e)?;
         if deleted.contains(&sid) {
             c.skip("destination-session-removed");
             continue;
@@ -226,9 +229,12 @@ fn messages(c: &mut Copy<'_>) -> Result<()> {
         }
         let key = json!([sid, id]).to_string();
         let v: Value = serde_json::from_str(&raw).unwrap_or_default();
+        // Rune emits direct user messages and stores queued prompt fields under payload.
+        let payload = &v["payload"];
         let body = if role == "user" {
             v["text"]
                 .as_str()
+                .or_else(|| payload["text"].as_str())
                 .map(str::to_owned)
                 .unwrap_or_else(|| fragment.join(""))
         } else if role == "assistant" {
@@ -247,30 +253,112 @@ fn messages(c: &mut Copy<'_>) -> Result<()> {
         } else {
             String::new()
         };
+        let files = if role == "user" {
+            v["files"]
+                .as_array()
+                .or_else(|| payload["files"].as_array())
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+        } else {
+            &[]
+        };
+        let photos = super::pictures::collect(c, &key, files);
+        let prior = !photos.is_empty() && payload_exists(c, &key)?;
+        let linked = prior && has(c.dst,"legacy_message_target")? && c.dst.query_row(
+            "SELECT EXISTS(SELECT 1 FROM legacy_message_target WHERE source=? AND original=?)",
+            params![c.source,key], |r| r.get::<_,bool>(0)).map_err(e)?;
+        let mut archive_only = false;
+        if prior && !linked {
+            // Older imports recorded the source ID but not which local message it became.
+            // Matching role/body cannot distinguish repeated prompts or native edits.
+            c.skip("unlinked-historical-image-turn");
+            archive_only = true;
+        } else if !photos.is_empty() && !prior {
+            if boundary.as_ref().is_none_or(|(s, _)| s != &sid) {
+                boundary = Some((sid.clone(), last_imported_position(c, &sid)?));
+            }
+            if boundary
+                .as_ref()
+                .and_then(|(_, p)| p.as_ref())
+                .is_some_and(|p| p > &(seq, time, id.clone()))
+            {
+                c.skip("historical-image-turn-before-imported-history");
+                archive_only = true;
+            }
+        }
         c.archive(
             "message-payload",
             &key,
             json!({"session":sid,"role":role,"data":raw,"parts":archives}),
         )?;
+        if archive_only {
+            continue;
+        }
+        let ids = photos.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
+        let body = code_one_protocol::images::wire(&body, &ids);
         if body.is_empty() {
             c.skip("messages-without-display-text");
             continue;
         }
-        if c.add("transcript-message", &key, &json!([role, body]))? && c.apply {
+        if c.add("transcript-message", &key, &json!([role, body]))? {
+            if !photos.is_empty() {
+                *c.report
+                    .added
+                    .entry("transcript-picture".into())
+                    .or_default() += photos.len();
+            }
+            if !c.apply {
+                continue;
+            }
             let local = c.id("session", &sid);
             let inserted = c
                 .dst
                 .execute(
                     "INSERT INTO message(task_id,role,body) SELECT id,?2,?3 FROM task WHERE id=?1",
-                    params![local, role, body],
+                    params![local, role, &*body],
                 )
                 .map_err(e)?;
             if inserted == 0 {
                 c.skip("destination-session-removed");
+            } else {
+                let sequence = c.dst.last_insert_rowid();
+                c.dst.execute("INSERT INTO legacy_message_target(source,original,sequence) VALUES(?1,?2,?3)",params![c.source,key,sequence]).map_err(e)?;
+                for photo in photos {
+                    photo.save(c.dst, &local)?;
+                }
             }
         }
     }
     Ok(())
+}
+
+type Position = (Option<i64>, Option<i64>, String);
+
+fn payload_exists(c: &Copy<'_>, key: &str) -> Result<bool> {
+    if !c.has_receipts {
+        return Ok(false);
+    }
+    c.dst.query_row("SELECT EXISTS(SELECT 1 FROM legacy_import WHERE source=? AND kind='message-payload' AND original=?)",params![c.source,key],|r|r.get(0)).map_err(e)
+}
+
+// Read the latest previously imported source position once per session with new images.
+fn last_imported_position(c: &Copy<'_>, sid: &str) -> Result<Option<Position>> {
+    if !c.has_receipts {
+        return Ok(None);
+    }
+    let mut q=c.src.prepare("SELECT seq,time_created,id FROM session_message WHERE session_id=? ORDER BY seq DESC,time_created DESC,id DESC").map_err(e)?;
+    let positions = q
+        .query_map([sid], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?))
+        })
+        .map_err(e)?;
+    for item in positions {
+        let pos = item.map_err(e)?;
+        if payload_exists(c, &json!([sid, &pos.2]).to_string())? {
+            return Ok(Some(pos));
+        }
+    }
+    Ok(None)
 }
 
 /// Keep historical calls visible in the activity log without creating runnable tool reviews.

@@ -14,7 +14,7 @@ The preview counts additions, existing receipts, changed records kept in their o
 | Original record | Recovered content |
 | --- | --- |
 | Service `project`, `project_directory` | Stable project identity, name and primary/additional folder hints. Choose folders in the native picker to grant access. |
-| `session_v2`, `session_message`, `session_part` | Task titles, archive state, matched project, user and assistant text in message order. Tool observations enter the session activity log with the original tool name, reported status and timestamp when present. Original message and part payloads are preserved separately for richer future readers. Permanent removal of an imported session clears linked private payloads and keeps its deletion receipt. |
+| `session_v2`, `session_message`, `session_part` | Task titles, archive state, matched project, user and assistant text in message order, and inline user pictures, including image-only turns. Tool observations enter the session activity log with the original tool name, reported status and timestamp when present. Original message and part payloads are preserved separately for richer future readers. Permanent removal of an imported session clears linked private payloads and keeps its deletion receipt. |
 | Desktop `code-one-manual-tasks` | Ordered questions and answers in a task enforcing Manual mode. A pending coaching placeholder remains pending source history and creates no fabricated reply. A matching live thread can attach to its earlier imported service task when the server matches the source key. Other threads retain their separate identities. Preview index metadata is retained per session. Permanent deletion clears the matched preview metadata and prevents later imports from recovering newly discovered windows for the deleted session. |
 | Window `document` rows | Unsent draft text matches a known session or Manual thread when possible. Other window drafts appear in the inbox’s Drafts section with Manual mode. A differing existing draft is preserved. Former shell input remains unexecuted text. |
 | Desktop skill/project library | Named projects and inert folder hints. Original skill registrations and project options stay in the archive for review before granting access or attaching a skill. |
@@ -22,6 +22,10 @@ The preview counts additions, existing receipts, changed records kept in their o
 | Native `automation-results` folders | SHA-256-named JSON results supply original execution IDs, names, timestamps, status and summaries. Matching `.seen` files preserve read state. An imported result that is locally opened stays read on subsequent imports. |
 | One-origin browser JSON export | Known localStorage run, seen, coaching, preview and library records, namespaced layout preferences and IndexedDB text drafts use the same typed adapters as desktop imports. The importer never enumerates installed browsers. |
 | Service `automation` | Definition, former target and last outcome. A last-run snapshot creates one historical observation for local review. Without its result archive, original read state and older executions remain unknown. “Triggered,” “Skipped,” and “Late” retain their original meanings. |
+
+Service imports recover up to eight inline PNG, JPEG, GIF or WebP files per user message. Each must decode, fit the native 4 MiB and dimension limits, and have a matching declared format. The original bytes stay available in the transcript, session export, and forked prompts. Paths, mentions, remote URLs, and media store references stay in the source archive. Import does not open them.
+
+Code: One now links each imported transcript row to its exact source record. Earlier imports lack that link. Replaying a snapshot reports previously imported picture turns without a link and keeps the existing conversation intact. It also reports late-discovered picture turns that would fall before already imported history. Import the complete snapshot into a fresh profile to recover those pictures in order.
 
 ## Export one legacy browser origin
 
@@ -93,7 +97,7 @@ The destination runs a text prompt independently and places its result in the au
 
 ## Coverage gaps
 
-Browser IndexedDB blobs, queued outbox records and caches, binary attachments, editor buffers and undo, tool widgets, exact fork timelines, old v1 service schemas, provider credentials, spending/reset settings, unknown application settings require separate recovery. Rich draft references remain unavailable until their original blobs can be resolved. Source-side shell/code automations, event triggers, session delivery, retries and expiring schedules require deliberate recreation. Archive snapshots cannot reconstruct executions they never recorded.
+Browser IndexedDB blobs, queued outbox records and caches, non-image attachments and referenced media blobs, editor buffers and undo, tool widgets, exact fork timelines, old v1 service schemas, provider credentials, spending/reset settings, unknown application settings require separate recovery. Rich draft references remain unavailable until their original blobs can be resolved. Source-side shell/code automations, event triggers, session delivery, retries and expiring schedules require deliberate recreation. Archive snapshots cannot reconstruct executions they never recorded.
 
 ## Validation
 

@@ -6,6 +6,7 @@ mod desktop;
 mod handoff;
 pub use handoff::{Handoff, activate_schedule, review_schedule};
 mod personal;
+mod pictures;
 mod result_sources;
 mod service;
 mod source;
@@ -24,6 +25,7 @@ pub fn init(db: &Connection) -> Result<()> {
  CREATE TABLE IF NOT EXISTS legacy_thread_target(source TEXT NOT NULL,record TEXT NOT NULL,server TEXT NOT NULL,kind TEXT NOT NULL,original TEXT NOT NULL,task TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,PRIMARY KEY(source,record));
  CREATE TABLE IF NOT EXISTS legacy_handoff(source TEXT NOT NULL,original TEXT NOT NULL,destination TEXT NOT NULL,review TEXT NOT NULL,PRIMARY KEY(source,original));
  CREATE INDEX IF NOT EXISTS import_local ON legacy_import(local_id,kind);
+ CREATE TABLE IF NOT EXISTS legacy_message_target(source TEXT NOT NULL,original TEXT NOT NULL,sequence INTEGER NOT NULL REFERENCES message(sequence) ON DELETE CASCADE,PRIMARY KEY(source,original));
  CREATE TABLE IF NOT EXISTS deleted_import_session(source TEXT NOT NULL, original TEXT NOT NULL, PRIMARY KEY(source,original));
  CREATE TABLE IF NOT EXISTS legacy_activity(task TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,entry TEXT NOT NULL,line TEXT NOT NULL,UNIQUE(task,entry));
  CREATE TABLE IF NOT EXISTS legacy_preview_session(source TEXT NOT NULL,original TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(source,original));
