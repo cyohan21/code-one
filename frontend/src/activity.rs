@@ -1,12 +1,14 @@
 //! Keep the log beside the working file; only build entries near the viewport.
 use crate::{Workspace, appearance::kit, session_export, shell::ghost};
-use code_one_protocol::tasks::Command;
+use code_one_protocol::{response_usage::RunDetails, tasks::Command};
+mod details;
 use rune::{El, ScrollSpec, TextStyle, col, el, row, text};
 
 #[derive(Default)]
 pub(crate) struct Log {
     id: Option<String>,
     lines: Option<Vec<String>>,
+    details: Option<RunDetails>,
 }
 
 pub(crate) fn open(s: &mut Workspace) {
@@ -17,6 +19,7 @@ pub(crate) fn open(s: &mut Workspace) {
         .map(|c| c.task.id.clone());
     s.activity = Some(Log {
         id: id.clone(),
+        details: None,
         lines: id.is_none().then(Vec::new),
     });
     if let Some(id) = id {
@@ -24,10 +27,11 @@ pub(crate) fn open(s: &mut Workspace) {
     }
 }
 
-pub(crate) fn receive(s: &mut Workspace, id: &str, value: &str) {
+pub(crate) fn receive(s: &mut Workspace, id: &str, value: &str, details: Option<RunDetails>) {
     if let Some(log) = &mut s.activity
         && log.id.as_deref() == Some(id)
     {
+        log.details = details;
         log.lines = Some(value.lines().map(str::to_owned).collect());
     }
 }
@@ -86,6 +90,9 @@ pub(crate) fn view(s: &Workspace, log: &Log) -> El {
                 .color(c.text_muted)
                 .truncate(),
         );
+    }
+    if let Some(latest) = &log.details {
+        body = body.child(details::view(latest));
     }
     let count = match &log.lines {
         Some(lines) if !lines.is_empty() => lines.len(),
