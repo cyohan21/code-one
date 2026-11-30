@@ -1,4 +1,5 @@
 mod changes;
+mod fork;
 mod parked;
 mod review;
 #[cfg(test)]
@@ -52,6 +53,7 @@ impl Store {
         code_one_backend::tools::schema(&db)?;
         code_one_backend::images::init(&db)?;
         parked::init(&db)?;
+        fork::init(&db)?;
         Ok(db)
     }
     pub fn open(root: &Path) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
@@ -144,6 +146,16 @@ impl Store {
             )
         })?;
         match command {
+            Command::ForkPoints {
+                source,
+                query,
+                before,
+            } => fork::list(&db, &source, &query, before),
+            Command::ForkSession { source, id, point } => {
+                let result = fork::create(&mut db, &source, &id, point)?;
+                crate::activity::sync(&db, &self.4, &id).map_err(|e| invalid(&e))?;
+                Ok(result)
+            }
             Command::PutPicture { task, picture } => {
                 code_one_backend::images::put(&db, &task, &picture).map_err(|e| invalid(&e))?;
                 Ok(Reply::PictureSaved)
@@ -153,7 +165,7 @@ impl Store {
                 .map_err(|e| invalid(&e)),
             Command::PromptHistory { project, .. } => {
                 let mut q = db.prepare("SELECT m.body FROM message m LEFT JOIN task_project p ON p.task=m.task_id
-                    WHERE m.role='user' AND p.project IS ?1 AND length(CAST(m.body AS BLOB)) BETWEEN 1 AND 262144
+                    LEFT JOIN fork_request f ON f.id=m.task_id WHERE m.role='user' AND m.sequence>coalesce(f.copied_through,0) AND p.project IS ?1 AND length(CAST(m.body AS BLOB)) BETWEEN 1 AND 262144
                     ORDER BY m.sequence DESC LIMIT 200").map_err(db_error)?;
                 let rows = q
                     .query_map([project], |r| r.get::<_, String>(0))

@@ -340,7 +340,8 @@ impl Workspace {
                 }
                 match reply {
                     Ok(
-                        Reply::PictureSaved
+                        Reply::ForkPoints { .. }
+                        | Reply::PictureSaved
                         | Reply::Picture(_)
                         | Reply::PromptHistory(_)
                         | Reply::FileMention(_),

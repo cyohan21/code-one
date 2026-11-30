@@ -24,6 +24,16 @@ pub const STALE_SEND: &str =
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Command {
+    ForkPoints {
+        source: String,
+        query: String,
+        before: Option<i64>,
+    },
+    ForkSession {
+        source: String,
+        id: String,
+        point: i64,
+    },
     PutPicture {
         task: String,
         picture: crate::images::Picture,
@@ -219,8 +229,18 @@ pub struct Conversation {
     pub newer: Option<i64>,
 }
 #[derive(Serialize, Deserialize)]
+pub struct ForkPoint {
+    pub sequence: i64,
+    pub preview: String,
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Reply {
+    ForkPoints {
+        rows: Vec<ForkPoint>,
+        more: bool,
+    },
     PictureSaved,
     Picture(crate::images::Picture),
     PromptHistory(Vec<String>),

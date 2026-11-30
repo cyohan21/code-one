@@ -330,3 +330,94 @@ fn images_are_preserved_across_recalled_prompts_then_deleted_with_the_final_refe
     db.execute("DELETE FROM task WHERE id=?", [&other]).unwrap();
     assert!(code_one_backend::images::get(&db, &id).is_err());
 }
+
+#[test]
+fn session_fork_copies_the_committed_prefix_without_replaying_actions_or_grants() {
+    let home = tempfile::tempdir().unwrap();
+    let store = Store::open(home.path()).unwrap();
+    let source = create(&store);
+    let fork = Uuid::new_v4().to_string();
+    let foreign = create(&store);
+    let point = {
+        let db = store.0.lock().unwrap();
+        db.execute("INSERT INTO local_project VALUES('p','Work')", [])
+            .unwrap();
+        db.execute("INSERT INTO task_project VALUES(?1,'p')", [&source])
+            .unwrap();
+        db.execute(
+            "INSERT OR REPLACE INTO task_tool_mode VALUES(?1,'build_unrestricted')",
+            [&source],
+        )
+        .unwrap();
+        db.execute("INSERT INTO message(task_id,role,body) VALUES(?1,'assistant','old answer'),(?1,'tool','saved result'),(?1,'user','Revise my prompt')",[&source]).unwrap();
+        let p = db.last_insert_rowid();
+        db.execute(
+            "INSERT INTO message(task_id,role,body) VALUES(?1,'assistant','later answer')",
+            [&source],
+        )
+        .unwrap();
+        p
+    };
+    let fork_command = || Command::ForkSession {
+        source: source.clone(),
+        id: fork.clone(),
+        point,
+    };
+    assert!(
+        store
+            .run_from(
+                Command::ForkSession {
+                    source: foreign,
+                    id: fork.clone(),
+                    point
+                },
+                false
+            )
+            .is_err()
+    );
+    for _ in 0..2 {
+        assert!(matches!(
+            store.run_from(fork_command(), false),
+            Ok(Reply::Saved)
+        ));
+    }
+    let c = open(&store, Command::Open { id: fork.clone() });
+    assert_eq!(c.draft, "Revise my prompt");
+    assert_eq!(c.task.project.as_deref(), Some("p"));
+    assert_eq!(
+        c.messages
+            .iter()
+            .map(|m| m.text.as_str())
+            .collect::<Vec<_>>(),
+        ["A private sample", "old answer", "saved result"]
+    );
+    assert_eq!(c.task.title, "A private sample (fork #1)");
+    assert!(c.latest_run.is_none());
+    let db = store.0.lock().unwrap();
+    assert_eq!(
+        code_one_backend::tools::mode_for_task(&db, &fork).unwrap(),
+        code_one_backend::tools::Mode::Build
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM agent_run WHERE task_id=?",
+            [&fork],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    drop(db);
+    store
+        .run_from(Command::Archive { id: fork.clone() }, false)
+        .unwrap();
+    store
+        .run_from(
+            Command::DeleteArchived {
+                id: Some(fork.clone()),
+            },
+            false,
+        )
+        .unwrap();
+    assert!(store.run_from(fork_command(), false).is_err());
+}
