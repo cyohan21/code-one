@@ -139,6 +139,11 @@ impl Workspace {
         if !self.connected || self.busy || self.composer.text.trim().is_empty() || self.running() {
             return;
         }
+        if self.providers.selection().is_none() {
+            self.status = "Select a connected model to send this task.".into();
+            return;
+        }
+        self.status.clear();
         if let Some(task) = &self.current {
             self.start_run(task.task.id.clone(), Some(self.composer.text.clone()));
             return;
