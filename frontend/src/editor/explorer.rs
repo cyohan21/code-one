@@ -61,6 +61,8 @@ pub(super) fn perform(
     s.editor.explorer.menu = None;
     match action {
         "open" => open_file(s, path),
+        #[cfg(not(target_arch = "wasm32"))]
+        "reveal" | "openExternal" => request(s, json!({"op":action,"path":path})),
         "side" => super::side::open(s, path),
         "timeline" => {
             s.editor.explorer.history = Some((path.to_owned(), "Loading Git history…".into()));
@@ -208,6 +210,20 @@ impl Editor {
         } else {
             menu = add(menu, "side", "Open to the Side", true);
             menu = add(menu, "open", "Open in Editor", true);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if !*dir && code_one_protocol::external_document(path) {
+                menu = add(menu, "openExternal", "Open in Default Application", true);
+            }
+            let label = if cfg!(target_os = "macos") {
+                "Reveal in Finder"
+            } else if cfg!(windows) {
+                "Reveal in File Explorer"
+            } else {
+                "Reveal in File Manager"
+            };
+            menu = add(menu.separator(), "reveal", label, true);
         }
         menu = add(
             menu.separator(),
