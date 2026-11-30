@@ -30,7 +30,13 @@ pub fn connect() -> Result<String> {
         Err(_) => {
             let mut exe = std::env::current_exe()?;
             exe.set_file_name(format!("code-one-backend{}", std::env::consts::EXE_SUFFIX));
-            let mut process = Command::new(exe)
+            let mut service = Command::new(exe);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                service.creation_flags(0x0800_0000); // CREATE_NO_WINDOW for the background service.
+            }
+            let mut process = service
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())

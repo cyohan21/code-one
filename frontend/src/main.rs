@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 #[cfg(not(target_arch = "wasm32"))]
 fn trace_launch(start: rune::time::Instant) {
     let Some(path) = std::env::var_os("CODE_ONE_LAUNCH_TRACE") else {

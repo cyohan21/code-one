@@ -2,10 +2,7 @@ use super::{Result, e};
 use crate::{projects, workspace::Workspace};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use std::{
-    fs::File,
-    path::{Component, Path, PathBuf},
-};
+use std::path::{Component, Path, PathBuf};
 
 pub const MAX_CONTENT: usize = 64 * 1024;
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, Eq, PartialEq)]
@@ -184,7 +181,12 @@ pub(super) fn grant(db: &Connection, project: &str, index: usize) -> Result<Gran
             |r| r.get(0),
         )
         .map_err(e)?;
-    let f = File::open(&path).map_err(e)?;
+    #[cfg(unix)]
+    let f = std::fs::File::open(&path).map_err(e)?;
+    #[cfg(windows)]
+    let f = cap_std::fs::Dir::open_ambient_dir(&path, cap_std::ambient_authority())
+        .map_err(e)?
+        .into_std_file();
     let meta = f.metadata().map_err(e)?;
     if !meta.is_dir() {
         return Err("The selected directory changed".into());
@@ -194,14 +196,8 @@ pub(super) fn grant(db: &Connection, project: &str, index: usize) -> Result<Gran
         use std::os::unix::fs::MetadataExt;
         format!("{}:{}", meta.dev(), meta.ino())
     };
-    #[cfg(not(unix))]
-    let actual = meta
-        .created()
-        .map_err(e)?
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(e)?
-        .as_nanos()
-        .to_string();
+    #[cfg(windows)]
+    let actual = projects::windows_identity(&f)?;
     if actual != identity {
         return Err("Folder grant changed. Choose the folder again.".into());
     }
