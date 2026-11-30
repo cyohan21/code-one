@@ -24,6 +24,9 @@ pub const STALE_SEND: &str =
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Command {
+    FileMention {
+        request: crate::mentions::Request,
+    },
     Bootstrap,
     Permissions {
         request: serde_json::Value,
@@ -205,6 +208,7 @@ pub struct Conversation {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Reply {
+    FileMention(crate::mentions::Result),
     Bootstrap(Vec<Reply>),
     Permissions(serde_json::Value),
     SessionExport(serde_json::Value),

@@ -54,10 +54,6 @@ pub struct Editor {
 }
 
 impl Editor {
-    pub(super) fn context_paths(&self) -> impl Iterator<Item = &str> {
-        self.files.keys().map(String::as_str)
-    }
-
     pub(super) fn context_text(&self, path: &str) -> Option<&str> {
         self.files.get(path).map(|buf| buf.edit.text.as_str())
     }

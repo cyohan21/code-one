@@ -65,6 +65,7 @@ pub struct Workspace {
     current: Option<Conversation>,
     composer: TextEdit,
     composer_options: composer::Suggestions,
+    file_mentions: composer::mentions::FileMentions,
     saved_alternative: Option<String>,
     pending_archive: Option<String>,
     draft_retry_at: f64,
@@ -179,6 +180,9 @@ impl Workspace {
         });
     }
     fn create(&mut self) {
+        if composer::mentions::pending(self) {
+            return;
+        }
         if self.saved_alternative.is_some() {
             return;
         }
@@ -299,7 +303,16 @@ impl Workspace {
                 if serial {
                     self.busy = false;
                 }
+                if let Command::FileMention { request } = cmd.as_ref() {
+                    let value = reply.and_then(|r| match r {
+                        Reply::FileMention(v) => Ok(v),
+                        _ => Err("Unexpected file response".into()),
+                    });
+                    composer::mentions::receive(self, request, value);
+                    return;
+                }
                 match reply {
+                    Ok(Reply::FileMention(_)) => {}
                     Ok(Reply::SessionExport(_)) => {} // The export worker delivers ExportResult after writing the file.
                     Ok(Reply::Bootstrap(replies)) => {
                         for (request, reply) in code_one_protocol::tasks::bootstrap_requests()
@@ -643,6 +656,9 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     while let Some(event) = s.inbox.as_ref().and_then(|rx| rx.try_recv().ok()) {
         s.handle(event);
         changed = true;
+    }
+    if s.connected {
+        composer::mentions::tick(s, tx);
     }
     let dirty = s.draft_dirty();
     #[cfg(target_arch = "wasm32")]

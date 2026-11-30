@@ -1,4 +1,5 @@
 mod context;
+pub(crate) mod mentions;
 use crate::{Workspace, appearance::kit, settings::Page, shell::button};
 pub(crate) use context::PickedText;
 use rune::{
@@ -7,7 +8,7 @@ use rune::{
 };
 use rune_theme_opencode::icons;
 const FONT: TextStyle = TextStyle::new(13., 440.).lh(20.);
-const MAX_DRAFT: usize = 256 * 1024;
+use code_one_protocol::mentions::MAX_BYTES as MAX_DRAFT;
 
 const COMMANDS: &[(&str, Page)] = &[
     ("/automation", Page::Automations),
@@ -94,13 +95,7 @@ fn choices(s: &Workspace) -> Option<(usize, Vec<String>)> {
             .map(|(n, _)| n.to_string())
             .collect()
     } else {
-        let query = token.strip_prefix('@')?.to_lowercase();
-        s.editor
-            .context_paths()
-            .filter(|n| n.to_lowercase().contains(&query))
-            .take(10)
-            .map(|path| format!("@{path}"))
-            .collect()
+        mentions::options(s, token.strip_prefix('@')?)
     };
     (!options.is_empty()).then_some((start, options))
 }
@@ -112,29 +107,12 @@ fn choose(s: &mut Workspace, choice: &str, tx: &mut Tx) {
     if !options.iter().any(|item| item == choice) {
         return;
     }
-    let insert = if let Some(path) = choice.strip_prefix('@') {
-        let Some(content) = s.editor.context_text(path) else {
-            return;
-        };
-        match context::block(path, content) {
-            Ok(block)
-                if s.composer.text.len() - (s.composer.focus - start) + block.len()
-                    <= MAX_DRAFT =>
-            {
-                block
-            }
-            Ok(_) => {
-                s.status = "The file and prompt exceed the 256 KiB draft limit.".into();
-                return;
-            }
-            Err(error) => {
-                s.status = error;
-                return;
-            }
-        }
-    } else {
-        format!("{choice} ")
-    };
+    if choice.starts_with('@') {
+        mentions::choose(s, choice, start);
+        tx.focus("composer", false);
+        return;
+    }
+    let insert = format!("{choice} ");
     s.composer.set_selection(start, s.composer.focus);
     s.composer.insert(&insert);
     s.composer_options = Suggestions::default();
@@ -167,6 +145,15 @@ fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
             _ => return false,
         }
+        return true;
+    }
+    if matches!(ev.key, Key::Enter | Key::Tab)
+        && !ev.mods.shift
+        && !ev.mods.cmd
+        && !ev.mods.ctrl
+        && !ev.mods.alt
+        && mentions::choose_when_ready(s)
+    {
         return true;
     }
     if s.running() && (ev.key == Key::Escape || (ev.mods.ctrl && ev.is_command('g'))) {
@@ -385,6 +372,19 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             }
             list =
                 list.child(item.on_press_tx(move |s: &mut Workspace, tx| choose(s, &choice, tx)));
+        }
+        if s.file_mentions.limited
+            && s.composer.text.get(..s.composer.focus).is_some_and(|t| {
+                t.rsplit(char::is_whitespace)
+                    .next()
+                    .is_some_and(|w| w.starts_with('@'))
+            })
+        {
+            list = list.child(
+                text("Refine your file search for more matches.")
+                    .font(FONT)
+                    .color(p.text_faint),
+            );
         }
         form = form.child(list);
     }

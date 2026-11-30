@@ -99,6 +99,11 @@ impl Store {
         if let Command::ExportSession { id } = &command {
             return export_session(&self.4.with_file_name("code-one.sqlite"), id);
         }
+        if let Command::FileMention { request } = command {
+            return code_one_backend::file_mentions::handle(&self.0, &self.1, &request)
+                .map(Reply::FileMention)
+                .map_err(|e| invalid(&e));
+        }
         if let Command::Permissions { request } = command {
             return self.review(request, native);
         }
@@ -137,7 +142,7 @@ impl Store {
             )
         })?;
         match command {
-            Command::Permissions { .. } => unreachable!(),
+            Command::FileMention { .. } | Command::Permissions { .. } => unreachable!(),
             Command::Activity { id } => {
                 let text = crate::activity::read(&db, &id).map_err(|e| invalid(&e))?;
                 Ok(Reply::Activity { id, text })
