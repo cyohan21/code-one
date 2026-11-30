@@ -112,3 +112,4 @@ pub fn dashboard() -> Result<(ProviderInfo, Result<Usage, String>), String> {
 
 mod reset;
 pub(crate) use reset::{change, controls};
+pub mod direct;
