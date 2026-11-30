@@ -107,3 +107,48 @@ fn bulk_archival_actions_update_private_logs_and_preserve_active_tasks() {
     assert!(store.run_from(Command::Open { id }, false).is_err());
     assert_eq!(open(&store, Command::Open { id: active }).messages.len(), 1);
 }
+
+#[test]
+fn restarted_tool_reviews_preserve_each_result_once_without_replay() {
+    let profile = tempfile::tempdir().unwrap();
+    let db = Store::open_database(profile.path()).unwrap();
+    crate::runs::init(&db).unwrap();
+    db.execute_batch(
+        "INSERT INTO task(id,title) VALUES('task','Restart fixture');
+         INSERT INTO agent_run(id,task_id,state) VALUES('run','task','awaiting_approval');
+         INSERT INTO tool_review(id,task,run,project,root,identity,mode,proposal,state)
+         VALUES ('first','task','run','project','','','plan','{\"tool\":\"read_file\"}','executing');",
+    ).unwrap();
+    db.execute(
+        "UPDATE tool_review SET state='succeeded',output='fixture' WHERE id='first'",
+        [],
+    )
+    .unwrap();
+    // Old builds could persist the result before writing its transcript entry.
+    db.execute_batch(
+        "DELETE FROM tool_receipt;
+         INSERT INTO tool_review(id,task,run,project,root,identity,mode,proposal,state,output)
+         SELECT 'second',task,run,project,root,identity,mode,proposal,state,output FROM tool_review WHERE id='first';
+         INSERT INTO tool_review(id,task,run,project,root,identity,mode,proposal,state)
+         SELECT 'unfinished',task,run,project,root,identity,mode,proposal,'executing' FROM tool_review WHERE id='first';",
+    ).unwrap();
+    drop(db);
+    for _ in 0..2 {
+        let store = Store::open(profile.path()).unwrap();
+        let db = store.0.lock().unwrap();
+        let counts: (i64, i64) = db.query_row(
+            "SELECT (SELECT count(*) FROM message WHERE role='tool' AND body=?1),(SELECT count(*) FROM tool_receipt)",
+            ["read_file · succeeded\nfixture"], |r| Ok((r.get(0)?, r.get(1)?)),
+        ).unwrap();
+        assert_eq!(counts, (2, 2));
+        for sql in [
+            "SELECT state FROM tool_review WHERE id='unfinished'",
+            "SELECT state FROM agent_run WHERE id='run'",
+        ] {
+            assert_eq!(
+                db.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap(),
+                "interrupted"
+            );
+        }
+    }
+}
