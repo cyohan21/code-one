@@ -88,6 +88,9 @@ pub(super) fn threads(c: &mut Copy<'_>) -> Result<()> {
             && prior(c, "session", &id)?;
         let local = if shared { service } else { candidate };
         if blocked(c, "manual-task", &key, &local)? || (shared && !present(c.dst, &local)?) {
+            if c.apply {
+                c.dst.execute("DELETE FROM legacy_archive WHERE source=?1 AND kind='manual-session-state' AND original=?2",params![c.source,json!(["code-one-manual-tasks",key]).to_string()]).map_err(e)?;
+            }
             c.skip("deleted-manual-task");
             continue;
         }
@@ -134,24 +137,29 @@ pub(super) fn threads(c: &mut Copy<'_>) -> Result<()> {
     }
     Ok(())
 }
-fn doc_target(c: &Copy<'_>, key: &str) -> Result<Option<String>> {
+enum Destination {
+    Task(String),
+    Detached,
+    Deleted,
+}
+fn doc_target(c: &Copy<'_>, key: &str) -> Result<Destination> {
     let Some((window, tab)) = key.split_once(":draft:") else {
-        return Ok(None);
+        return Ok(Destination::Detached);
     };
     if !window.starts_with("opencode.window.") || !window.ends_with(".dat") {
-        return Ok(None);
+        return Ok(Destination::Detached);
     }
     let (kind, id, server) = if let Some(id) = tab.strip_prefix("draft:") {
         ("draft", id, None)
     } else {
         let Some((server, url)) = tab.split_once('\n') else {
-            return Ok(None);
+            return Ok(Destination::Detached);
         };
         let Some((server_segment, id)) = url
             .strip_prefix("/server/")
             .and_then(|u| u.split_once("/session/"))
         else {
-            return Ok(None);
+            return Ok(Destination::Detached);
         };
         if server.is_empty()
             || id.is_empty()
@@ -159,7 +167,7 @@ fn doc_target(c: &Copy<'_>, key: &str) -> Result<Option<String>> {
             || base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(server.as_bytes())
                 != server_segment
         {
-            return Ok(None);
+            return Ok(Destination::Detached);
         }
         ("session", id, Some(server))
     };
@@ -175,16 +183,26 @@ fn doc_target(c: &Copy<'_>, key: &str) -> Result<Option<String>> {
         if let [only] = ids.as_slice()
             && present(c.dst, only)?
         {
-            return Ok(Some(only.clone()));
+            return Ok(Destination::Task(only.clone()));
         }
     }
     if server == Some(c.source) && prior(c, "session", id)? {
         let task = c.id("session", id);
         if present(c.dst, &task)? {
-            return Ok(Some(task));
+            return Ok(Destination::Task(task));
         }
+        return Ok(Destination::Deleted);
     }
-    Ok(None)
+    // Deletion cascades the thread binding but keeps content-free import receipts.
+    // A newly discovered window may use a different draft key for the same deleted task.
+    if c.has_receipts && has(c.dst,"legacy_thread_target")? && c.dst.query_row("SELECT EXISTS(SELECT 1 FROM legacy_import i
+        WHERE i.source=?1 AND i.kind='manual-task' AND json_extract(i.original,'$[2]')=?2
+        AND json_extract(i.original,'$[3]')=?3 AND (?4 IS NULL OR json_extract(i.original,'$[1]')=?4)
+        AND NOT EXISTS (SELECT 1 FROM legacy_thread_target t WHERE t.source=i.source AND t.record=i.original))",
+        params![c.source,kind,id,server], |r|r.get::<_,bool>(0)).map_err(e)? {
+        return Ok(Destination::Deleted);
+    }
+    Ok(Destination::Detached)
 }
 pub(super) fn drafts(c: &mut Copy<'_>) -> Result<()> {
     if !has(c.src, "document")? {
@@ -207,12 +225,17 @@ pub(super) fn drafts(c: &mut Copy<'_>) -> Result<()> {
         if text.is_empty() {
             continue;
         }
+        let destination = doc_target(c, &key)?;
+        if matches!(destination, Destination::Deleted) {
+            c.skip("deleted-session-draft");
+            continue;
+        }
         if !c.add("draft-text", &key, &json!(text))? {
             continue;
         }
         if c.apply {
             let mut attached = false;
-            if let Some(task) = doc_target(c, &key)? {
+            if let Destination::Task(task) = destination {
                 let updated = c
                     .dst
                     .execute(
