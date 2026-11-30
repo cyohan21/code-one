@@ -67,14 +67,23 @@ pub(super) fn read(path: &Path) -> Result<String> {
     read_in(&directory(parent)?)
 }
 
-pub(super) fn save(root: &Path, name: &str, markdown: &str) -> Result<()> {
-    let root = directory(root)?;
+fn child_directory(root: &Dir, name: &str) -> Result<Dir> {
     match root.create_dir(name) {
         Ok(()) => {}
         Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e.into()),
     }
-    let dir = root.open_dir_nofollow(name)?;
+    Ok(root.open_dir_nofollow(name)?)
+}
+
+pub(super) fn ensure_project_library(root: &Path) -> Result<()> {
+    let config = child_directory(&directory(root)?, ".opencode")?;
+    child_directory(&config, "skills")?;
+    Ok(())
+}
+
+pub(super) fn save(root: &Path, name: &str, markdown: &str) -> Result<()> {
+    let dir = child_directory(&directory(root)?, name)?;
     match read_in(&dir) {
         Ok(old) if old == markdown => return Ok(()),
         Ok(_) => return Err(Error::Conflict),
