@@ -344,7 +344,9 @@ impl Workspace {
                             });
                         }
                     }
-                    Ok(Reply::Activity { id, text }) => activity::receive(self, &id, &text),
+                    Ok(Reply::Activity { id, text, details }) => {
+                        activity::receive(self, &id, &text, details)
+                    }
                     Ok(Reply::Projects(value)) => {
                         let changed = value["action"] == "projects.select"
                             && value["selected"].as_str() != self.projects.selected().as_deref();

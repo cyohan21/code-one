@@ -1,6 +1,8 @@
 //! Text providers use the local Codex login. Credentials stay with the installed client.
 mod chat;
+mod receipt;
 pub use chat::{ChatError, stream};
+use code_one_protocol::response_usage::ResponseUsage;
 mod rpc;
 
 use rpc::{Error, Rpc};
@@ -143,6 +145,18 @@ pub fn stream_bound(
     bind: impl FnOnce(Option<String>) -> Result<(), String>,
     collect: impl FnMut(&str),
 ) -> Result<(), ChatError> {
+    stream_metered(provider, model, host, prompt, cancel, bind, collect).map(|_| ())
+}
+
+pub fn stream_metered(
+    provider: &str,
+    model: Option<&str>,
+    host: Option<&str>,
+    prompt: &str,
+    cancel: &AtomicBool,
+    bind: impl FnOnce(Option<String>) -> Result<(), String>,
+    collect: impl FnMut(&str),
+) -> Result<ResponseUsage, ChatError> {
     if provider == "codex" {
         return chat::stream_bound(prompt, model, cancel, bind, collect);
     }

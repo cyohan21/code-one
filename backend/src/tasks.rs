@@ -168,7 +168,9 @@ impl Store {
             Command::FileMention { .. } | Command::Permissions { .. } => unreachable!(),
             Command::Activity { id } => {
                 let text = crate::activity::read(&db, &id).map_err(|e| invalid(&e))?;
-                Ok(Reply::Activity { id, text })
+                let details =
+                    crate::runs::details(&db, &id).map_err(|e| invalid(&e.to_string()))?;
+                Ok(Reply::Activity { id, text, details })
             }
             Command::ExportSession { .. } => unreachable!(),
             Command::Home => {

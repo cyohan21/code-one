@@ -2,6 +2,7 @@
 mod connection;
 mod stream;
 use super::{ChatError, ModelInfo};
+use code_one_protocol::response_usage::ResponseUsage;
 pub use connection::{choice, forget_key, save_key, set_choice, set_host, statuses};
 use serde_json::{Value, json};
 use std::{
@@ -200,6 +201,7 @@ pub fn stream_at(
         |_| Ok(()),
         on_delta,
     )
+    .map(|_| ())
 }
 
 pub(super) fn stream_bound(
@@ -210,7 +212,7 @@ pub(super) fn stream_bound(
     cancel: &AtomicBool,
     bind: impl FnOnce(Option<String>) -> Result<(), String>,
     mut on_delta: impl FnMut(&str),
-) -> Result<(), ChatError> {
+) -> Result<ResponseUsage, ChatError> {
     if prompt.trim().is_empty()
         || prompt.len() > 512 * 1024
         || model.is_empty()
@@ -262,7 +264,7 @@ pub(super) fn stream_bound(
         ),
         "xai" => (
             "/v1/chat/completions".into(),
-            json!({"model":model,"stream":true,"messages":[{"role":"user","content":prompt}]}),
+            json!({"model":model,"stream_options":{"include_usage":true},"stream":true,"messages":[{"role":"user","content":prompt}]}),
         ),
         _ => {
             return Err(ChatError::Unavailable(
@@ -270,6 +272,10 @@ pub(super) fn stream_bound(
             ));
         }
     };
+    enum Frame {
+        Text(String),
+        End(ResponseUsage),
+    }
     let (tx, rx) = mpsc::sync_channel(16);
     let stopped = Arc::new(AtomicBool::new(false));
     let worker_stop = stopped.clone();
@@ -284,10 +290,10 @@ pub(super) fn stream_bound(
                 }
                 let response = request.send_json(body).map_err(failure)?;
                 stream::read(&id, response.into_body().into_reader(), &worker_stop, |s| {
-                    tx.send(Ok(Some(s))).is_ok()
+                    tx.send(Ok(Frame::Text(s))).is_ok()
                 })
             })();
-            let _ = tx.send(result.map(|()| None));
+            let _ = tx.send(result.map(Frame::End));
         })
         .map_err(|_| ChatError::Unavailable("Cannot start provider connection.".into()))?;
     loop {
@@ -296,8 +302,8 @@ pub(super) fn stream_bound(
             return Err(ChatError::Cancelled);
         }
         match rx.recv_timeout(Duration::from_millis(60)) {
-            Ok(Ok(Some(delta))) => on_delta(&delta),
-            Ok(Ok(None)) => return Ok(()),
+            Ok(Ok(Frame::Text(delta))) => on_delta(&delta),
+            Ok(Ok(Frame::End(usage))) => return Ok(usage),
             Ok(Err(reason)) => return Err(ChatError::Unavailable(reason)),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(_) => {
