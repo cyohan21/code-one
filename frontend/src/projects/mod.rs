@@ -1,0 +1,323 @@
+//! Projects settings. The native folder picker runs in the host. This surface sends stable
+//! project/folder IDs and cannot grant a filesystem location by typing or pasting a path.
+use crate::Workspace;
+use rune::{Cx, El, ScrollSpec, TextEdit, col, el, row, text, text_input, tok};
+use serde_json::{Value, json};
+
+#[derive(Default)]
+pub struct Projects {
+    snapshot: Value,
+    name: TextEdit,
+    editing: Option<String>,
+    rename: TextEdit,
+    confirm: Option<String>,
+    busy: bool,
+    error: String,
+}
+impl Projects {
+    pub fn open(&mut self) -> Value {
+        self.busy = true;
+        self.error.clear();
+        json!({"action":"projects.list"})
+    }
+    pub fn selected(&self) -> Option<String> {
+        self.snapshot["selected"].as_str().map(str::to_owned)
+    }
+    pub fn selected_name(&self) -> Option<&str> {
+        let id = self.snapshot["selected"].as_str()?;
+        entries(&self.snapshot, "projects")
+            .iter()
+            .find(|p| p["id"] == id)?
+            .get("name")?
+            .as_str()
+    }
+    pub fn receive(&mut self, reply: Value) {
+        self.busy = false;
+        if let Some(error) = reply["error"].as_str() {
+            self.error = error.into();
+            return;
+        }
+        self.error.clear();
+        self.confirm = None;
+        match reply["action"].as_str() {
+            Some("projects.create") => {
+                self.name.clear();
+                self.editing = reply["created"].as_str().map(str::to_owned);
+            }
+            Some("projects.delete") => self.editing = None,
+            _ => {}
+        }
+        if let Some(id) = &self.editing
+            && let Some(p) = entries(&reply, "projects")
+                .iter()
+                .find(|p| p["id"].as_str() == Some(id))
+            && matches!(
+                reply["action"].as_str(),
+                Some("projects.create" | "projects.rename")
+            )
+        {
+            self.rename = TextEdit::new(string(p, "name"));
+        }
+        self.snapshot = reply;
+    }
+    pub fn view(&self, _cx: &mut Cx<Workspace>) -> El {
+        let mut content=col().w_full().gap(12.)
+    .child(row().w_full().center_y().child(text("Projects").grow(1.).font(tok::type_::TITLE).color(tok::theme(true).text))
+      .child(button("Refresh","projects-refresh").disabled(self.busy).on_press(|s:&mut Workspace|send(s,json!({"action":"projects.list"})))))
+    .child(card().child(label("New project")).child(input(&self.name,"project-name","Project name","Name",self.busy,|p|&mut p.name))
+      .child(button("Create project","project-create").disabled(self.busy||self.name.text.trim().is_empty())
+        .on_press(|s:&mut Workspace|send(s,json!({"action":"projects.create","name":s.projects.name.text.trim()})))));
+        if !self.error.is_empty() {
+            content = content.child(
+                text(self.error.clone())
+                    .role("alert")
+                    .color(tok::theme(true).text),
+            );
+        }
+        if self.snapshot.is_null() && self.busy {
+            content = content.child(label("Loading…"));
+        }
+        let current = self.snapshot["selected"].as_str();
+        content = content.child(
+            card().child(title("Personal tasks")).child(
+                button(
+                    if current.is_none() {
+                        "Selected"
+                    } else {
+                        "Select personal tasks"
+                    },
+                    "project-personal",
+                )
+                .disabled(self.busy || current.is_none())
+                .on_press(|s: &mut Workspace| {
+                    send(s, json!({"action":"projects.select","project":Value::Null}))
+                }),
+            ),
+        );
+        for p in entries(&self.snapshot, "projects") {
+            let id = string(p, "id").to_owned();
+            let selected = current == Some(&id);
+            let mut info = row()
+                .w_full()
+                .gap(8.)
+                .center_y()
+                .child(title(string(p, "name")).grow(1.))
+                .child(
+                    button(
+                        if selected { "Selected" } else { "Select" },
+                        &format!("project-select-{id}"),
+                    )
+                    .disabled(self.busy || selected)
+                    .on_press({
+                        let id = id.clone();
+                        move |s: &mut Workspace| {
+                            send(s, json!({"action":"projects.select","project":id}))
+                        }
+                    }),
+                );
+            let editing = self.editing.as_deref() == Some(&id);
+            if !editing {
+                let name = string(p, "name").to_owned();
+                let project = id.clone();
+                info = info.child(
+                    button("Edit", &format!("project-edit-{id}"))
+                        .disabled(self.busy)
+                        .on_press(move |s: &mut Workspace| {
+                            s.projects.editing = Some(project.clone());
+                            s.projects.rename = TextEdit::new(&name);
+                            s.projects.confirm = None;
+                        }),
+                );
+            }
+            let n = p["tasks"].as_i64().unwrap_or(0);
+            let f = entries(p, "folders").len();
+            let mut item = card().child(info).child(label(format!(
+                "{n} {} • {f} {}",
+                if n == 1 { "task" } else { "tasks" },
+                if f == 1 { "folder" } else { "folders" }
+            )));
+            if editing {
+                item = item.child(self.details(p));
+            }
+            content = content.child(item);
+        }
+        col()
+            .w_full()
+            .h_full()
+            .padding(16.)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(content)
+    }
+    fn details(&self, p: &Value) -> El {
+        let id = string(p, "id");
+        let mut view=col().gap(8.).w_full()
+    .child(input(&self.rename,"project-rename","Edit project name","Name",self.busy,|p|&mut p.rename))
+    .child(button("Save name",&format!("rename-{id}"))
+      .disabled(self.busy|| self.rename.text.trim().is_empty() || self.rename.text.trim()==string(p,"name"))
+      .on_press({let id=id.to_owned();move|s:&mut Workspace|send(s,json!({"action":"projects.rename","project":id,"name":s.projects.rename.text.trim()}))}))
+    .child(label("Source folders"));
+        for (i, folder) in entries(p, "folders").iter().enumerate() {
+            let fid = string(folder, "id");
+            let approved = folder["approved"].as_bool().unwrap_or(false);
+            let enabled = folder["enabled"].as_bool().unwrap_or(false);
+            let role = if i == 0 {
+                "Primary folder"
+            } else {
+                "Additional folder"
+            };
+            let status = if !approved {
+                "Choose folder to grant access"
+            } else if enabled {
+                "Access enabled"
+            } else {
+                "Access disabled"
+            };
+            let mut controls = row().gap(6.);
+            if approved {
+                controls=controls.child(action(self,if enabled{"Disable"}else{"Enable"},format!("folder-enable-{fid}"),json!({"action":"projects.folder.enable","project":id,"folder":fid,"enabled":!enabled})));
+            }
+            if i > 0 {
+                controls = controls.child(action(
+                    self,
+                    "Make primary",
+                    format!("folder-primary-{fid}"),
+                    json!({"action":"projects.folder.primary","project":id,"folder":fid}),
+                ));
+            }
+            controls = controls.child(action(
+                self,
+                "Remove folder",
+                format!("folder-remove-{fid}"),
+                json!({"action":"projects.folder.remove","project":id,"folder":fid}),
+            ));
+            view = view.child(
+                col()
+                    .gap(4.)
+                    .w_full()
+                    .child(title(string(folder, "path")))
+                    .child(label(format!("{role} • {status}")))
+                    .child(controls),
+            );
+        }
+        view = view.child(action(
+            self,
+            "Choose folder…",
+            format!("project-pick-{id}"),
+            json!({"action":"projects.pick_folder","project":id}),
+        ));
+        let key = format!("project-delete-{id}");
+        let mut footer = row().gap(6.);
+        if self.confirm.as_deref() == Some(id) {
+            view = view.child(label(
+                "Remove this project and its folder grants? Its tasks and files are kept.",
+            ));
+            footer = footer
+                .child(
+                    button("Cancel", &format!("{key}-cancel"))
+                        .on_press(|s: &mut Workspace| s.projects.confirm = None),
+                )
+                .child(action(
+                    self,
+                    "Remove project",
+                    format!("{key}-confirm"),
+                    json!({"action":"projects.delete","project":id}),
+                ));
+        } else {
+            footer = footer
+                .child(
+                    button("Remove project", &key)
+                        .disabled(self.busy)
+                        .on_press({
+                            let id = id.to_owned();
+                            move |s: &mut Workspace| s.projects.confirm = Some(id.clone())
+                        }),
+                )
+                .child(
+                    button("Done", &format!("project-done-{id}"))
+                        .disabled(self.busy)
+                        .on_press(|s: &mut Workspace| {
+                            s.projects.editing = None;
+                            s.projects.confirm = None;
+                        }),
+                );
+        }
+        view.child(footer)
+    }
+}
+fn send(s: &mut Workspace, q: Value) {
+    if !s.projects.busy {
+        s.projects.busy = true;
+        s.projects.error.clear();
+        s.projects_request(q);
+    }
+}
+fn action(s: &Projects, caption: &str, key: String, q: Value) -> El {
+    button(caption, &key)
+        .disabled(s.busy)
+        .on_press(move |s: &mut Workspace| send(s, q.clone()))
+}
+fn button(caption: &str, key: &str) -> El {
+    let p = tok::theme(true);
+    el().key(key)
+        .label(caption)
+        .role("button")
+        .focusable(true)
+        .center()
+        .h(32.)
+        .px(10.)
+        .radius(6.)
+        .fill(p.control_off)
+        .child(
+            text(caption.to_owned())
+                .font(tok::type_::LABEL)
+                .color(p.text),
+        )
+}
+fn title(s: &str) -> El {
+    text(s.to_owned())
+        .font(tok::type_::BODY)
+        .color(tok::theme(true).text)
+}
+fn label(s: impl Into<String>) -> El {
+    text(s.into())
+        .font(tok::type_::LABEL)
+        .color(tok::theme(true).text_secondary)
+}
+fn card() -> El {
+    col()
+        .w_full()
+        .gap(7.)
+        .padding(12.)
+        .radius(8.)
+        .fill(tok::theme(true).card)
+}
+fn input(
+    v: &TextEdit,
+    key: &str,
+    caption: &str,
+    hint: &str,
+    busy: bool,
+    get: fn(&mut Projects) -> &mut TextEdit,
+) -> El {
+    let p = tok::theme(true);
+    text_input(v, tok::type_::BODY)
+        .key(key)
+        .label(caption)
+        .placeholder(hint, p.text_secondary)
+        .w_full()
+        .h(36.)
+        .px(8.)
+        .fill(p.control_off)
+        .radius(5.)
+        .color(p.text)
+        .disabled(busy)
+        .on_edit(move |s: &mut Workspace| get(&mut s.projects))
+}
+fn entries<'a>(v: &'a Value, key: &str) -> &'a [Value] {
+    v[key].as_array().map(Vec::as_slice).unwrap_or_default()
+}
+fn string<'a>(v: &'a Value, key: &str) -> &'a str {
+    v[key].as_str().unwrap_or_default()
+}
