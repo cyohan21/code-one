@@ -73,6 +73,14 @@ impl Workspace {
         self.root(root)?.list(path)
     }
 
+    /// Pins the selected parent while a local tool starts in that directory.
+    pub fn tool_directory(&self, root: usize, file_path: &str) -> io::Result<(File, PathBuf)> {
+        let (dir, name) = self.root(root)?.parent(file_path)?;
+        regular(&dir, name, OFlags::RDONLY)?;
+        let cwd = directory::pinned_cwd(&dir)?;
+        Ok((dir, cwd))
+    }
+
     pub fn read(&self, root: usize, path: &str) -> io::Result<Document> {
         let (dir, name) = self.root(root)?.parent(path)?;
         let file = regular(&dir, name, OFlags::RDONLY)?;

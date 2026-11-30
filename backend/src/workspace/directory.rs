@@ -94,21 +94,10 @@ impl Root {
         // The tool receives a relative leaf and its working directory is the open
         // parent itself, even if a path component was renamed after we opened it.
         #[cfg(target_os = "macos")]
-        let (program, args, cwd): (&str, &[&str], String) = {
-            use std::os::unix::fs::MetadataExt;
-            let id = dir.metadata()?;
-            (
-                "/usr/bin/trash",
-                &[],
-                format!("/.vol/{}/{}", id.dev(), id.ino()),
-            )
-        };
+        let (program, args): (&str, &[&str]) = ("/usr/bin/trash", &[]);
         #[cfg(target_os = "linux")]
-        let (program, args, cwd): (&str, &[&str], String) = (
-            "/usr/bin/gio",
-            &["trash", "--"],
-            format!("/proc/self/fd/{}", dir.as_raw_fd()),
-        );
+        let (program, args): (&str, &[&str]) = ("/usr/bin/gio", &["trash", "--"]);
+        let cwd = pinned_cwd(&dir)?;
         if !Path::new(program).is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -137,4 +126,17 @@ fn validate(component: &str) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+pub(super) fn pinned_cwd(dir: &File) -> io::Result<std::path::PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let id = dir.metadata()?;
+        Ok(format!("/.vol/{}/{}", id.dev(), id.ino()).into())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Ok(format!("/proc/self/fd/{}", dir.as_raw_fd()).into())
+    }
 }
