@@ -1,5 +1,5 @@
 [workspace]
-members = ["frontend"]
+members = ["backend", "frontend", "protocol"]
 resolver = "3"
 
 [workspace.package]
@@ -7,6 +7,9 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+code-one-protocol = { path = "protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 rune = { git = "https://github.com/anomalyco/rune", rev = "15041b21d7f9728c9c9284be4871d6c0924f11b9", default-features = false, features = ["accessibility", "embedded-fonts", "metal-backend"] }
 
 [workspace.lints.rust]
