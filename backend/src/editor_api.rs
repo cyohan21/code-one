@@ -1,5 +1,6 @@
 //! Human editor requests only. Native grant paths originate in Rune's picker;
 //! browser clients use the host picker. The service rejects browser-originated "grant".
+mod inline;
 use crate::{
     notebook::{Kernel, Notebook},
     workspace::Workspace,
@@ -16,6 +17,7 @@ use uuid::Uuid;
 type KernelSlot = Arc<Mutex<Option<Kernel>>>;
 #[derive(Default)]
 pub struct EditorApi {
+    inline: inline::Inline,
     projects: Mutex<HashMap<String, Arc<Project>>>,
 }
 struct Project {
@@ -36,6 +38,9 @@ impl EditorApi {
     }
 
     fn perform(&self, op: &str, r: &Value) -> io::Result<Value> {
+        if matches!(op, "inlineSettings" | "inlineModels" | "inlineSet") {
+            return self.inline.settings(op, r);
+        }
         if op == "grant" || op == "pick" {
             let paths = if op == "pick" {
                 let Some(folder) = choose_folder()? else {
@@ -92,6 +97,12 @@ impl EditorApi {
             .map_err(io::Error::other)?;
         let path = field(r, "path")?;
         match op {
+            "inlineComplete" | "inlineCancel" => {
+                if op == "inlineComplete" {
+                    workspace.tool_directory(root, path)?;
+                }
+                self.inline.complete(op, r)
+            }
             "list" => Ok(json!(workspace.list(root, path)?)),
             "read" => Ok(json!(workspace.read(root, path)?)),
             "save" => Ok(json!(workspace.save(

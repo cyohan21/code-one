@@ -1,6 +1,7 @@
 mod buffer;
 mod drag;
 mod history;
+mod inline;
 mod view;
 use crate::Workspace;
 use buffer::Buffer;
@@ -10,6 +11,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Default)]
 pub struct Editor {
+    inline: inline::Suggestions,
+    wake: Option<rune::Waker>,
     workspace: String,
     name: String,
     root: usize,
@@ -39,6 +42,10 @@ impl Editor {
         let ticket = response["ticket"].as_str().unwrap_or_default();
         let request = self.pending.remove(ticket).unwrap_or(Value::Null);
         let op = response["op"].as_str().unwrap_or_default();
+        if op.starts_with("inline") {
+            self.inline_response(&response, &request);
+            return;
+        }
         if let Some(old) = response["workspace"].as_str()
             && old != self.workspace
         {
@@ -55,7 +62,14 @@ impl Editor {
         let value = &response["value"];
         match op {
             "grant" | "pick" if !value.is_null() => {
-                *self = Self::default();
+                self.inline.stop();
+                let inline = std::mem::take(&mut self.inline);
+                let wake = self.wake.clone();
+                *self = Self {
+                    inline,
+                    wake,
+                    ..Default::default()
+                };
                 self.workspace = string(value, "id");
                 self.name = string(value, "name");
                 self.folders.insert(String::new(), array(value, "entries"));
@@ -209,23 +223,17 @@ fn array(v: &Value, key: &str) -> Vec<Value> {
 fn string(v: &Value, key: &str) -> String {
     v[key].as_str().unwrap_or_default().to_owned()
 }
-fn request(s: &mut Workspace, mut req: Value) {
+fn request(s: &mut Workspace, req: Value) {
     if matches!(req["op"].as_str(), Some("move" | "trash")) && !s.editor.pending.is_empty() {
         s.editor.status = "Wait for the current file operation to finish.".into();
         return;
     }
-    let id = uuid::Uuid::new_v4().to_string();
-    req["workspace"] = json!(s.editor.workspace);
-    req["root"] = json!(s.editor.root);
-    req["ticket"] = json!(id);
-    if req["op"] == "read" {
-        s.editor.last_read = id.clone();
-    }
-    s.editor.pending.insert(id, req.clone());
+    let req = s.editor.track(req);
     s.editor_request(req);
 }
 
 fn open_file(s: &mut Workspace, path: &str) {
+    s.editor.inline.stop();
     s.editor.selected = Some(path.into());
     s.editor.export_menu = false;
     if path.to_ascii_lowercase().ends_with(".ipynb") {

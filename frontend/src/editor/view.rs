@@ -12,7 +12,7 @@ use rune::{
 use rune_kit::{Kit, Markdown, glyphs};
 use serde_json::json;
 
-fn button(label: &str, key: &str) -> El {
+pub(super) fn button(label: &str, key: &str) -> El {
     let p = tok::theme(true);
     el().key(key)
         .role("button")
@@ -25,7 +25,7 @@ fn button(label: &str, key: &str) -> El {
         .fill(p.control_off)
         .child(text(label.to_owned()).font(tok::type_::LABEL).color(p.text))
 }
-fn small(label: &str) -> El {
+pub(super) fn small(label: &str) -> El {
     text(label.to_owned())
         .font(tok::type_::LABEL)
         .color(tok::theme(true).text_secondary)
@@ -455,10 +455,12 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             let b = s.editor.files.get_mut(&c).unwrap();
             b.note_change();
             b.changed();
+            s.editor.inline.edited();
         })
         .on_focus_change(move |s: &mut Workspace, has, _| {
             if !has && let Some(b) = s.editor.files.get_mut(&focus) {
                 b.finish_burst();
+                s.editor.inline.stop();
             }
         })
         .on_key_preview(move |s: &mut Workspace, ev, tx| shortcut(s, &key, ev, tx));
@@ -468,7 +470,37 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             .w_full()
             .min_h(0.)
             .scroll(ScrollSpec::default())
-            .child(field),
+            .child({
+                let mut paper = col().w_full().grow(1.).child(field);
+                if let Some((k, at, revision, words)) = &e.inline.ghost
+                    && k == path
+                    && *at == b.edit.focus
+                    && *at == b.edit.anchor
+                    && *revision == b.version
+                {
+                    if let Some([x, y]) = e.inline.point {
+                        paper = paper.child(
+                            text(words.clone())
+                                .absolute(x, y)
+                                .font(code_style())
+                                .color(tok::theme(true).text_secondary),
+                        );
+                    }
+                    paper = paper.on_layout_tx(|_: &mut Workspace, _, tx| {
+                        tx.read_elements(|s: &mut Workspace, nodes, _| {
+                            if let Some(n) = nodes
+                                .iter()
+                                .find(|n| n.key.as_deref() == Some("editor-source"))
+                                && let Some(c) = n.caret
+                            {
+                                s.editor.inline.point =
+                                    Some([c[0] - n.rect[0] + 2., c[1] - n.rect[1]]);
+                            }
+                        })
+                    });
+                }
+                paper
+            }),
     )
 }
 
@@ -551,6 +583,12 @@ fn code_style() -> TextStyle {
     TextStyle::new(13., 430.).lh(19.).mono()
 }
 fn shortcut(s: &mut Workspace, path: &str, ev: &KeyEvent, _: &mut Tx) -> bool {
+    if ev.key == Key::Tab && super::inline::accept(s, path) {
+        return true;
+    }
+    if ev.key == Key::Escape && s.editor.inline.ghost.take().is_some() {
+        return true;
+    }
     if let Some(redo) = history::shortcut(ev) {
         let b = s.editor.files.get_mut(path).unwrap();
         b.finish_burst();
