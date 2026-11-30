@@ -20,8 +20,49 @@ The preview counts additions, existing receipts, changed records kept in their o
 | Desktop skill/project library | Named projects and inert folder hints. Original skill registrations and project options stay in the archive for review before granting access or attaching a skill. |
 | `rune.settings`, preview editor choices | The first available compatible Agent/Editor preference can initialize an unconfigured destination. Existing destination layout takes precedence. The inline preference is retained for review because the destination also requires a model selection. |
 | Native `automation-results` folders | SHA-256-named JSON results supply original execution IDs, names, timestamps, status and summaries. Matching `.seen` files preserve read state. An imported result that is locally opened stays read on subsequent imports. |
-| One-origin browser JSON export | Known `openly.code-one.run.*`, `seen.*`, `coach.*`, preview session/editor keys, and saved library records use the same typed adapters. The importer never enumerates installed browsers. |
+| One-origin browser JSON export | Known localStorage run, seen, coaching, preview and library records, namespaced layout preferences and IndexedDB text drafts use the same typed adapters as desktop imports. The importer never enumerates installed browsers. |
 | Service `automation` | Definition, former target and last outcome. A last-run snapshot creates one historical observation for local review. Without its result archive, original read state and older executions remain unknown. “Triggered,” “Skipped,” and “Late” retain their original meanings. |
+
+## Export one legacy browser origin
+
+In the browser tab with the original Rune workspace open, run this one-time snippet in the developer console. It downloads selected workspace records and unsent text drafts from that origin. Use the downloaded JSON as the source for the dry-run and import commands above. Use the same source key as a corresponding service import to match session drafts. The download can contain private conversations.
+
+```js
+(async () => {
+    const records = {};
+    const supported = /^(?:openly\.code-one\.(?:run\.|seen\.|coach\.|sample-session\.)|code-one-library-|opencode\.global\.dat:code-one-library-)/;
+    for (const key of Object.keys(localStorage)) {
+        if (supported.test(key) || ["openly.code-one.preview.editor", "opencode.global.dat:rune.settings", "opencode.global.dat:settings.v3"].includes(key)) {
+            records[key] = localStorage.getItem(key);
+        }
+    }
+    const request = operation => new Promise((resolve, reject) => {
+        operation.onsuccess = () => resolve(operation.result);
+        operation.onerror = () => reject(operation.error);
+    });
+    const name = "opencode-rune-storage";
+    if ((await indexedDB.databases()).some(db => db.name === name)) {
+        const db = await request(indexedDB.open(name));
+        try {
+            if (db.objectStoreNames.contains("documents")) {
+                const docs = db.transaction("documents").objectStore("documents");
+                const keys = (await request(docs.getAllKeys())).filter(k =>
+                    typeof k === "string" && /^opencode\.window\..*\.dat:draft:/.test(k));
+                records[name + ":documents"] = Object.fromEntries(
+                    await Promise.all(keys.map(async k => [k, await request(docs.get(k))])));
+            }
+        } finally {
+            db.close();
+        }
+    }
+    const url = URL.createObjectURL(new Blob([JSON.stringify(records)], {type: "application/json"}));
+    const download = document.createElement("a");
+    download.href = url;
+    download.download = "code-one-workspace.json";
+    download.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+})();
+```
 
 ## Scheduler handoff
 
@@ -41,7 +82,7 @@ The destination runs a text prompt independently and places its result in the au
 
 ## Coverage gaps
 
-Browser IndexedDB, binary attachments, editor buffers and undo, tool widgets, exact fork timelines, old v1 service schemas, provider credentials, spending/reset settings, private activity files and unknown application settings require separate recovery. Rich draft references remain unavailable until their original blobs can be resolved. Source-side shell/code automations, interval and event triggers, multi-time or monthly cron expressions, session delivery, retries and expiring schedules require deliberate recreation. Archive snapshots cannot reconstruct executions they never recorded.
+Browser IndexedDB blobs, queued outbox records and caches, binary attachments, editor buffers and undo, tool widgets, exact fork timelines, old v1 service schemas, provider credentials, spending/reset settings, private activity files and unknown application settings require separate recovery. Rich draft references remain unavailable until their original blobs can be resolved. Source-side shell/code automations, interval and event triggers, multi-time or monthly cron expressions, session delivery, retries and expiring schedules require deliberate recreation. Archive snapshots cannot reconstruct executions they never recorded.
 
 ## Validation
 
