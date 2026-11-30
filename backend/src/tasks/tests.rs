@@ -252,3 +252,55 @@ fn concurrent_drafts_are_conditional_and_never_revive_archived_tasks() {
         Some(TaskChange::Closed { archived: false })
     ));
 }
+
+#[test]
+fn prompt_recall_is_scoped_and_byte_bounded() {
+    let home = tempfile::tempdir().unwrap();
+    let store = Store::open(home.path()).unwrap();
+    let personal = create(&store);
+    let scoped = create(&store);
+    {
+        let db = store.0.lock().unwrap();
+        db.execute("INSERT INTO local_project VALUES('work','Work')", [])
+            .unwrap();
+        db.execute("INSERT INTO task_project VALUES(?1,'work')", [&scoped])
+            .unwrap();
+        for (task, role, text) in [
+            (&personal, "user", "personal"),
+            (&scoped, "assistant", "answer"),
+            (&scoped, "user", "newest"),
+            (&scoped, "user", "newest"),
+        ] {
+            db.execute(
+                "INSERT INTO message(task_id,role,body) VALUES(?1,?2,?3)",
+                params![task, role, text],
+            )
+            .unwrap();
+        }
+        db.execute("UPDATE task SET draft='unfinished' WHERE id=?1", [scoped])
+            .unwrap();
+    }
+    let recall = |project| match store
+        .run_from(Command::PromptHistory { project, ticket: 1 }, false)
+        .unwrap()
+    {
+        Reply::PromptHistory(rows) => rows,
+        _ => panic!("expected prompt history"),
+    };
+    assert_eq!(recall(Some("work".into())), ["newest", "A private sample"]);
+    assert_eq!(recall(None), ["personal", "A private sample"]);
+    {
+        let db = store.0.lock().unwrap();
+        for n in 0..6 {
+            let full = format!("{n}{}", "a".repeat(262143));
+            db.execute(
+                "INSERT INTO message(task_id,role,body) VALUES(?1,'user',?2)",
+                params![personal, full],
+            )
+            .unwrap();
+        }
+    }
+    let rows = recall(None);
+    assert_eq!(rows.len(), 4);
+    assert!(rows[0].starts_with('5'));
+}
