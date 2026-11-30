@@ -180,34 +180,41 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         .radius(8.)
         .on_edit(|s: &mut Workspace| &mut s.composer)
         .on_submit(|s: &mut Workspace, _| s.create());
-    let mut compose = col().w_full().max_w(740.).gap(6.).child(field);
+    let mut compose = col()
+        .w_full()
+        .max_w(740.)
+        .padding(8.)
+        .gap(4.)
+        .fill(p.card)
+        .radius(12.)
+        .child(field);
     if let Some(popup) = crate::composer::popup(s) {
         compose = compose.child(popup);
     }
-    let compose = compose
-        .child(s.permissions.review_view(_cx))
+    let toolbar = row()
+        .w_full()
+        .center_y()
+        .gap(6.)
+        .child(s.permissions.mode_view(_cx))
+        .child(s.providers.chat_picker())
+        .child(el().grow(1.))
         .child(
-            row()
-                .center_y()
-                .gap(6.)
-                .child(s.permissions.mode_view(_cx))
-                .child(s.providers.chat_picker()),
-        )
-        .child(
-            button("Send", "send")
+            button("↑", "send")
+                .label("Send")
+                .size(32., 32.)
                 .disabled(
                     !s.connected || s.busy || s.composer.text.trim().is_empty() || s.running(),
                 )
                 .on_press(Workspace::create),
         );
-    let mut body = col().grow(1.).h_full().padding(18.).gap(12.).fill(p.bg);
-    if s.editor_layout {
-        body = body.child(
-            text("Editor")
-                .font(tok::type_::LABEL)
-                .color(p.text_secondary),
-        );
-    }
+    let compose = compose.child(s.permissions.review_view(_cx)).child(toolbar);
+    let mut body = col()
+        .grow(1.)
+        .shrink()
+        .h_full()
+        .padding(18.)
+        .gap(16.)
+        .fill(p.bg);
     if let Some(task) = &s.current {
         let mut messages = col().w_full().gap(10.);
         if let Some(anchor) = task.older {
