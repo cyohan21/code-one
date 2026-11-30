@@ -12,27 +12,31 @@ pub fn init(db: &Connection, root: &Path) -> Result<(), String> {
         CREATE TRIGGER IF NOT EXISTS activity_archive AFTER UPDATE OF archived ON task WHEN NEW.archived!=OLD.archived BEGIN INSERT INTO activity(task_id,detail) VALUES(NEW.id,CASE NEW.archived WHEN 1 THEN 'Task archived' ELSE 'Task restored' END); END;
         CREATE TRIGGER IF NOT EXISTS activity_run AFTER INSERT ON agent_run BEGIN INSERT INTO activity(task_id,detail) VALUES(NEW.task_id,'Agent started · '||COALESCE(NEW.model,'default model')); END;
         CREATE TRIGGER IF NOT EXISTS activity_end AFTER UPDATE OF state ON agent_run WHEN NEW.state!=OLD.state BEGIN INSERT INTO activity(task_id,detail) VALUES(NEW.task_id,'Agent '||NEW.state); END;").map_err(|e|e.to_string())?;
-    fs::create_dir_all(root).map_err(|e| e.to_string())?;
-    for entry in fs::read_dir(root).map_err(|e| e.to_string())?.flatten() {
-        let file = entry.path();
-        if file.extension().is_some_and(|ext| ext == "log")
-            && let Some(id) = file.file_stem().and_then(|s| s.to_str())
-            && uuid::Uuid::parse_str(id).is_ok()
-        {
-            sync(db, root, id)?;
-        }
-    }
-    let mut q = db
-        .prepare("SELECT DISTINCT task_id FROM activity")
-        .map_err(|e| e.to_string())?;
-    for id in q
-        .query_map([], |r| r.get::<_, String>(0))
+    // Keep crash recovery proportional to the number of unfinished exports.
+    if !db
+        .table_exists(None, "activity_dirty")
         .map_err(|e| e.to_string())?
     {
-        let id = id.map_err(|e| e.to_string())?;
-        if !root.join(format!("{id}.log")).exists() {
-            sync(db, root, &id)?;
-        }
+        db.execute_batch("BEGIN;
+        CREATE TABLE activity_dirty(task_id TEXT PRIMARY KEY);
+        INSERT INTO activity_dirty SELECT id FROM task;
+        CREATE TRIGGER dirty_activity AFTER INSERT ON activity BEGIN INSERT OR IGNORE INTO activity_dirty VALUES(NEW.task_id); END;
+        CREATE TRIGGER dirty_deleted_task AFTER DELETE ON task BEGIN INSERT OR IGNORE INTO activity_dirty VALUES(OLD.id); END;
+        COMMIT;").map_err(|e|e.to_string())?;
+    }
+    fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    db.execute_batch("CREATE TRIGGER IF NOT EXISTS activity_tool AFTER INSERT ON tool_event BEGIN
+        INSERT INTO activity(task_id,detail) SELECT task,'Tool '||json_extract(proposal,'$.tool')||' · '||NEW.state||' · '||COALESCE(json_extract(proposal,'$.path'),json_extract(proposal,'$.name'),'') FROM tool_review WHERE id=NEW.review; END;").map_err(|e| e.to_string())?;
+    let mut q = db
+        .prepare("SELECT task_id FROM activity_dirty")
+        .map_err(|e| e.to_string())?;
+    let dirty = q
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    for id in dirty {
+        sync(db, root, &id)?;
     }
     Ok(())
 }
@@ -55,11 +59,21 @@ pub fn read(db: &Connection, id: &str) -> Result<String, String> {
     }
     Ok(text)
 }
-pub fn sync(db: &Connection, root: &Path, id: &str) -> Result<(), String> {
-    if uuid::Uuid::parse_str(id).is_err() {
-        return Ok(());
+fn filename(id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    match uuid::Uuid::parse_str(id) {
+        Ok(uuid) if uuid.to_string() == id => format!("{id}.log"),
+        _ => format!("{:x}.log", Sha256::digest(id.as_bytes())),
     }
-    let path = root.join(format!("{id}.log"));
+}
+pub fn sync(db: &Connection, root: &Path, id: &str) -> Result<(), String> {
+    export(db, root, id)?;
+    db.execute("DELETE FROM activity_dirty WHERE task_id=?1", [id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+fn export(db: &Connection, root: &Path, id: &str) -> Result<(), String> {
+    let path = root.join(filename(id));
     if db
         .query_row("SELECT 1 FROM task WHERE id=?1", [id], |_| Ok(()))
         .optional()
@@ -72,6 +86,9 @@ pub fn sync(db: &Connection, root: &Path, id: &str) -> Result<(), String> {
         };
     }
     let text = read(db, id)?;
+    if fs::read(&path).is_ok_and(|bytes| bytes == text.as_bytes()) {
+        return Ok(());
+    }
     let mut staged = tempfile::NamedTempFile::new_in(root).map_err(|e| e.to_string())?;
     staged
         .write_all(text.as_bytes())

@@ -166,14 +166,20 @@ impl Store {
                 tx.execute("UPDATE app_view SET selected=NULL WHERE selected=?1", [&id])
                     .map_err(db_error)?;
                 tx.commit().map_err(db_error)?;
+                crate::activity::sync(&db, &self.4, &id).map_err(|e| invalid(&e))?;
                 Ok(Reply::Saved)
             }
             Command::RestoreArchive { id } => {
-                db.execute(
-                    "UPDATE task SET archived=0 WHERE archived=1 AND (?1 IS NULL OR id=?1)",
-                    [&id],
-                )
-                .map_err(db_error)?;
+                let mut q = db.prepare("UPDATE task SET archived=0 WHERE archived=1 AND (?1 IS NULL OR id=?1) RETURNING id").map_err(db_error)?;
+                let restored = q
+                    .query_map([id], |r| r.get::<_, String>(0))
+                    .map_err(db_error)?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .map_err(db_error)?;
+                drop(q);
+                for id in restored {
+                    crate::activity::sync(&db, &self.4, &id).map_err(|e| invalid(&e))?;
+                }
                 Ok(Reply::Saved)
             }
             Command::DeleteArchived { id } => {
