@@ -35,8 +35,8 @@ impl Projects {
             .get("name")?
             .as_str()
     }
-    pub(super) fn selector(&self) -> El {
-        let label = self.selected_name().unwrap_or("Personal tasks");
+    pub(super) fn selector(&self, project: Option<&str>) -> El {
+        let label = self.name_for(project).unwrap_or("Personal tasks");
         let mut picker = col().w_fit().child(
             crate::composer::picker("project-selection", None, label)
                 .label("Choose project")
@@ -54,7 +54,7 @@ impl Projects {
                     .iter()
                     .filter_map(|p| Some((Some(p["id"].as_str()?), p["name"].as_str()?))),
             ) {
-                let selected = self.snapshot["selected"].as_str() == id;
+                let selected = project == id;
                 let key = format!("choose-project-{}", id.unwrap_or("personal"));
                 let id = id.map(str::to_owned);
                 menu = menu.child(
@@ -77,8 +77,8 @@ impl Projects {
         }
         picker
     }
-    pub(super) fn primary_path(&self) -> Option<&str> {
-        let id = self.snapshot["selected"].as_str()?;
+    pub(super) fn primary_path(&self, project: Option<&str>) -> Option<&str> {
+        let id = project?;
         let project = entries(&self.snapshot, "projects")
             .iter()
             .find(|p| p["id"] == id)?;

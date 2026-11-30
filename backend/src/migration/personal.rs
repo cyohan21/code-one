@@ -250,6 +250,9 @@ pub(super) fn drafts(c: &mut Copy<'_>) -> Result<()> {
                 // A detached recovered draft stays inert, including words from shell-mode fields.
                 insert_task(c, &id, &title(text, "Recovered draft"), true)?;
                 c.dst
+                    .execute("INSERT INTO new_draft(task) VALUES(?)", [&id])
+                    .map_err(e)?;
+                c.dst
                     .execute("UPDATE task SET draft=?2 WHERE id=?1", params![id, text])
                     .map_err(e)?;
             }

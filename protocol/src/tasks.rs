@@ -66,6 +66,20 @@ pub enum Command {
     CancelRun {
         id: String,
     },
+    Park {
+        id: String,
+        text: String,
+        mode: String,
+        project: Option<String>,
+    },
+    Promote {
+        id: String,
+        previous: String,
+        text: String,
+    },
+    DiscardParked {
+        id: String,
+    },
     Organize {
         id: String,
         edit: InboxEdit,
@@ -105,6 +119,8 @@ pub enum Command {
         id: String,
     },
     Draft {
+        #[serde(default)]
+        parked: bool,
         id: String,
         previous: String,
         text: String,
@@ -143,6 +159,8 @@ pub enum InboxEdit {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Task {
+    #[serde(default)]
+    pub parked: bool,
     #[serde(default)]
     pub pinned: bool,
     #[serde(default)]

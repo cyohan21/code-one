@@ -162,6 +162,16 @@ impl Jobs {
         let cancel = Arc::new(AtomicBool::new(false));
         let mut guard = store.lock().map_err(|_| "Storage lock failed")?;
         let tx = guard.transaction().map_err(|e| e.to_string())?;
+        if tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM new_draft WHERE task=?)",
+                [task],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(|e| e.to_string())?
+        {
+            return Err("Send the first message before starting a run".into());
+        }
         if let Ok(existing) = snapshot(&tx, id) {
             let params: (Option<String>, Option<String>) = tx
                 .query_row(

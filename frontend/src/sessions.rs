@@ -60,11 +60,7 @@ impl Workspace {
         if self.navigation.is_none() {
             return;
         }
-        if self
-            .current
-            .as_ref()
-            .is_some_and(|task| task.draft != self.composer.text)
-        {
+        if self.draft_dirty() {
             self.save_draft();
             return;
         }
@@ -72,6 +68,7 @@ impl Workspace {
             Some(id) => self.request(Command::Open { id }),
             None => {
                 self.permissions.new_task();
+                self.reset_new_id();
                 self.current = None;
                 self.composer.clear();
                 self.remember();

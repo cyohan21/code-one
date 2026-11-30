@@ -1,4 +1,5 @@
 mod changes;
+mod parked;
 mod review;
 #[cfg(test)]
 mod tests;
@@ -48,6 +49,7 @@ impl Store {
         code_one_backend::projects::init(&db)?;
         code_one_backend::migration::init(&db)?;
         code_one_backend::tools::schema(&db)?;
+        parked::init(&db)?;
         Ok(db)
     }
     pub fn open(root: &Path) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
@@ -199,6 +201,22 @@ impl Store {
                 crate::runs::snapshot(&db, &id)
                     .map(Reply::Run)
                     .map_err(|e| invalid(&e))
+            }
+            Command::Park {
+                id,
+                text,
+                mode,
+                project,
+            } => parked::park(&mut db, &id, &text, &mode, project.as_deref()),
+            Command::Promote { id, previous, text } => {
+                let reply = parked::promote(&mut db, &id, &previous, &text)?;
+                crate::activity::sync(&db, &self.4, &id).map_err(|e| invalid(&e))?;
+                Ok(reply)
+            }
+            Command::DiscardParked { id } => {
+                let reply = parked::discard(&mut db, &id)?;
+                crate::activity::sync(&db, &self.4, &id).map_err(|e| invalid(&e))?;
+                Ok(reply)
             }
             Command::Organize { id, edit } => {
                 use code_one_protocol::tasks::InboxEdit;
@@ -356,7 +374,7 @@ impl Store {
             }
             Command::List { archived } => {
                 let mut query = db
-                    .prepare("SELECT t.id,t.title,p.project,coalesce(i.pinned,0),coalesce(i.unread,0) FROM task t LEFT JOIN task_project p ON p.task=t.id LEFT JOIN task_inbox i ON i.task=t.id WHERE t.archived=?1 ORDER BY coalesce(i.pinned,0) DESC,t.rowid DESC")
+                    .prepare("SELECT t.id,t.title,p.project,coalesce(i.pinned,0),coalesce(i.unread,0),EXISTS(SELECT 1 FROM new_draft d WHERE d.task=t.id) FROM task t LEFT JOIN task_project p ON p.task=t.id LEFT JOIN task_inbox i ON i.task=t.id WHERE t.archived=?1 ORDER BY coalesce(i.pinned,0) DESC,t.rowid DESC")
                     .map_err(db_error)?;
                 let rows = query
                     .query_map([archived], |row| {
@@ -366,6 +384,7 @@ impl Store {
                             project: row.get(2)?,
                             pinned: row.get(3)?,
                             unread: row.get(4)?,
+                            parked: row.get(5)?,
                         })
                     })
                     .map_err(db_error)?;
@@ -467,14 +486,19 @@ impl Store {
             }
             Command::RefreshTask { id } => conversation(&db, &id, None),
             Command::History { id, anchor, older } => conversation(&db, &id, Some((anchor, older))),
-            Command::Draft { id, previous, text } => {
+            Command::Draft {
+                id,
+                previous,
+                text,
+                parked,
+            } => {
                 if text.len() > 256 * 1024 {
                     return Err(invalid("Draft is too large"));
                 }
                 if db
                     .execute(
-                        "UPDATE task SET draft=?3 WHERE id=?1 AND archived=0 AND draft IN (?2,?3)",
-                        params![id, previous, text],
+                        "UPDATE task SET draft=?3 WHERE id=?1 AND archived=0 AND draft IN (?2,?3) AND EXISTS(SELECT 1 FROM new_draft WHERE task=?1)=?4",
+                        params![id, previous, text, parked],
                     )
                     .map_err(db_error)?
                     == 0
@@ -503,9 +527,9 @@ impl Store {
     }
 }
 fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<Reply, Failure> {
-    let (title, draft, pinned, unread) = db
-        .query_row("SELECT t.title,t.draft,coalesce(i.pinned,0),coalesce(i.unread,0) FROM task t LEFT JOIN task_inbox i ON i.task=t.id WHERE t.id=?1", [id], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+    let (title, draft, pinned, unread, parked) = db
+        .query_row("SELECT t.title,t.draft,coalesce(i.pinned,0),coalesce(i.unread,0),EXISTS(SELECT 1 FROM new_draft d WHERE d.task=t.id) FROM task t LEFT JOIN task_inbox i ON i.task=t.id WHERE t.id=?1", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })
         .optional()
         .map_err(db_error)?
@@ -563,6 +587,7 @@ fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<
         task: Task {
             pinned,
             unread,
+            parked,
             project,
             id: id.to_owned(),
             title,

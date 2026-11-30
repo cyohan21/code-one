@@ -93,16 +93,14 @@ fn choices(s: &Workspace) -> Option<(usize, Vec<String>)> {
             .filter(|(n, _)| n.starts_with(token))
             .map(|(n, _)| n.to_string())
             .collect()
-    } else if let Some(query) = token.strip_prefix('@') {
-        let query = query.to_lowercase();
+    } else {
+        let query = token.strip_prefix('@')?.to_lowercase();
         s.editor
             .context_paths()
             .filter(|n| n.to_lowercase().contains(&query))
             .take(10)
             .map(|path| format!("@{path}"))
             .collect()
-    } else {
-        return None;
     };
     (!options.is_empty()).then_some((start, options))
 }
@@ -261,7 +259,7 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .key("composer")
         .label("Task prompt")
         .placeholder(
-            if s.current.is_some() {
+            if !s.starting() {
                 "Add follow-up, / for commands, @ for context…"
             } else {
                 "Ask anything, / for commands, @ for context…"
@@ -320,7 +318,7 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     }
     let enabled = running
         || (s.connected
-            && !s.busy
+            && (!s.busy || s.starting())
             && s.saved_alternative.is_none()
             && !s.composer.text.trim().is_empty());
     let (action, label, glyph) = if running {
@@ -395,6 +393,11 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
 
 pub(super) fn location(s: &Workspace) -> El {
     let p = &kit().c;
+    let selected = s.projects.selected();
+    let project = s
+        .current
+        .as_ref()
+        .map_or(selected.as_deref(), |c| c.task.project.as_deref());
     let mut location = row()
         .key("prompt-location")
         .h(40.)
@@ -403,7 +406,7 @@ pub(super) fn location(s: &Workspace) -> El {
         .px(8.)
         .gap(6.)
         .center_y()
-        .child(s.projects.selector())
+        .child(s.projects.selector(project))
         .child(
             el().key("start-in-folder")
                 .role("button")
@@ -420,7 +423,7 @@ pub(super) fn location(s: &Workspace) -> El {
                     s.projects_request(serde_json::json!({"action":"projects.start_in_folder"}))
                 }),
         );
-    if let Some(path) = s.projects.primary_path() {
+    if let Some(path) = s.projects.primary_path(project) {
         location = location.child(
             text(path.to_owned())
                 .font(FONT)

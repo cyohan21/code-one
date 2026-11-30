@@ -42,6 +42,7 @@ fn paging_preserves_message_order_and_draft_on_reopen() {
     store
         .run_from(
             Command::Draft {
+                parked: false,
                 id: id.clone(),
                 previous: String::new(),
                 text: "Continue here".into(),
@@ -210,6 +211,7 @@ fn concurrent_drafts_are_conditional_and_never_revive_archived_tasks() {
     let draft = |previous: &str, text: &str| {
         store.run_from(
             Command::Draft {
+                parked: false,
                 id: id.clone(),
                 previous: previous.into(),
                 text: text.into(),

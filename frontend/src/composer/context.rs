@@ -4,15 +4,15 @@ use rune::{FileDialogOptions, FileHandle, Tx};
 
 #[derive(PartialEq)]
 struct Destination {
-    task: Option<String>,
+    task: String,
     last_user: Option<i64>,
     project: Option<String>,
 }
 
 impl Destination {
-    fn current(s: &Workspace) -> Self {
+    fn current(s: &mut Workspace) -> Self {
         Self {
-            task: s.current.as_ref().map(|t| t.task.id.clone()),
+            task: s.compose_id(),
             last_user: s.current.as_ref().and_then(|t| t.last_user),
             project: s.projects.selected(),
         }
