@@ -263,11 +263,22 @@ pub fn enable_for_project(
     name: &str,
     enabled: bool,
 ) -> Result<()> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    update_project_skill(&tx, project, name, enabled)?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub(crate) fn update_project_skill(
+    tx: &Connection,
+    project: &str,
+    name: &str,
+    enabled: bool,
+) -> Result<()> {
     if project.trim().is_empty() || project.len() > 4096 {
         return Err(Error::Invalid("Select a project".into()));
     }
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    lookup(&tx, name)?;
+    lookup(tx, name)?;
     if enabled {
         tx.execute(
             "INSERT INTO project_skills(project,name,position)
@@ -281,6 +292,5 @@ pub fn enable_for_project(
             params![project, name],
         )?;
     }
-    tx.commit()?;
     Ok(())
 }

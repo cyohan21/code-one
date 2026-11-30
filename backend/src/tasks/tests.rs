@@ -662,3 +662,84 @@ fn historical_and_new_response_traces_reach_the_same_session_file_once() {
     );
     assert_eq!(std::fs::read_to_string(path.unwrap()).unwrap(), text);
 }
+
+#[test]
+fn folder_sessions_inherit_grants_and_skills_and_move_independently() {
+    use code_one_backend::{projects, skills};
+    use serde_json::json;
+    let profile = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    let source = source.path().canonicalize().unwrap();
+    let library = profile.path().join("SKILL.md");
+    std::fs::write(&library, "Review the notes.").unwrap();
+    let project = |request| match store
+        .run_from(Command::Projects { request }, false)
+        .unwrap()
+    {
+        Reply::Projects(value) => value,
+        _ => panic!("Expected folder snapshot"),
+    };
+    let empty =
+        project(json!({"action":"projects.create","name":"Personal notes"}))["created"].clone();
+    let folder = project(json!({"action":"projects.create","name":"Client work"}))["created"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    {
+        let mut db = store.0.lock().unwrap();
+        projects::grant_selected(&db, &folder, &source).unwrap();
+        skills::register(&mut db, "review", &library).unwrap();
+    }
+    project(json!({"action":"projects.skill","project":folder,"name":"review","enabled":true}));
+    let a = create(&store);
+    let b = create(&store);
+    let check = |id: &str, expected: Option<&str>, mapped, inherited| {
+        let db = store.0.lock().unwrap();
+        let bound = projects::bound_project(&db, id).unwrap();
+        assert_eq!(bound.as_deref(), expected);
+        let roots = bound
+            .as_ref()
+            .map(|f| projects::scope(&db, f).unwrap())
+            .unwrap_or_default();
+        assert_eq!(roots.contains(&source), mapped);
+        let tool_context = store.5.context(&db, id).unwrap().unwrap_or_default();
+        assert_eq!(tool_context.contains(source.to_str().unwrap()), mapped);
+        let resolved = skills::resolve(&db, bound.as_deref(), "Hello").unwrap();
+        assert_eq!(
+            resolved.iter().any(|s| s.markdown == "Review the notes."),
+            inherited
+        );
+    };
+    check(&a, Some(&folder), true, true);
+    check(&b, Some(&folder), true, true);
+    {
+        let db = store.0.lock().unwrap();
+        db.execute(
+            "INSERT INTO agent_run(id,task_id,state) VALUES('pending',?,'awaiting_approval')",
+            [&a],
+        )
+        .unwrap();
+    }
+    let blocked = Command::Projects {
+        request: json!({"action":"projects.move_session","task":a,"project":empty}),
+    };
+    assert!(store.run_from(blocked, false).is_err());
+    check(&a, Some(&folder), true, true);
+    store
+        .0
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE agent_run SET state='completed' WHERE id='pending'",
+            [],
+        )
+        .unwrap();
+    project(json!({"action":"projects.move_session","task":a,"project":empty}));
+    check(&a, empty.as_str(), false, false);
+    check(&b, Some(&folder), true, true);
+    project(json!({"action":"projects.skill","project":empty,"name":"review","enabled":true}));
+    check(&a, empty.as_str(), false, true);
+    project(json!({"action":"projects.move_session","task":a,"project":null}));
+    check(&a, None, false, false);
+}

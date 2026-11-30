@@ -101,6 +101,13 @@ pub(super) fn init(db: &Connection) -> rusqlite::Result<()> {
             true,
         ),
         (
+            "rebound",
+            "UPDATE OF project ON task_project WHEN OLD.project IS NOT NEW.project",
+            "NEW.task",
+            "history",
+            true,
+        ),
+        (
             "unbound",
             "DELETE ON task_project WHEN EXISTS(SELECT 1 FROM task WHERE id=OLD.task)",
             "OLD.task",

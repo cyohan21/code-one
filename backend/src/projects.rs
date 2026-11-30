@@ -36,6 +36,7 @@ struct Project {
     id: String,
     name: String,
     folders: Vec<Folder>,
+    skills: Vec<String>,
     tasks: i64,
 }
 fn validate_name(s: &str) -> Result<&str> {
@@ -271,6 +272,7 @@ pub fn snapshot(db: &Connection) -> Result<Value> {
             .collect::<rusqlite::Result<_>>()
             .map_err(err)?;
         projects.push(Project {
+            skills: crate::skills::project_skills(db, &id).map_err(err)?,
             id,
             name,
             folders,
@@ -298,6 +300,52 @@ pub fn dispatch(db: &mut Connection, r: Value) -> Result<Value> {
             }
             select(&tx, project.as_str())?;
         }
+        "projects.skill" => {
+            let id = get("project")?;
+            exists(&tx, id)?;
+            crate::skills::update_project_skill(
+                &tx,
+                id,
+                get("name")?,
+                r["enabled"].as_bool().ok_or("Missing enabled flag")?,
+            )
+            .map_err(err)?;
+        }
+        "projects.move_session" => {
+            let task = get("task")?;
+            let target = match r.get("project") {
+                Some(Value::Null) => None,
+                Some(Value::String(id)) => {
+                    exists(&tx, id)?;
+                    Some(id.as_str())
+                }
+                _ => return Err("Choose a session folder".into()),
+            };
+            let available: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM task WHERE id=? AND archived=0)",
+                    [task],
+                    |r| r.get(0),
+                )
+                .map_err(err)?;
+            if !available {
+                return Err("Session is no longer available".into());
+            }
+            if bound_project(&tx, task)?.as_deref() != target {
+                let active: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_run WHERE task_id=? AND state IN ('running','awaiting_approval'))", [task], |r|r.get(0)).map_err(err)?;
+                if active {
+                    return Err("Finish or stop the current run before moving this session.".into());
+                }
+                tx.execute("DELETE FROM task_checkout WHERE task=?", [task])
+                    .map_err(err)?;
+                tx.execute(
+                    "UPDATE tool_run_policy SET valid=0 WHERE task=? AND valid=1",
+                    [task],
+                )
+                .map_err(err)?;
+                bind_task(&tx, task, target)?;
+            }
+        }
         "projects.rename" => {
             let id = get("project")?;
             exists(&tx, id)?;
@@ -310,6 +358,8 @@ pub fn dispatch(db: &mut Connection, r: Value) -> Result<Value> {
         "projects.delete" => {
             let id = get("project")?;
             exists(&tx, id)?;
+            tx.execute("DELETE FROM project_skills WHERE project=?1", [id])
+                .map_err(err)?;
             tx.execute("DELETE FROM local_project WHERE id=?1", [id])
                 .map_err(err)?;
         }
