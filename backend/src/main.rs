@@ -130,9 +130,12 @@ async fn main() -> io::Result<()> {
         .with_state(Uuid::new_v4().to_string())
         .merge(task_api.layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)))
         .route_layer(middleware::from_fn_with_state(connection, authorize))
-        .fallback_service(tower_http::services::ServeDir::new(
-            std::env::var_os("CODE_ONE_DIST").unwrap_or_else(|| "dist".into()),
-        ))
+        .fallback_service(
+            tower_http::services::ServeDir::new(
+                std::env::var_os("CODE_ONE_DIST").unwrap_or_else(|| "dist".into()),
+            )
+            .precompressed_gzip(),
+        )
         .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
             axum::http::header::REFERRER_POLICY,
             axum::http::HeaderValue::from_static("no-referrer"),

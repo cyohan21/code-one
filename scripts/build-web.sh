@@ -9,4 +9,14 @@ export CFLAGS_wasm32_unknown_unknown="--target=wasm32-wasip1"
 export CXXFLAGS_wasm32_unknown_unknown="--target=wasm32-wasip1 -fexceptions -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false"
 export CXXSTDLIB_wasm32_unknown_unknown=c++
 export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-C link-arg=-zstack-size=2097152"
-exec trunk build --locked "$@"
+assets=${CODE_ONE_DIST:-dist}
+trunk build --locked --dist "$assets" "$@"
+case " $* " in
+    *" --release "*)
+        for file in "$assets"/*.wasm "$assets"/*.js; do
+            [ -f "$file" ] || continue
+            gzip -nc -9 "$file" > "$file.gz.tmp"
+            mv "$file.gz.tmp" "$file.gz"
+        done
+        ;;
+esac
