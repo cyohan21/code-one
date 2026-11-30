@@ -30,7 +30,7 @@ A separate debug-backend fixture loaded 4,800 sessions and 10,001 messages in on
 
 ## Editing and browser delivery
 
-A release frontend with Rune's input-replay tooling opened a 1,048,576-byte Rust file with 28,340 lines, moved to the end, typed nine bytes, and saved. Independent disk reads confirmed all 1,048,585 bytes. The colored text remained visible at the bottom. The 306 post-first frames took 2.06 ms median, 4.12 ms p95 and 8.54 ms p99 of frame CPU. The slowest was 12.91 ms. Physical keystroke-to-display latency and the comparative 20% edit gate still require a paired presentation measurement.
+A release frontend with Rune's input-replay tooling opened a 1,048,576-byte Rust file with 28,340 lines, moved to the end, typed nine bytes, and saved. Independent disk reads confirmed all 1,048,585 bytes. The colored text remained visible at the bottom. The 306 post-first frames took 2.06 ms median, 4.12 ms p95 and 8.54 ms p99 of frame CPU. The slowest was 12.91 ms. Paired native replay and Metal presentation measurements now cover ASCII, Unicode and long-line edits. See [native editor input to presentation](editor-input.md).
 
 A release browser build produced a 10,861,094-byte WASM module, 4,303,096 bytes with gzip. The loopback service can deliver the compressed asset. The earlier 117,687,934-byte reference measurement was a development build.
 
