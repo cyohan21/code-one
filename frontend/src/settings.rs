@@ -46,7 +46,7 @@ impl Workspace {
                 let req = self.projects.open();
                 self.projects_request(req);
             }
-            Page::General | Page::Editor => {}
+            Page::General | Page::Editor | Page::About => {}
         }
     }
 }
