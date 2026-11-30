@@ -16,12 +16,14 @@ enum Frequency {
     Interval,
     Daily,
     Weekly,
+    Cron,
 }
 pub(super) struct Form {
     open: bool,
     name: TextEdit,
     prompt: TextEdit,
     interval: TextEdit,
+    cron: TextEdit,
     at: TextEdit,
     time: TextEdit,
     zone: TextEdit,
@@ -36,6 +38,7 @@ impl Default for Form {
             name: Default::default(),
             prompt: Default::default(),
             interval: TextEdit::new("15 minutes"),
+            cron: TextEdit::new("0 9 * * 1-5"),
             at: Default::default(),
             time: TextEdit::new("09:00"),
             zone: TextEdit::new("UTC"),
@@ -48,6 +51,9 @@ impl Default for Form {
 impl Form {
     fn request(&self) -> Value {
         let trigger = match self.frequency {
+            Frequency::Cron => {
+                json!({"type":"cron","expression":self.cron.text.trim(),"timezone":self.zone.text.trim()})
+            }
             Frequency::Interval => json!({"type":"interval","every":self.interval.text.trim()}),
             Frequency::Once => json!({"type":"once","at":self.at.text.trim()}),
             Frequency::Daily => {
@@ -63,6 +69,9 @@ impl Form {
         !self.name.text.trim().is_empty()
             && !self.prompt.text.trim().is_empty()
             && match self.frequency {
+                Frequency::Cron => {
+                    !self.cron.text.trim().is_empty() && !self.zone.text.trim().is_empty()
+                }
                 Frequency::Interval => !self.interval.text.trim().is_empty(),
                 Frequency::Once => !self.at.text.trim().is_empty(),
                 _ => !self.time.text.trim().is_empty() && !self.zone.text.trim().is_empty(),
@@ -90,12 +99,13 @@ impl Management {
                 self.busy,
                 |m| &mut m.schedule.prompt,
             ));
-        let mut choices = row().gap(6.);
+        let mut choices = row().gap(6.).flex_wrap();
         for (kind, name) in [
             (Frequency::Once, "Once"),
             (Frequency::Interval, "Interval"),
             (Frequency::Daily, "Daily"),
             (Frequency::Weekly, "Weekly"),
+            (Frequency::Cron, "Cron"),
         ] {
             let caption = if f.frequency == kind {
                 format!("✓ {name}")
@@ -138,23 +148,35 @@ impl Management {
                         }),
                 );
             }
-            form = form
-                .child(field(
+            if f.frequency == Frequency::Cron {
+                form = form
+                    .child(field(
+                        &f.cron,
+                        "schedule-cron",
+                        "Cron expression",
+                        "0 9 * * 1-5",
+                        self.busy,
+                        |m| &mut m.schedule.cron,
+                    ))
+                    .child(label("Minute · hour · day of month · month · weekday"));
+            } else {
+                form = form.child(field(
                     &f.time,
                     "schedule-time",
                     "Time",
                     "09:00",
                     self.busy,
                     |m| &mut m.schedule.time,
-                ))
-                .child(field(
-                    &f.zone,
-                    "schedule-zone",
-                    "Time zone",
-                    "America/Denver",
-                    self.busy,
-                    |m| &mut m.schedule.zone,
                 ));
+            }
+            form = form.child(field(
+                &f.zone,
+                "schedule-zone",
+                "Time zone",
+                "America/Denver",
+                self.busy,
+                |m| &mut m.schedule.zone,
+            ));
         }
         let skills = items(&self.snapshot, "skills");
         if !skills.is_empty() {
@@ -188,7 +210,7 @@ impl Management {
                     button("Create automation", "schedule-create")
                         .disabled(self.busy || !f.ready())
                         .on_press(|s: &mut Workspace| {
-                            let Some((provider,id))=s.providers.selection() else {s.status="Select a connected model for this automation.".into();return;};
+                            let Some((provider,id))=s.providers.selection() else {s.management.error="Select a connected model for this automation.".into();return;};
                             let mut r=s.management.schedule.request();
                             r["model"]=json!({"provider":provider,"id":id,"host":s.providers.selection_host()});
                             send(s,r)
@@ -329,6 +351,13 @@ fn trigger_caption(trigger: &Value) -> String {
     let hour = trigger["hour"].as_u64().unwrap_or(0);
     let minute = trigger["minute"].as_u64().unwrap_or(0);
     let freq = match string(trigger, "type") {
+        "cron" => {
+            return format!(
+                "{} · {}",
+                string(trigger, "expression"),
+                string(trigger, "timezone")
+            );
+        }
         "interval" => {
             let seconds = trigger["seconds"].as_i64().unwrap_or_default();
             let (unit, size) = [
