@@ -122,6 +122,19 @@ fn messages(c: &mut Copy<'_>) -> Result<()> {
     } else {
         None
     };
+    let mut deleted = std::collections::HashSet::new();
+    if has(c.dst, "deleted_import_session")? {
+        let mut q = c
+            .dst
+            .prepare("SELECT original FROM deleted_import_session WHERE source=?1")
+            .map_err(e)?;
+        for item in q
+            .query_map([c.source], |r| r.get::<_, String>(0))
+            .map_err(e)?
+        {
+            deleted.insert(item.map_err(e)?);
+        }
+    }
     for item in msgs
         .query_map([], |r| {
             Ok((
@@ -134,6 +147,10 @@ fn messages(c: &mut Copy<'_>) -> Result<()> {
         .map_err(e)?
     {
         let (id, sid, role, raw) = item.map_err(e)?;
+        if deleted.contains(&sid) {
+            c.skip("destination-session-removed");
+            continue;
+        }
         let mut fragment = vec![];
         let mut archives = vec![];
         if let Some(q) = parts.as_mut() {

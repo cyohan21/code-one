@@ -15,7 +15,14 @@ fn e(v: impl std::fmt::Display) -> String {
 }
 pub fn init(db: &Connection) -> Result<()> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS legacy_import(source TEXT NOT NULL,kind TEXT NOT NULL,original TEXT NOT NULL,local_id TEXT NOT NULL,fingerprint TEXT NOT NULL,PRIMARY KEY(source,kind,original));
- CREATE TABLE IF NOT EXISTS legacy_archive(source TEXT NOT NULL,kind TEXT NOT NULL,original TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(source,kind,original));").map_err(e)
+ CREATE TABLE IF NOT EXISTS legacy_archive(source TEXT NOT NULL,kind TEXT NOT NULL,original TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(source,kind,original));
+ CREATE INDEX IF NOT EXISTS import_local ON legacy_import(local_id,kind);
+ CREATE TABLE IF NOT EXISTS deleted_import_session(source TEXT NOT NULL, original TEXT NOT NULL, PRIMARY KEY(source,original));
+ CREATE TRIGGER IF NOT EXISTS forget_imported_session AFTER DELETE ON task BEGIN
+   INSERT OR IGNORE INTO deleted_import_session SELECT source,original FROM legacy_import WHERE local_id=OLD.id AND kind='session';
+   DELETE FROM legacy_archive WHERE kind='message-payload' AND (source,json_extract(original,'$[0]')) IN
+     (SELECT source,original FROM legacy_import WHERE local_id=OLD.id AND kind='session');
+ END;").map_err(e)
 }
 #[derive(Default, Serialize)]
 pub struct Report {
