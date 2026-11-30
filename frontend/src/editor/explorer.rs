@@ -54,6 +54,26 @@ pub(super) fn perform(
     s.editor.explorer.menu = None;
     match action {
         "open" => open_file(s, path),
+        "chat" => {
+            if let Some(text) = s.editor.context_text(path) {
+                if text.len() <= 256 * 1024 {
+                    let text = text.to_owned();
+                    s.attach_workspace_text(path, &text);
+                    s.agent_panel = true;
+                    s.remember();
+                } else {
+                    s.editor.status = "This file exceeds the 256 KiB draft limit.".into();
+                }
+            } else {
+                request(
+                    s,
+                    json!({"op":"fileContext","path":path,"destination":s.context_destination()}),
+                );
+            }
+        }
+        "terminal" => {
+            crate::terminal::open_at(s, if dir { path } else { parent(path) });
+        }
         "relative" => tx.copy(path),
         "cut" | "copy" => s.editor.explorer.clipboard = Some((path.into(), action == "cut")),
         "paste" => {
@@ -98,10 +118,12 @@ pub(super) fn perform(
             } else {
                 parent(path)
             };
+            let mut input = TextEdit::new(name);
+            input.set_selection(0, name.len());
             s.editor.explorer.form = Some(Form {
                 action,
                 parent: prefix.into(),
-                input: TextEdit::new(name),
+                input,
             });
             tx.focus("explorer-name", true);
         }
@@ -152,6 +174,15 @@ impl Editor {
             menu = add(menu, "newFolder", "New Folder…", true);
         } else {
             menu = add(menu, "open", "Open in Editor", true);
+        }
+        menu = add(
+            menu.separator(),
+            "terminal",
+            "Open in Integrated Terminal",
+            true,
+        );
+        if !*dir {
+            menu = add(menu, "chat", "Add File to Chat", true);
         }
         if !path.is_empty() {
             menu = add(menu.separator(), "cut", "Cut", true);
@@ -320,4 +351,42 @@ pub fn form(e: &Editor) -> Option<El> {
                     ),
             ),
     )
+}
+
+impl Workspace {
+    fn context_destination(&self) -> serde_json::Value {
+        json!([
+            self.current.as_ref().map(|t| &t.task.id),
+            self.current.as_ref().and_then(|t| t.last_user),
+            self.projects.selected()
+        ])
+    }
+
+    pub(crate) fn receive_editor(&mut self, value: serde_json::Value) {
+        if value["op"] != "fileContext" {
+            self.editor.receive(value);
+            return;
+        }
+        let Some(ticket) = value["ticket"].as_str() else {
+            return;
+        };
+        let Some(req) = self.editor.pending.remove(ticket) else {
+            return;
+        };
+        if req["workspace"] != self.editor.workspace
+            || req["destination"] != self.context_destination()
+            || self.navigation.is_some()
+        {
+            return;
+        }
+        if let Some(error) = value["error"].as_str() {
+            self.editor.status = error.to_owned();
+        } else if let (Some(name), Some(text)) =
+            (req["path"].as_str(), value["value"]["text"].as_str())
+        {
+            self.attach_workspace_text(name, text);
+            self.agent_panel = true;
+            self.remember();
+        }
+    }
 }

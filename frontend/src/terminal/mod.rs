@@ -294,7 +294,14 @@ impl Terminal {
         };
     }
 }
+pub(crate) fn open_at(s: &mut Workspace, directory: &str) {
+    s.terminal_panel=true;
+    open_in(s,"open",directory);
+}
 fn open(s: &mut Workspace, op: &str) {
+    open_in(s,op,"");
+}
+fn open_in(s:&mut Workspace, op:&str,directory:&str) {
     let Some((grant, root)) = s.editor.grant() else {
         s.terminal.status = "Open a folder in the editor first.".into();
         return;
@@ -302,7 +309,7 @@ fn open(s: &mut Workspace, op: &str) {
     s.terminal.workspace = grant.into();
     let req = s
         .terminal
-        .request(op, json!({"root":root,"rows":24,"cols":80}));
+        .request(op, json!({"root":root,"rows":24,"cols":80,"directory":directory}));
     s.terminal_request(req);
 }
 fn control(label: &str, key: &str) -> El {
