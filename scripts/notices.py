@@ -34,7 +34,7 @@ def write_notices(destination, target):
     with destination.open("w", encoding="utf-8") as out:
         out.write("Code: One by Openly\n\nCargo dependency inventory\n\n")
         out.write("\n".join(inventory))
-        for content, labels in sorted(notices.items(), key=lambda pair: min(pair[1])):
+        for content, labels in sorted(notices.items(), key=lambda pair: (min(pair[1]), pair[0])):
             out.write("\n\n" + "\n".join(sorted(labels)) + "\n\n" + content + "\n")
 
 if __name__ == "__main__":

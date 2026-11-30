@@ -21,27 +21,26 @@ python3 scripts/smoke-macos.py "target/package/Code One.app"
 
 The smoke test launches a private copy through LaunchServices, confirms that it owns a native window, checks the authenticated backend handshake and verifies an empty inbox. When built preview assets are present, it also fetches the packaged index and WebAssembly through that backend and compares them with the bundled files. It closes the processes it started and removes the test profile. Its Codex adapter is disabled for the run.
 
-## Linux
+## Portable Linux and Windows builds
 
-On a Linux build host, build the two binaries together and keep them in the same directory when packaging. The desktop requires a graphical session and the platform graphics and window-system libraries used by the pinned Rune revision.
+From the checkout you want to ship, package with the pinned Rust toolchain, its `rust-docs` component, Python 3 and a working native linker. The script builds both executables with Cargo's release profile and lockfile. With no target argument it packages the current Linux or Windows toolchain's host. For a cross-build, install the matching Rust target and configure the target linker and any platform SDK or C libraries first.
 
 ```sh
-cargo build --release --locked -p code-one-frontend -p code-one-backend
-mkdir -p target/package
-tar -C target/release -czf target/package/code-one-linux.tar.gz code-one-frontend code-one-backend
+./scripts/build-web.sh --release
+python3 scripts/package-portable.py --preview dist --output target/package
 ```
+
+The web build uses the prerequisites in the [README](../README.md). On Windows, build the preview on a supported web-build host from the same revision, copy its complete `dist` directory, and run `py -3 scripts/package-portable.py --preview dist --output target/package` in PowerShell. Pass `--target x86_64-unknown-linux-gnu` or `--target x86_64-pc-windows-gnu` to select these cross-builds explicitly. Pass `--extra-notice PATH` once per additional runtime or linker license you redistribute. The archive includes the Cargo and bundled font notices, the Rust standard-library notices and the web dependency notices.
+
+An explicit `--preview` requires a built preview. Without that flag, packaging includes `CODE_ONE_DIST` when set, or the repository's `dist` when built. Each archive is verified against its build inputs before replacing the previous file. Archive ordering, permissions and timestamps are normalized so packaging identical files yields the same bytes.
+
+Extract the whole archive to one directory, then launch `code-one-frontend` on Linux or `code-one-frontend.exe` on Windows. **Settings → General → Open browser preview** uses the extracted `preview` directory next to the backend, including when the app was launched from another working directory. `CODE_ONE_DIST` overrides that path. Development binaries without packaged preview assets look in the working directory's `dist`.
+
+## Linux
 
 The x86_64 package was built for glibc 2.36 and exercised on Debian Bookworm under X11 and Wayland. The desktop tests covered the native folder picker, editor save, authenticated service and PTY. Both crates also passed an AArch64 Linux Rust check. See [Linux package qualification](linux-qualification.md) for the exact artifact, execution environment and remaining physical-hardware coverage.
 
 ## Windows
-
-On a Windows build host with the pinned Rust toolchain and its C build tools, run these commands in PowerShell.
-
-```powershell
-cargo build --release --locked -p code-one-frontend -p code-one-backend
-New-Item -ItemType Directory -Force target/package | Out-Null
-Compress-Archive -Force -Path target/release/code-one-frontend.exe,target/release/code-one-backend.exe -DestinationPath target/package/code-one-windows.zip
-```
 
 The GNU x86_64 release cross-build produced a GUI frontend and a separate backend. Both PE32+ executables, their import tables, and the compressed archive were checked. A Windows runtime test is still needed before release. In a private test profile, launch `code-one-frontend.exe`, choose a directory, open a text file, create and move a new file, and exercise the terminal and folder picker.
 
