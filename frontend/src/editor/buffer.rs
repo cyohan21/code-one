@@ -69,6 +69,13 @@ impl Book {
         })
     }
 }
+pub(super) fn has_rich_view(path: &str) -> bool {
+    let ext = path.rsplit_once('.').map_or("", |(_, ext)| ext);
+    ext.eq_ignore_ascii_case("md")
+        || ext.eq_ignore_ascii_case("ipynb")
+        || super::data::supports(path)
+}
+
 impl Buffer {
     pub(super) fn open(path: &str, text: &str, revision: &str) -> Self {
         let mut edit = TextEdit::new(text);

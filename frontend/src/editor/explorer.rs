@@ -1,12 +1,13 @@
 //! The explorer context menu uses the same Rune overlay in the native and browser clients.
 use super::{Editor, Workspace, open_file, request};
 use rune::{El, PointerPress, TextEdit};
-use rune_kit::{Menu, MenuItem};
+use rune_kit::{Menu, MenuEntry, MenuItem};
 use serde_json::json;
 
 #[derive(Default)]
 pub(super) struct Explorer {
     pub menu: Option<(String, bool, PointerPress)>,
+    open_with: bool,
     pub form: Option<Form>,
     pub clipboard: Option<(String, bool)>,
     pub filter: TextEdit,
@@ -48,6 +49,7 @@ pub(super) fn show(s: &mut Workspace, path: &str, dir: bool, at: PointerPress) {
     s.editor.target = None;
     s.editor.confirm_trash = false;
     s.editor.explorer.form = None;
+    s.editor.explorer.open_with = false;
     s.editor.explorer.menu = Some((path.into(), dir, at));
 }
 
@@ -59,8 +61,10 @@ pub(super) fn perform(
     tx: &mut rune::Tx,
 ) {
     s.editor.explorer.menu = None;
+    s.editor.explorer.open_with = false;
     match action {
         "open" => open_file(s, path),
+        "source" | "defaultEditor" => super::open_file_as(s, path, Some(action == "defaultEditor")),
         #[cfg(not(target_arch = "wasm32"))]
         "reveal" | "openExternal" => request(s, json!({"op":action,"path":path})),
         "side" => super::side::open(s, path),
@@ -209,7 +213,33 @@ impl Editor {
             menu = add(menu, "newFolder", "New Folder…", true);
         } else {
             menu = add(menu, "side", "Open to the Side", true);
-            menu = add(menu, "open", "Open in Editor", true);
+            if super::buffer::has_rich_view(path) {
+                let editors = [
+                    ("source", "Text Editor"),
+                    ("defaultEditor", "Default Editor"),
+                ]
+                .into_iter()
+                .map(|(action, label)| {
+                    let p = path.clone();
+                    MenuEntry::item(
+                        MenuItem::new(label)
+                            .key(format!("explorer-{action}"))
+                            .on_select_tx(move |s: &mut Workspace, tx| {
+                                perform(s, action, &p, false, tx)
+                            }),
+                    )
+                })
+                .collect();
+                menu = menu.item(
+                    MenuItem::new("Open With…")
+                        .key("explorer-open-with")
+                        .submenu(editors, self.explorer.open_with)
+                        .on_select(|s: &mut Workspace| s.editor.explorer.open_with = true)
+                        .on_submenu(|s: &mut Workspace, open| s.editor.explorer.open_with = open),
+                );
+            } else {
+                menu = add(menu, "open", "Open in Editor", true);
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         {

@@ -386,10 +386,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
     if e.dirty() > 0 {
         bar = bar.child(small(&format!("{} unsaved", e.dirty())));
     }
-    if super::data::supports(path)
-        || path.to_ascii_lowercase().ends_with(".ipynb")
-        || path.to_ascii_lowercase().ends_with(".md")
-    {
+    if super::buffer::has_rich_view(path) {
         bar = bar.child(
             button(
                 if b.preview { "Source" } else { "Preview" },

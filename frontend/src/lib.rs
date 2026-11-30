@@ -819,6 +819,10 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     if s.starting() {
         tx.wake_after(Duration::from_secs(12));
     }
+    s.editor.focus_opened_source(
+        s.editor_layout && s.settings.is_none() && s.activity.is_none(),
+        tx,
+    );
     if s.connected
         && let Some(request) = s.editor.tick(tx)
     {
