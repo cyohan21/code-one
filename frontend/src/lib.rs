@@ -49,6 +49,7 @@ pub struct Workspace {
     rename_session: Option<String>,
     session_name: TextEdit,
     transcript_find: transcript_find::Find,
+    reveal_tail: bool,
     settings_filter: TextEdit,
     shortcuts: settings::shortcuts::Shortcuts,
     command_palette: Option<(TextEdit, usize)>,
@@ -557,6 +558,15 @@ impl Workspace {
                         self.reset_new_id();
                         let latest = conversation.latest_run.clone();
                         let task = conversation.task.id.clone();
+                        self.reveal_tail = !same
+                            || matches!(
+                                cmd.as_ref(),
+                                Command::History {
+                                    anchor: i64::MAX,
+                                    older: true,
+                                    ..
+                                }
+                            );
                         self.current = Some(conversation);
                         if !same {
                             let q = self.permissions.open(&task);
@@ -699,6 +709,9 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     while let Some(event) = s.inbox.as_ref().and_then(|rx| rx.try_recv().ok()) {
         s.handle(event);
         changed = true;
+    }
+    if std::mem::take(&mut s.reveal_tail) {
+        tx.scroll_to_bottom_instant("transcript-scroll");
     }
     if changed && s.connected {
         pictures::refresh(s);

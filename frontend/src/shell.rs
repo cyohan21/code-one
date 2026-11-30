@@ -817,6 +817,17 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     })
                     .child(messages),
             )
+            .children(task.newer.map(|_| {
+                let id = task.task.id.clone();
+                ghost("Latest messages", "latest-messages").on_press(move |s: &mut Workspace| {
+                    s.transcript_find.reset();
+                    s.request(code_one_protocol::tasks::Command::History {
+                        id: id.clone(),
+                        anchor: i64::MAX,
+                        older: true,
+                    });
+                })
+            }))
             .child(col().w_full().items_center().px(24.).pt(12.).child(compose));
     } else {
         body = body.px(24.).py(12.).gap(12.);
