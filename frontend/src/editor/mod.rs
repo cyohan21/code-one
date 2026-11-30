@@ -10,6 +10,7 @@ mod inline;
 mod notebook;
 mod output;
 mod recovery;
+mod save_copy;
 mod session;
 mod view;
 mod viewport;
@@ -22,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 #[derive(Default)]
 pub struct Editor {
     explorer: explorer::Explorer,
+    copy_result: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     inline: inline::Suggestions,
     session: session::SessionState,
     exit: exit::Exit,

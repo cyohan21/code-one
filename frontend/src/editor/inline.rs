@@ -93,6 +93,12 @@ impl Editor {
     }
     pub fn tick(&mut self, tx: &mut Tx) -> Option<Value> {
         self.close_poll(tx);
+        if let Some(rx) = &self.copy_result
+            && let Ok(result) = rx.try_recv()
+        {
+            self.status = result.unwrap_or_else(|e| e);
+            self.copy_result = None;
+        }
         if let Some(due) = self.explorer.due {
             if let Some(left) = due.checked_duration_since(Instant::now()) {
                 tx.wake_after(left);

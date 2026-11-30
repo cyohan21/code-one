@@ -408,6 +408,12 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             }),
         );
     }
+    let copy_path = path.to_owned();
+    bar = bar.child(
+        button("Save a copy…", "editor-save-copy")
+            .disabled(e.copy_result.is_some())
+            .on_press_tx(move |s: &mut Workspace, tx| super::save_copy::choose(s, &copy_path, tx)),
+    );
     let saved_path = path.to_owned();
     let disk_path = path.to_owned();
     bar = bar
@@ -1017,8 +1023,12 @@ fn shortcut(s: &mut Workspace, path: &str, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Text(t) => t.eq_ignore_ascii_case("s"),
         _ => false,
     };
-    if letter && (ev.mods.cmd || ev.mods.ctrl) && !ev.mods.shift && !ev.mods.alt {
-        save(s, path);
+    if letter && (ev.mods.cmd || ev.mods.ctrl) && !ev.mods.alt {
+        if ev.mods.shift {
+            super::save_copy::choose(s, path, tx);
+        } else {
+            save(s, path);
+        }
         true
     } else {
         false
