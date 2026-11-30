@@ -603,3 +603,5 @@ fn imported_sessions_can_attach_and_reopen_new_images() {
     assert_eq!(picture.mime, "image/png");
     assert_eq!(open(&store, Command::Open { id: task }).draft, draft);
 }
+
+mod legacy_pictures;

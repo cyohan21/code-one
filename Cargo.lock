@@ -733,6 +733,7 @@ dependencies = [
  "chrono-tz",
  "code-one-protocol",
  "croner",
+ "image",
  "imagesize",
  "open",
  "portable-pty",
