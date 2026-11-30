@@ -19,7 +19,12 @@ impl Workspace {
         {
             return Ok(None);
         }
-        let mut file = self.copy_source(root, path)?;
+        let mut file = match self.copy_source(root, path) {
+            Ok(file) => file,
+            // A removed text document with an image-like name may have a saved recovery draft.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
         let mut bytes = Vec::with_capacity(16);
         (&mut file).take(16).read_to_end(&mut bytes)?;
         let Ok(kind) = imagesize::image_type(&bytes) else {

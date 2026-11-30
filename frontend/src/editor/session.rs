@@ -40,6 +40,12 @@ impl Editor {
             }
         }
     }
+    pub(super) fn select_remaining_tab(&mut self) {
+        self.active = self.files.keys().next_back().cloned();
+        if self.active.is_none() {
+            self.session.first = self.session.lazy.keys().next_back().cloned();
+        }
+    }
     pub(super) fn recall_file(&mut self, path: &str) {
         let Some(view) = self.session.lazy.remove(path) else {
             return;

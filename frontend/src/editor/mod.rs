@@ -412,7 +412,7 @@ impl Editor {
             self.explorer.side = None;
         }
         if self.active.as_deref() == Some(path) {
-            self.active = self.files.keys().next_back().cloned();
+            self.select_remaining_tab();
             self.selected = self.active.clone();
         }
         self.discard = false;
