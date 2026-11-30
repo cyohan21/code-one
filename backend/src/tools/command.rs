@@ -1,9 +1,16 @@
 //! Only reached for an individually approved command after local native confirmation.
 //! No shell interpolation. Scoped commands do not spawn external processes.
 use super::Result;
+#[cfg(not(windows))]
 use serde_json::Value;
+#[cfg(not(windows))]
 use std::path::Path;
-#[cfg(not(unix))]
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub(super) use windows::run;
+
+#[cfg(not(any(unix, windows)))]
 pub(super) fn run(_: &Path, _: &[String]) -> Result<Value> {
     Err("Unrestricted execution is unavailable on this host".into())
 }

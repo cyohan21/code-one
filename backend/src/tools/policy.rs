@@ -130,9 +130,16 @@ impl Proposal {
                     if !Path::new(&args[0]).is_absolute() {
                         return Err("Use the absolute executable path in unrestricted mode".into());
                     }
-                    #[cfg(not(unix))]
+                    #[cfg(windows)]
+                    if !Path::new(&args[0])
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+                    {
+                        return Err("Select an absolute Windows .exe path for this command".into());
+                    }
+                    #[cfg(not(any(unix, windows)))]
                     return Err("Unrestricted execution is unavailable on this host".into());
-                    #[cfg(unix)]
+                    #[cfg(any(unix, windows))]
                     return Ok(());
                 }
                 match args.as_slice(){

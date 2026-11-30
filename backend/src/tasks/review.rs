@@ -168,7 +168,22 @@ fn confirm(detail: &str) -> Result<bool, Failure> {
             .map_err(|e| invalid(&e.to_string()))?;
         Ok(r.success())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(windows)]
+    {
+        use winsafe::{
+            HWND,
+            co::{DLGID, MB},
+        };
+        let answer = HWND::DESKTOP
+            .MessageBox(
+                detail,
+                "Code: One permissions",
+                MB::YESNOCANCEL | MB::DEFBUTTON2 | MB::ICONWARNING | MB::SETFOREGROUND,
+            )
+            .map_err(|e| invalid(&format!("Windows permission dialog failed ({e})")))?;
+        Ok(answer == DLGID::YES)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         let _ = detail;
         Err(invalid(
@@ -176,3 +191,6 @@ fn confirm(detail: &str) -> Result<bool, Failure> {
         ))
     }
 }
+
+#[cfg(all(test, windows))]
+mod windows_tests;

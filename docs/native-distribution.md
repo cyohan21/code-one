@@ -46,6 +46,8 @@ The GNU x86_64 release cross-build produced a GUI frontend and a separate backen
 
 Windows workspace saves stage and flush a sibling file, then use the Windows replacement API with a backup of the displaced entry. Under Wine 11, the Windows backend saved a changed revision, preserved the other name of a hard-linked file, returned the current disk text on a stale save, and refused to replace a file held by an external writer.
 
+Windows Build: Unrestricted requires a native permission dialog to arm a task and another for each proposed action. Both dialogs default to No. Approved executable commands run in a kill-on-close Job Object with a 30-second limit and up to 32 KiB on each output stream. Under Wine 11 the Windows backend rejected browser approval and replay, ran a benign command, enforced both limits, and terminated a leftover child process. The native dialog opened with No focused and returned a denial when dismissed.
+
 On local fixed drives the backend requests recycling through Windows Shell and checks the original handle's destination. Wine 11 returned `E_NOTIMPL` when queuing the Shell operation and the disposable file remained intact. To qualify Windows Explorer recycling, run the following on a disposable Windows desktop profile, then restore the printed filename from the Recycle Bin.
 
 ```powershell

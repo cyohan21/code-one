@@ -123,12 +123,12 @@ impl Host {
     /// Human operation only. The caller must present an independent native OS confirmation,
     /// verify a local-desktop origin, and call only after the user explicitly accepts.
     pub fn enable_after_native_confirmation(&self, db: &mut Connection, task: &str) -> Result<()> {
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = (db, task);
             Err("Unrestricted execution is unavailable on this host".into())
         }
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             change_mode(db, task, Mode::BuildUnrestricted)?;
             self.armed.lock().map_err(e)?.insert(task.to_owned());
