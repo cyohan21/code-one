@@ -8,6 +8,7 @@ enum Action {
     Settings(Page),
     New,
     Export,
+    Fork,
     Open,
     Terminal,
     Model,
@@ -16,6 +17,7 @@ enum Action {
 const COMMANDS: &[(&str, Action)] = &[
     ("/new", Action::New),
     ("/export", Action::Export),
+    ("/fork", Action::Fork),
     ("/open", Action::Open),
     ("/terminal", Action::Terminal),
     ("/model", Action::Model),
@@ -28,17 +30,27 @@ const COMMANDS: &[(&str, Action)] = &[
     ("/settings", Action::Settings(Page::General)),
     ("/archive", Action::Settings(Page::Archive)),
 ];
+fn available(s: &Workspace, a: Action) -> bool {
+    match a {
+        Action::Export => !s.starting(),
+        Action::Fork => s
+            .current
+            .as_ref()
+            .is_some_and(|c| !c.task.parked && c.last_user.is_some()),
+        _ => true,
+    }
+}
 pub(super) fn names(s: &Workspace) -> impl Iterator<Item = &'static str> + '_ {
-    COMMANDS.iter().filter_map(|&(name, action)| {
-        (!matches!(action, Action::Export) || !s.starting()).then_some(name)
-    })
+    COMMANDS
+        .iter()
+        .filter_map(|&(name, action)| available(s, action).then_some(name))
 }
 pub(super) fn submit(s: &mut Workspace, tx: &mut Tx) {
     super::history::accept(s);
     if s.saved_alternative.is_some() || super::mentions::pending(s) {
         return;
     }
-    if !s.pictures.draft.is_empty() {
+    if !s.pictures.draft.is_empty() && s.composer.text.trim() != "/fork" {
         s.create();
         return;
     }
@@ -47,8 +59,8 @@ pub(super) fn submit(s: &mut Workspace, tx: &mut Tx) {
         s.create();
         return;
     };
-    if matches!(action, Action::Export) && s.starting() {
-        s.status = "Open a session to export it.".into();
+    if !available(s, action) {
+        s.status = "Open a session with a sent message to use this command.".into();
         return;
     }
     s.composer.clear();
@@ -60,6 +72,11 @@ fn run(s: &mut Workspace, action: Action, tx: &mut Tx) {
     match action {
         Action::Settings(page) => s.open_settings(page),
         Action::New => s.navigate(None),
+        Action::Fork => {
+            if let Some(c) = &s.current {
+                crate::fork::open(s, c.task.id.clone(), tx);
+            }
+        }
         Action::Export => {
             if let Some(c) = s.current.as_ref() {
                 crate::session_export::start(s, tx, c.task.id.clone());
@@ -125,9 +142,7 @@ fn matches(s: &Workspace) -> Vec<(&'static str, Action)> {
     COMMANDS
         .iter()
         .copied()
-        .filter(|(name, action)| {
-            name.contains(&search) && (!matches!(action, Action::Export) || !s.starting())
-        })
+        .filter(|(name, action)| name.contains(&search) && available(s, *action))
         .collect()
 }
 pub(crate) fn palette(s: &Workspace, root: El) -> El {

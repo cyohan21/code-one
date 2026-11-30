@@ -3,6 +3,7 @@ mod appearance;
 mod appearance_preferences;
 mod composer;
 mod editor;
+mod fork;
 mod management;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
@@ -74,6 +75,7 @@ pub struct Workspace {
     composer_options: composer::Suggestions,
     file_mentions: composer::mentions::FileMentions,
     prompt_history: composer::history::History,
+    fork: Option<fork::Fork>,
     pictures: pictures::Pictures,
     saved_alternative: Option<String>,
     pending_archive: Option<String>,
@@ -316,6 +318,13 @@ impl Workspace {
                 }
                 if serial {
                     self.busy = false;
+                }
+                if matches!(
+                    cmd.as_ref(),
+                    Command::ForkSession { .. } | Command::ForkPoints { .. }
+                ) {
+                    fork::receive(self, &cmd, reply);
+                    return;
                 }
                 if matches!(
                     cmd.as_ref(),
