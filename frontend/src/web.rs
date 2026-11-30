@@ -67,3 +67,58 @@ pub async fn command(
     }
     response.json().await.map_err(|e| e.to_string())
 }
+
+/// A browser tab initially follows the desktop view, then owns its navigation and panel.
+pub(crate) fn remember_view(cmd: &code_one_protocol::tasks::Command) -> Result<(), String> {
+    let store = web_sys::window()
+        .and_then(|w| w.session_storage().ok().flatten())
+        .ok_or("Browser session storage unavailable")?;
+    store
+        .set_item(
+            "workspace.view",
+            &serde_json::to_string(cmd).map_err(|e| e.to_string())?,
+        )
+        .map_err(|_| "Cannot remember this tab's view.".into())
+}
+pub(crate) fn restore_view() -> Option<code_one_protocol::tasks::Command> {
+    let json = web_sys::window()?
+        .session_storage()
+        .ok()??
+        .get_item("workspace.view")
+        .ok()??;
+    serde_json::from_str(&json).ok()
+}
+
+/// This guard is independent of the file editor's dirty buffers.
+#[derive(Default)]
+pub(crate) struct DraftExit(
+    Option<wasm_bindgen::closure::Closure<dyn FnMut(web_sys::BeforeUnloadEvent)>>,
+);
+impl DraftExit {
+    pub(crate) fn update(&mut self, dirty: bool) {
+        use wasm_bindgen::{JsCast, closure::Closure};
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        if dirty && self.0.is_none() {
+            let hook = Closure::wrap(Box::new(|e: web_sys::BeforeUnloadEvent| {
+                e.prevent_default();
+                e.set_return_value("");
+            }) as Box<dyn FnMut(_)>);
+            if window
+                .add_event_listener_with_callback("beforeunload", hook.as_ref().unchecked_ref())
+                .is_ok()
+            {
+                self.0 = Some(hook);
+            }
+        } else if !dirty && let Some(hook) = self.0.take() {
+            let _ = window
+                .remove_event_listener_with_callback("beforeunload", hook.as_ref().unchecked_ref());
+        }
+    }
+}
+impl Drop for DraftExit {
+    fn drop(&mut self) {
+        self.update(false);
+    }
+}

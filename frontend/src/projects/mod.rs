@@ -31,7 +31,7 @@ impl Projects {
             .get("name")?
             .as_str()
     }
-    pub fn receive(&mut self, reply: Value) {
+    pub fn receive(&mut self, mut reply: Value) {
         self.busy = false;
         if let Some(error) = reply["error"].as_str() {
             self.error = error.into();
@@ -57,6 +57,34 @@ impl Projects {
             )
         {
             self.rename = TextEdit::new(string(p, "name"));
+        }
+        let explicit = matches!(
+            reply["action"].as_str(),
+            Some("projects.select" | "projects.create")
+        );
+        let previous = if !self.snapshot.is_null() {
+            Some(self.snapshot["selected"].clone())
+        } else {
+            None
+        };
+        #[cfg(target_arch = "wasm32")]
+        let previous = previous.or_else(|| {
+            let raw = web_sys::window()?
+                .session_storage()
+                .ok()??
+                .get_item("workspace.project")
+                .ok()??;
+            serde_json::from_str(&raw).ok()
+        });
+        if !explicit && let Some(project) = previous {
+            let exists = entries(&reply, "projects")
+                .iter()
+                .any(|p| p["id"] == project);
+            reply["selected"] = if exists { project } else { Value::Null };
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let Some(store) = web_sys::window().and_then(|w| w.session_storage().ok().flatten()) {
+            let _ = store.set_item("workspace.project", &reply["selected"].to_string());
         }
         self.snapshot = reply;
     }

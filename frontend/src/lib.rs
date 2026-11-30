@@ -6,6 +6,7 @@ mod native;
 mod permissions;
 mod projects;
 mod providers;
+mod sessions;
 mod settings;
 mod shell;
 mod terminal;
@@ -46,6 +47,15 @@ pub struct Workspace {
     confirm_delete: Option<Option<String>>,
     current: Option<Conversation>,
     composer: TextEdit,
+    saved_alternative: Option<String>,
+    pending_archive: Option<String>,
+    draft_retry_at: f64,
+    #[cfg(not(target_arch = "wasm32"))]
+    closing_for_draft: Option<bool>,
+    #[cfg(target_arch = "wasm32")]
+    draft_exit: web::DraftExit,
+    session_revision: i64,
+    next_session_check: f64,
     editor_layout: bool,
     editor: editor::Editor,
     terminal: terminal::Terminal,
@@ -81,7 +91,16 @@ impl Workspace {
             self.status = "Choose a connected model to send this task.".into();
             return;
         };
+        let observed = self
+            .current
+            .as_ref()
+            .filter(|c| c.task.id == task && message.is_some())
+            .map(|c| code_one_protocol::tasks::DraftVersion {
+                draft: c.draft.clone(),
+                last_user: c.last_user,
+            });
         let request = code_one_protocol::tasks::RunRequest {
+            observed,
             id: uuid::Uuid::new_v4().to_string(),
             task,
             message,
@@ -135,6 +154,9 @@ impl Workspace {
         });
     }
     fn create(&mut self) {
+        if self.saved_alternative.is_some() {
+            return;
+        }
         if composer::execute(self) {
             return;
         }
@@ -151,6 +173,9 @@ impl Workspace {
             return;
         }
         self.request(Command::Create {
+            scope: Some(code_one_protocol::tasks::CreateScope {
+                project: self.projects.selected(),
+            }),
             mode: Some(self.permissions.draft_mode().into()),
             id: uuid::Uuid::new_v4().to_string(),
             prompt: self.composer.text.clone(),
@@ -160,7 +185,7 @@ impl Workspace {
         let Some(task) = self.current.as_ref() else {
             return;
         };
-        if self.busy || task.draft == self.composer.text {
+        if self.busy || self.saved_alternative.is_some() || task.draft == self.composer.text {
             return;
         }
         self.request(Command::Draft {
@@ -170,7 +195,7 @@ impl Workspace {
         });
     }
     fn remember(&mut self) {
-        self.request(Command::Remember {
+        let view = Command::Remember {
             pane: Some(code_one_protocol::tasks::Pane {
                 open: self.agent_panel,
                 width: if self.panel_width > 0. {
@@ -181,32 +206,12 @@ impl Workspace {
             }),
             selected: self.current.as_ref().map(|c| c.task.id.clone()),
             editor: self.editor_layout,
-        });
-    }
-    fn navigate(&mut self, target: Option<String>) {
-        self.navigation = Some(target);
-        self.finish_navigation();
-    }
-    fn finish_navigation(&mut self) {
-        if self.busy || self.navigation.is_none() {
-            return;
-        }
-        if self
-            .current
-            .as_ref()
-            .is_some_and(|task| task.draft != self.composer.text)
-        {
-            self.save_draft();
-            return;
-        }
-        match self.navigation.take().flatten() {
-            Some(id) => self.request(Command::Open { id }),
-            None => {
-                self.permissions.new_task();
-                self.current = None;
-                self.composer.clear();
-                self.remember();
-            }
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        self.request(view);
+        #[cfg(target_arch = "wasm32")]
+        if let Err(error) = web::remember_view(&view) {
+            self.status = error;
         }
     }
     fn handle(&mut self, msg: Event) {
@@ -251,7 +256,7 @@ impl Workspace {
                         let changed = matches!(cmd.as_ref(),Command::Permissions{request} if matches!(request["action"].as_str(),Some("tools.approve"|"tools.refuse"|"tools.set_mode"|"tools.arm")));
                         self.permissions.receive(value);
                         if changed && let Some(c) = &self.current {
-                            self.request(Command::Open {
+                            self.request(Command::RefreshTask {
                                 id: c.task.id.clone(),
                             });
                         }
@@ -286,11 +291,14 @@ impl Workspace {
                         {
                             if let Command::StartRun { request } = cmd.as_ref()
                                 && let Some(sent) = &request.message
-                                && self.composer.text == *sent
                             {
-                                self.composer.clear();
+                                if self.composer.text == *sent {
+                                    self.composer.clear();
+                                }
                                 if let Some(c) = self.current.as_mut() {
-                                    c.draft.clear();
+                                    if c.draft == *sent {
+                                        c.draft.clear();
+                                    }
                                     c.messages.push(code_one_protocol::tasks::Message {
                                         role: "user".into(),
                                         text: sent.clone(),
@@ -323,10 +331,15 @@ impl Workspace {
                             self.run = Some(run);
                             self.next_run_check = self.now;
                             if reload {
-                                self.request(Command::Open { id: task });
+                                self.request(Command::RefreshTask { id: task });
                             }
                         }
                     }
+                    Ok(Reply::Changes {
+                        revision,
+                        inbox,
+                        current,
+                    }) => self.receive_changes(cmd.as_ref(), revision, inbox, current),
                     Ok(Reply::Tasks(list)) => {
                         if matches!(cmd.as_ref(), Command::List { archived: true }) {
                             self.archived = list;
@@ -339,16 +352,27 @@ impl Workspace {
                         editor,
                         pane,
                     }) => {
+                        #[cfg(target_arch = "wasm32")]
+                        let (selected, editor, pane) = match web::restore_view() {
+                            Some(Command::Remember {
+                                selected,
+                                editor,
+                                pane,
+                            }) => (selected, editor, pane),
+                            _ => (selected, editor, pane),
+                        };
                         if let Some(pane) = pane {
                             self.agent_panel = pane.open;
                             self.panel_width = f32::from(pane.width);
                         }
                         self.editor_layout = editor;
-                        if let Some(id) = selected {
+                        if let Some(id) =
+                            selected.filter(|id| self.tasks.iter().any(|t| &t.id == id))
+                        {
                             self.request(Command::Open { id });
                         }
                     }
-                    Ok(Reply::Conversation(conversation)) => {
+                    Ok(Reply::Conversation(mut conversation)) => {
                         if matches!(cmd.as_ref(), Command::Create { .. })
                             && !self.tasks.iter().any(|t| t.id == conversation.task.id)
                         {
@@ -360,8 +384,24 @@ impl Workspace {
                             .as_ref()
                             .is_some_and(|c| c.task.id == conversation.task.id);
                         let created = matches!(cmd.as_ref(), Command::Create { .. });
-                        if !same {
+                        let passive = matches!(cmd.as_ref(), Command::RefreshTask { .. });
+                        if passive && !same {
+                            self.dispatch();
+                            self.finish_navigation();
+                            return;
+                        }
+                        if same {
+                            self.update_draft(&conversation.draft);
+                            let before = self.current.as_ref().expect("same task");
+                            conversation.draft = before.draft.clone();
+                            if passive && before.newer.is_some() {
+                                conversation.messages = before.messages.clone();
+                                conversation.older = before.older;
+                                conversation.newer = before.newer;
+                            }
+                        } else {
                             self.composer = TextEdit::new(&conversation.draft);
+                            self.saved_alternative = None;
                             self.run = None;
                         }
                         let latest = conversation.latest_run.clone();
@@ -371,7 +411,9 @@ impl Workspace {
                             let q = self.permissions.open(&task);
                             self.permissions_request(q);
                         }
-                        self.remember();
+                        if !same {
+                            self.remember();
+                        }
                         if created {
                             self.start_run(task, None);
                         } else if let Some(id) = latest
@@ -384,9 +426,7 @@ impl Workspace {
                         match cmd.as_ref() {
                             Command::Archive { id } => {
                                 if self.current.as_ref().is_some_and(|c| c.task.id == *id) {
-                                    self.current = None;
-                                    self.permissions.new_task();
-                                    self.composer.clear();
+                                    self.close_task();
                                 }
                                 self.request(Command::List { archived: false });
                             }
@@ -405,6 +445,23 @@ impl Workspace {
                         }
                     }
                     Err(e) => {
+                        if let Command::StartRun { request } = cmd.as_ref()
+                            && e == code_one_protocol::tasks::STALE_SEND
+                        {
+                            self.request(Command::RefreshTask {
+                                id: request.task.clone(),
+                            });
+                        }
+                        if let Command::Draft { id, .. } = cmd.as_ref()
+                            && e == "The draft changed on another client"
+                        {
+                            self.request(Command::RefreshTask { id: id.clone() });
+                            self.dispatch();
+                            return;
+                        }
+                        if matches!(cmd.as_ref(), Command::Draft { .. }) {
+                            self.draft_retry_at = self.now + 4.;
+                        }
                         if matches!(cmd.as_ref(), Command::WatchRun { .. }) {
                             self.next_run_check = self.now + 2.;
                         }
@@ -437,6 +494,7 @@ impl Workspace {
                         }
                         self.status = e;
                         self.navigation = None;
+                        self.pending_archive = None;
                     }
                 }
                 self.dispatch();
@@ -473,16 +531,41 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
         s.handle(event);
         changed = true;
     }
-    if s.current
+    let dirty = s
+        .current
         .as_ref()
-        .is_some_and(|task| task.draft != s.composer.text)
-        && s.status.is_empty()
-    {
+        .is_some_and(|task| task.draft != s.composer.text);
+    #[cfg(target_arch = "wasm32")]
+    s.draft_exit.update(dirty);
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(quit) = s.closing_for_draft {
+        if s.saved_alternative.is_some() || s.draft_retry_at > now {
+            s.closing_for_draft = None;
+        } else if !dirty && !s.busy {
+            s.closing_for_draft = None;
+            if !s.editor.defer_exit(quit) {
+                if quit {
+                    tx.quit();
+                } else {
+                    tx.close_window();
+                }
+            }
+        }
+    }
+    if dirty && s.saved_alternative.is_none() && now >= s.draft_retry_at {
         s.save_draft();
         if s.busy {
             tx.wake_after(Duration::from_millis(250));
         }
     }
+    if s.connected && !s.busy && s.now >= s.next_session_check {
+        s.next_session_check = s.now + 4.;
+        s.request(Command::Changes {
+            since: s.session_revision,
+            current: s.current.as_ref().map(|c| c.task.id.clone()),
+        });
+    }
+    tx.wake_after(Duration::from_secs(4));
     if s.connected && !s.busy && s.current.is_none() && s.now >= s.next_home {
         s.next_home = s.now + 12.;
         s.request(Command::Home);
@@ -540,6 +623,23 @@ pub fn app() -> AppSpec<Workspace> {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_desktop() {
     fn defer(s: &mut Workspace, quit: bool) -> bool {
+        if s.current
+            .as_ref()
+            .is_some_and(|task| task.draft != s.composer.text)
+        {
+            s.settings = None;
+            s.activity = None;
+            if s.editor_layout {
+                s.agent_panel = true;
+            }
+            if s.saved_alternative.is_some() {
+                s.status = "Choose which draft to keep before closing.".into();
+            } else {
+                s.closing_for_draft = Some(quit);
+                s.save_draft();
+            }
+            return true;
+        }
         let dirty = s.editor.defer_exit(quit);
         if dirty {
             s.settings = None;

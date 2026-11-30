@@ -205,11 +205,7 @@ fn inbox(s: &Workspace) -> El {
                         &format!("archive-{}", item.id),
                     )
                     .group_opacity(0., 1.)
-                    .on_press(move |s: &mut Workspace| {
-                        s.request(code_one_protocol::tasks::Command::Archive {
-                            id: archive.clone(),
-                        })
-                    }),
+                    .on_press(move |s: &mut Workspace| s.archive(archive.clone())),
                 ),
         );
     }
@@ -285,6 +281,26 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         .fill(p.card)
         .radius(12.)
         .child(field);
+    if s.saved_alternative.is_some() {
+        compose = compose
+            .child(
+                text("Another client saved a different draft.")
+                    .role("alert")
+                    .color(p.text),
+            )
+            .child(
+                row()
+                    .gap(6.)
+                    .child(
+                        button("Use my draft", "draft-keep-local")
+                            .on_press(|s: &mut Workspace| s.resolve_draft(true)),
+                    )
+                    .child(
+                        button("Use saved draft", "draft-keep-saved")
+                            .on_press(|s: &mut Workspace| s.resolve_draft(false)),
+                    ),
+            );
+    }
     if let Some(popup) = crate::composer::popup(s) {
         compose = compose.child(popup);
     }
@@ -309,7 +325,13 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     let toolbar = toolbar.child(el().grow(1.)).child(
         icons::control(&icons::SEND, "Send", "send")
             .fill(p.control_off)
-            .disabled(!s.connected || s.busy || s.composer.text.trim().is_empty() || s.running())
+            .disabled(
+                !s.connected
+                    || s.busy
+                    || s.saved_alternative.is_some()
+                    || s.composer.text.trim().is_empty()
+                    || s.running(),
+            )
             .on_press(Workspace::create),
     );
     let compose = compose.child(s.permissions.review_view(_cx)).child(toolbar);
