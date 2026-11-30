@@ -26,19 +26,21 @@ On November 30, 2026, the Apple silicon Mac ran 31 alternating pairs of native r
 
 The warm input p95 improved by 14.3%. The proposed 20% gate remains open. Two earlier benchmark attempts stopped when a launch did not produce a complete trace within the harness deadline. Neither contributed samples to this pair. The benchmark frontend now emits partial traces for diagnosis.
 
+The packaged revision (`c741f73`) starts the authenticated workspace load during native window creation. Its final 30 alternating warm pairs measured input-ready p95 of **218.28 ms for the reference and 183.82 ms for Code: One**, a 15.8% reduction. Median input-ready times were 148.24 and 127.39 ms. First presented frame p95 was 164.66 and 134.71 ms respectively. The rebuilt frontend connected to its warm backend at 0.53 ms median. Absolute launch times varied across runs on this workstation.
+
 A separate debug-backend fixture loaded 4,800 sessions and 10,001 messages in one conversation. Opening the latest 60 messages took 1.15 ms at p95 for 30 warm authenticated loopback requests. The test paged backward and forward and matched the records exactly. This measures backend response time. UI frame timing is a separate measurement.
 
 ## Editing and browser delivery
 
 A release frontend with Rune's input-replay tooling opened a 1,048,576-byte Rust file with 28,340 lines, moved to the end, typed nine bytes, and saved. Independent disk reads confirmed all 1,048,585 bytes. The colored text remained visible at the bottom. The 306 post-first frames took 2.06 ms median, 4.12 ms p95 and 8.54 ms p99 of frame CPU. The slowest was 12.91 ms. Paired native replay and Metal presentation measurements now cover ASCII, Unicode and long-line edits. See [native editor input to presentation](editor-input.md).
 
-A release browser build produced a 10,861,094-byte WASM module, 4,303,096 bytes with gzip. The loopback service can deliver the compressed asset. The earlier 117,687,934-byte reference measurement was a development build.
+The packaged browser build at `c741f73` contains an 11,116,184-byte WASM module, 4,376,133 bytes with gzip. The loopback service can deliver the compressed asset. The earlier 117,687,934-byte reference measurement was a development build.
 
 ## Repeatability and idle load
 
 Two later 30-pair warm samples measured input-ready p95 of 126.87 ms versus 103.81 ms (18.2% faster) and 118.49 ms versus 104.20 ms (12.1% faster), reference then rebuild. All three samples favor the rebuild. The reduction varied with the run and remained below the 20% target.
 
-On a disposable profile of 4,800 sessions and a restored 10,000-message conversation, a synthetic backlog of 4,800 pending text-log exports delayed standalone backend startup by 705 ms. Moving recovery after service initialization brought that observation to 7 ms. The test counted all 4,800 recovered files. Steady RSS at the end of a ten-second idle observation was 15.1 MiB for the backend and 96.7 MiB for the frontend. Neither accumulated enough CPU during that interval to register at the host process timer's 0.01-second resolution. These are macOS observations with the provider adapter disabled; comparative idle RSS and wakeups remain open.
+On a disposable profile of 4,800 sessions and a restored 10,000-message conversation, a synthetic backlog of 4,800 pending text-log exports delayed standalone backend startup by 705 ms. Moving recovery after service initialization brought that observation to 7 ms. The test counted all 4,800 recovered files. Steady RSS at the end of a ten-second idle observation was 15.1 MiB for the backend and 96.7 MiB for the frontend. Neither accumulated enough CPU during that interval to register at the host process timer's 0.01-second resolution. These macOS measurements used a disabled provider adapter. See the matched profile comparison below.
 
 ## Matched idle and chat workloads
 
@@ -48,5 +50,7 @@ On November 30, the reference service and rebuilt service each loaded 4,800 synt
 | --- | ---: | ---: | ---: | ---: |
 | Backend | 400.8 MiB | 9.9 MiB | 239 | 2 |
 | Frontend | 158.3 MiB | 89.4 MiB | 22 | 22 |
+
+The same idle workload on the final macOS package measured 747.5 MiB backend and 193.8 MiB frontend for the reference, against 17.4 MiB backend and 107.0 MiB frontend for Code: One. That is **941.3 MiB versus 124.4 MiB combined** in this observation. Interrupt wakeups were 217 and 22 for the reference, and 1 and 176 for the rebuild. The rebuilt frontend woke more often in this run. Combined counts were 239 and 177, with zero package-idle wakeups for every process. These are individual 15-second observations on a shared workstation.
 
 A separate 10,000-message chat mixed Markdown, Rust code blocks and plain user questions. Rendering the entire 60-message page while typing cost 3.18 ms p95 of frame CPU. Rendering only the rows around the viewport reduced the same replay to 0.94 ms p95. All 198 measured frames after startup completed below 16.67 ms. Paging backward and forward preserved the unsent draft and the expected message boundary.
