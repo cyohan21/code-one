@@ -15,7 +15,6 @@ pub struct Handoff {
     pub delivery: &'static str,
 }
 fn trigger(raw: &Value, tz: &str, now: i64) -> Result<Trigger> {
-    let zone = raw["tz"].as_str().unwrap_or(tz);
     match raw["type"].as_str() {
         Some("at") => {
             let ms = chrono::DateTime::parse_from_rfc3339(raw["at"].as_str().unwrap_or_default())
@@ -29,50 +28,8 @@ fn trigger(raw: &Value, tz: &str, now: i64) -> Result<Trigger> {
         Some("every") => {
             Trigger::interval(raw["every"].as_str().unwrap_or_default()).map_err(|e| e.to_string())
         }
-        Some("cron") => {
-            let parts: Vec<_> = raw["cron"]
-                .as_str()
-                .unwrap_or_default()
-                .split_whitespace()
-                .collect();
-            let [minute, hour, "*", "*", day] = parts.as_slice() else {
-                return Err(
-                    "Only one fixed daily or weekly cron time is currently representable".into(),
-                );
-            };
-            let minute: u8 = minute
-                .parse()
-                .map_err(|_| "Cron minute lists or ranges need manual review")?;
-            let hour: u8 = hour
-                .parse()
-                .map_err(|_| "Cron hour lists or ranges need manual review")?;
-            if hour > 23 || minute > 59 || zone.parse::<chrono_tz::Tz>().is_err() {
-                return Err("Invalid timezone or wall time".into());
-            }
-            if *day == "*" {
-                return Ok(Trigger::Daily {
-                    hour,
-                    minute,
-                    timezone: zone.into(),
-                });
-            }
-            let weekday = match day.to_ascii_lowercase().as_str() {
-                "1" | "mon" => 1,
-                "2" | "tue" => 2,
-                "3" | "wed" => 3,
-                "4" | "thu" => 4,
-                "5" | "fri" => 5,
-                "6" | "sat" => 6,
-                "0" | "7" | "sun" => 7,
-                _ => return Err("Cron weekdays with lists/ranges need manual review".into()),
-            };
-            Ok(Trigger::Weekly {
-                weekday,
-                hour,
-                minute,
-                timezone: zone.into(),
-            })
-        }
+        Some("cron") => Trigger::cron(raw["cron"].as_str().unwrap_or_default(), tz, now)
+            .map_err(|e| e.to_string()),
         _ => Err("Event triggers and unsupported schedules must be recreated explicitly".into()),
     }
 }
@@ -221,4 +178,62 @@ pub fn activate_schedule(
     }
     tx.commit().map_err(e)?;
     Ok(view)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cron_handoff_requires_paused_proof_and_both_confirmations() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("service.sqlite");
+        let src = Connection::open(&file).unwrap();
+        src.execute_batch("CREATE TABLE automation(id,project_id,name,trigger,tz,action,status,expires_at,retry_at)").unwrap();
+        let rule = json!({"type":"cron","cron":"*/15 6-22 * * 1-5"}).to_string();
+        let action =
+            json!({"type":"prompt","prompt":"Review the queue","to":{"session":"old"}}).to_string();
+        src.execute("INSERT INTO automation VALUES('a','p','Review',?1,'America/Denver',?2,'active',NULL,NULL)",params![rule,action]).unwrap();
+        let mut dst = Connection::open_in_memory().unwrap();
+        dst.execute_batch("CREATE TABLE task(id TEXT PRIMARY KEY)")
+            .unwrap();
+        init(&dst).unwrap();
+        automations::init(&dst).unwrap();
+        dst.execute_batch("CREATE TABLE local_project(id); INSERT INTO local_project VALUES('local'); INSERT INTO legacy_import VALUES('test','project','p','local','f')").unwrap();
+        let record = json!({"project":"p","name":"Review","timezone":"America/Denver","trigger":rule,"action":action});
+        dst.execute(
+            "INSERT INTO legacy_archive VALUES('test','automation-definition','a',?1)",
+            [record.to_string()],
+        )
+        .unwrap();
+        assert!(activate_schedule(&mut dst, &file, "test", "a", true, true).is_err());
+        src.execute("UPDATE automation SET status='paused'", [])
+            .unwrap();
+        let snapshot = std::fs::read(&file).unwrap();
+        for (stopped, inbox) in [(false, false), (true, false), (false, true)] {
+            assert!(activate_schedule(&mut dst, &file, "test", "a", stopped, inbox).is_err());
+        }
+        let review = review_schedule(&dst, &file, "test", "a").unwrap();
+        assert!(review.blockers.is_empty());
+        assert!(automations::list(&dst).unwrap().is_empty());
+        let transferred = activate_schedule(&mut dst, &file, "test", "a", true, true).unwrap();
+        assert!(transferred.destination_id.is_some());
+        assert_eq!(
+            transferred.destination_id,
+            activate_schedule(&mut dst, &file, "test", "a", true, true)
+                .unwrap()
+                .destination_id
+        );
+        let rows = automations::list(&dst).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].spec.project.as_deref(), Some("local"));
+        assert_eq!(
+            rows[0].spec.trigger,
+            Trigger::Cron {
+                expression: "*/15 6-22 * * 1-5".into(),
+                timezone: "America/Denver".into()
+            }
+        );
+        assert_eq!(snapshot, std::fs::read(&file).unwrap());
+    }
 }
