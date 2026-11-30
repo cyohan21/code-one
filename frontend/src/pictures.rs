@@ -66,6 +66,9 @@ pub(super) fn paste(s: &mut Workspace, c: &rune::ClipboardContent, _: &mut Tx) -
     upload(s, "Pasted image.png", img.png());
     true
 }
+pub(super) fn uploading_for(s: &Workspace, id: &str) -> bool {
+    s.pictures.reading > 0 || s.pictures.uploading.iter().any(|(task, _)| task == id)
+}
 pub(super) fn uploading(s: &mut Workspace) -> bool {
     if s.pictures.reading > 0 {
         return true;

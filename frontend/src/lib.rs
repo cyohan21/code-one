@@ -12,6 +12,7 @@ mod permissions;
 mod pictures;
 mod projects;
 mod providers;
+mod session_delete;
 mod session_export;
 mod sessions;
 mod settings;
@@ -49,6 +50,7 @@ pub struct Workspace {
     inbox_offset: usize,
     session_menu: Option<(String, Option<rune::PointerPress>)>,
     rename_session: Option<String>,
+    deletion: session_delete::State,
     session_name: TextEdit,
     transcript_find: transcript_find::Find,
     reveal_tail: bool,
@@ -319,6 +321,13 @@ impl Workspace {
                 }
                 if serial {
                     self.busy = false;
+                }
+                if matches!(
+                    cmd.as_ref(),
+                    Command::DeleteSession { .. } | Command::UndoDeleteSession { .. }
+                ) {
+                    session_delete::receive(self, &cmd, reply);
+                    return;
                 }
                 if matches!(
                     cmd.as_ref(),
@@ -595,6 +604,7 @@ impl Workspace {
                             self.request(Command::ReadRun { id });
                         }
                     }
+                    Ok(Reply::DeleteWindow { .. }) => {}
                     Ok(Reply::Saved) => {
                         match cmd.as_ref() {
                             Command::DiscardParked { id } => {
@@ -737,6 +747,7 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
         tx.wake_after(Duration::from_secs(1));
     }
     s.now = now;
+    changed |= session_delete::tick(s, tx);
     while let Some(event) = s.inbox.as_ref().and_then(|rx| rx.try_recv().ok()) {
         s.handle(event);
         changed = true;
@@ -756,12 +767,13 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     #[cfg(target_arch = "wasm32")]
     let pending_pictures = pictures::uploading(s);
     #[cfg(target_arch = "wasm32")]
-    s.draft_exit.update(dirty || pending_pictures);
+    s.draft_exit
+        .update(dirty || pending_pictures || s.deletion.sending);
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(quit) = s.closing_for_draft {
         if s.saved_alternative.is_some() || s.draft_retry_at > now {
             s.closing_for_draft = None;
-        } else if !dirty && !s.busy && !pictures::uploading(s) {
+        } else if !dirty && !s.busy && !pictures::uploading(s) && !s.deletion.sending {
             s.closing_for_draft = None;
             if !s.editor.defer_exit(quit) {
                 if quit {
@@ -854,6 +866,10 @@ pub fn rune_app() -> rune::App<Workspace> {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_desktop() {
     fn defer(s: &mut Workspace, quit: bool) -> bool {
+        if s.deletion.sending {
+            s.closing_for_draft = Some(quit);
+            return true;
+        }
         if s.draft_dirty() || pictures::uploading(s) {
             s.settings = None;
             s.activity = None;

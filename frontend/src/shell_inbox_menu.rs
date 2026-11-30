@@ -16,6 +16,7 @@ pub(super) fn layer(s: &Workspace, root: El) -> El {
         let export = id.clone();
         let fork = id.clone();
         let archive = id.clone();
+        let delete = id.clone();
         let pinned = task.pinned;
         let unread = task.unread;
         let menu = if let Some(point) = point {
@@ -92,6 +93,14 @@ pub(super) fn layer(s: &Workspace, root: El) -> El {
                 s.archive(archive.clone());
             }),
         )
+        .item(
+            MenuItem::new("Delete…")
+                .key("session-delete-item")
+                .disabled(task.parked)
+                .on_select_tx(move |s: &mut Workspace, tx| {
+                    crate::session_delete::ask(s, &delete, tx)
+                }),
+        )
         .on_close(|s: &mut Workspace| s.session_menu = None)
         .build(kit(), &mut overlays);
     }
@@ -135,6 +144,7 @@ pub(super) fn layer(s: &Workspace, root: El) -> El {
             )
             .build(kit(), &mut overlays);
     }
+    crate::session_delete::layer(s, &mut overlays);
     root.children(overlays)
 }
 

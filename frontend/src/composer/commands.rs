@@ -11,6 +11,7 @@ enum Action {
     Find,
     Fork,
     Selection,
+    Delete,
     Open,
     Terminal,
     Model,
@@ -89,6 +90,11 @@ fn run(s: &mut Workspace, action: Action, tx: &mut Tx) {
                 crate::fork::open(s, c.task.id.clone(), tx);
             }
         }
+        Action::Delete => {
+            if let Some(id) = s.current.as_ref().map(|c| c.task.id.clone()) {
+                crate::session_delete::ask(s, &id, tx);
+            }
+        }
         Action::Selection => {
             crate::editor::selection::attach(s, tx);
         }
@@ -159,6 +165,12 @@ fn matches(s: &Workspace) -> Vec<(&'static str, Action)> {
         .then_some(("Add selection to chat", Action::Selection));
     selection
         .into_iter()
+        .chain(
+            s.current
+                .as_ref()
+                .filter(|c| !c.task.parked)
+                .map(|_| ("Delete session…", Action::Delete)),
+        )
         .chain(COMMANDS.iter().copied())
         .filter(|(name, action)| {
             name.to_ascii_lowercase().contains(&search) && available(s, *action)
