@@ -8,7 +8,7 @@ pub(super) fn layer(s: &Workspace, root: El) -> El {
     if let Some((id, point)) = &s.session_menu
         && let Some(task) = s.tasks.iter().find(|task| &task.id == id)
     {
-        let target = task.clone();
+        let rename = id.clone();
         let pin = id.clone();
         let read = id.clone();
         let copy = id.clone();
@@ -42,12 +42,7 @@ pub(super) fn layer(s: &Workspace, root: El) -> El {
         )
         .item(
             MenuItem::new("Rename…").on_select_tx(move |s: &mut Workspace, tx: &mut Tx| {
-                s.session_menu = None;
-                s.rename_session = Some(target.id.clone());
-                s.session_name = TextEdit::new(&target.title);
-                s.session_name.set_selection(0, target.title.len());
-                tx.focus_when_shown("rename-field", true);
-                tx.select_all_text("rename-field");
+                begin_rename(s, &rename, tx);
             }),
         )
         .item(
@@ -130,6 +125,18 @@ pub(super) fn layer(s: &Workspace, root: El) -> El {
             .build(kit(), &mut overlays);
     }
     root.children(overlays)
+}
+
+pub(super) fn begin_rename(s: &mut Workspace, id: &str, tx: &mut Tx) {
+    let Some(task) = s.tasks.iter().find(|t| t.id == id) else {
+        return;
+    };
+    s.session_menu = None;
+    s.rename_session = Some(task.id.clone());
+    s.session_name = TextEdit::new(&task.title);
+    s.session_name.set_selection(0, task.title.len());
+    tx.focus_when_shown("rename-field", true);
+    tx.select_all_text("rename-field");
 }
 
 fn edit(s: &mut Workspace, id: &str, edit: InboxEdit) {

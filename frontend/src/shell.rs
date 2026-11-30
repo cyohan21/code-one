@@ -725,6 +725,7 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             .name_for(task.task.project.as_deref())
             .unwrap_or("Personal");
         let id = task.task.id.clone();
+        let rename = id.clone();
         let crumb = TextStyle::new(13., 500.).lh(16.);
         let header = row()
             .w_full()
@@ -743,6 +744,12 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             .child(
                 text(&task.task.title)
                     .key("session-title")
+                    .role("button")
+                    .label("Rename session")
+                    .focusable(true)
+                    .on_press_tx(move |s: &mut Workspace, tx| {
+                        session_actions::begin_rename(s, &rename, tx)
+                    })
                     .ml(7.)
                     .truncate()
                     .shrink()
