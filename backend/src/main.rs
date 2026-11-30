@@ -64,6 +64,15 @@ fn lock_profile(root: &Path) -> io::Result<fs::File> {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
     let root = code_one_protocol::profile()?;
+    if std::env::args().nth(1).as_deref() == Some("--open") {
+        let registration = fs::File::open(root.join("connection.json"))?;
+        let connection: Connection = serde_json::from_reader(registration)?;
+        return open::that(format!(
+            "{}/#connect={}",
+            connection.origin(),
+            connection.token
+        ));
+    }
     let _lock = lock_profile(&root)?;
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let connection = Connection {
@@ -77,7 +86,14 @@ async fn main() -> io::Result<()> {
     let service = Router::new()
         .route(HELLO, get(hello))
         .with_state(Uuid::new_v4().to_string())
-        .route_layer(middleware::from_fn_with_state(connection, authorize));
+        .route_layer(middleware::from_fn_with_state(connection, authorize))
+        .fallback_service(tower_http::services::ServeDir::new(
+            std::env::var_os("CODE_ONE_DIST").unwrap_or_else(|| "dist".into()),
+        ))
+        .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
+            axum::http::header::REFERRER_POLICY,
+            axum::http::HeaderValue::from_static("no-referrer"),
+        ));
     println!("Code: One listening on {}", listener.local_addr()?);
     axum::serve(listener, service).await
 }

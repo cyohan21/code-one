@@ -1,5 +1,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
+#[cfg(target_arch = "wasm32")]
+mod web;
 use rune::{AppSpec, Cx, El, col, text, tok};
 use std::sync::mpsc::{self, Receiver};
 
@@ -21,9 +23,14 @@ fn setup(s: &mut Workspace, wake: rune::Waker) {
         wake();
     });
     #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (reply, wake);
-    }
+    wasm_bindgen_futures::spawn_local(async move {
+        let result = web::connect()
+            .await
+            .map(|_| "Connected".to_string())
+            .unwrap_or_else(|error| error);
+        let _ = reply.send(result);
+        wake();
+    });
 }
 
 fn view(s: &Workspace, _: &mut Cx<Workspace>) -> El {
