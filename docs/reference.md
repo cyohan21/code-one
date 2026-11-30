@@ -1,0 +1,5 @@
+# Reference application
+
+The reference is the local opencode-rune working tree based on 8586c26cdf0ce714a4c028e69c383b4384734fe7. The working tree includes additional Code: One changes. The local source archive contains 3,352 Git-tracked and non-ignored source entries and was verified against the originals. Its SHA-256 is 4b05d6841f8e923531874481f4283e06a5cc97128bd4488a5d22de3b8d0f777b. The companion macOS debug binary has SHA-256 9e47c76fa45d44086fd840bc0a458f4979d930be5f56b7e25f70ed95137d2a76. Both are kept in the user's Application Support directory under Openly/Code One Reference/8586c26c-first-rebuild.
+
+The reference starts general tasks, shares one task between Agent and Editor, edits real workspace files with conflict detection, runs notebooks through Jupyter kernels, and surfaces unseen automations. It also provides provider accounts and limits, project skills and directory grants, session archiving, terminal sessions and an activity log. Use independent disk reads, actual run results and restart/reconnect journeys when comparing behavior.
