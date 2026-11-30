@@ -656,6 +656,7 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             let id = task.task.id.clone();
             messages = messages.child(button("Earlier messages", "older-messages").on_press(
                 move |s: &mut Workspace| {
+                    s.transcript_find.reset();
                     s.request(code_one_protocol::tasks::Command::History {
                         id: id.clone(),
                         anchor,
@@ -707,6 +708,7 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             let id = task.task.id.clone();
             messages = messages.child(button("Later messages", "newer-messages").on_press(
                 move |s: &mut Workspace| {
+                    s.transcript_find.reset();
                     s.request(code_one_protocol::tasks::Command::History {
                         id: id.clone(),
                         anchor,
@@ -779,6 +781,15 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     }),
             )
             .child(el().grow(1.))
+            .child(
+                tool(
+                    &glyph::MAGNIFYING_GLASS,
+                    "Find in conversation",
+                    "open-transcript-find",
+                )
+                .size(28., 28.)
+                .on_press_tx(crate::transcript_find::open),
+            )
             .child(ghost("Activity", "activity").on_press(crate::activity::open))
             .children(
                 task.response
@@ -790,6 +801,7 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             .pb(12.)
             .items_center()
             .child(header)
+            .children(crate::transcript_find::bar(s))
             .child(
                 col()
                     .grow(1.)
@@ -799,7 +811,10 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     .px(24.)
                     .pt(8.)
                     .items_center()
-                    .scroll(ScrollSpec { stick_bottom: true })
+                    .key("transcript-scroll")
+                    .scroll(ScrollSpec {
+                        stick_bottom: !s.transcript_find.shown(s),
+                    })
                     .child(messages),
             )
             .child(col().w_full().items_center().px(24.).pt(12.).child(compose));

@@ -51,3 +51,5 @@ pub fn external_document(path: &str) -> bool {
 }
 pub mod images;
 pub mod response_usage;
+
+pub mod transcript;

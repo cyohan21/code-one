@@ -101,6 +101,9 @@ pub(crate) fn shortcut(s: &mut Workspace, event: &KeyEvent, tx: &mut Tx) -> bool
     if s.settings == Some(Page::Shortcuts) && s.shortcuts.record(event) {
         return true;
     }
+    if crate::transcript_find::shortcut(s, event, tx) {
+        return true;
+    }
     match s.shortcuts.action(event) {
         Some(Global::Palette) => {
             s.command_palette = Some((TextEdit::default(), 0));

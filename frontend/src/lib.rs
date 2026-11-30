@@ -16,6 +16,7 @@ mod sessions;
 mod settings;
 mod shell;
 mod terminal;
+mod transcript_find;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -47,6 +48,7 @@ pub struct Workspace {
     session_menu: Option<(String, Option<rune::PointerPress>)>,
     rename_session: Option<String>,
     session_name: TextEdit,
+    transcript_find: transcript_find::Find,
     settings_filter: TextEdit,
     shortcuts: settings::shortcuts::Shortcuts,
     command_palette: Option<(TextEdit, usize)>,
@@ -322,6 +324,10 @@ impl Workspace {
                     self.finish_navigation();
                     return;
                 }
+                if let Command::FindText { id, ticket, .. } = cmd.as_ref() {
+                    transcript_find::receive(self, id, *ticket, reply);
+                    return;
+                }
                 if let Command::PromptHistory { ticket, .. } = cmd.as_ref() {
                     let data = reply.and_then(|r| match r {
                         Reply::PromptHistory(v) => Ok(v),
@@ -340,7 +346,8 @@ impl Workspace {
                 }
                 match reply {
                     Ok(
-                        Reply::PictureSaved
+                        Reply::TextMatch(_)
+                        | Reply::PictureSaved
                         | Reply::Picture(_)
                         | Reply::PromptHistory(_)
                         | Reply::FileMention(_),
@@ -533,7 +540,9 @@ impl Workspace {
                             self.update_draft(&conversation.draft);
                             let before = self.current.as_ref().expect("same task");
                             conversation.draft = before.draft.clone();
-                            if passive && before.newer.is_some() {
+                            if passive
+                                && (before.newer.is_some() || self.transcript_find.shown(self))
+                            {
                                 conversation.messages = before.messages.clone();
                                 conversation.older = before.older;
                                 conversation.newer = before.newer;
@@ -695,6 +704,7 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
         pictures::refresh(s);
     }
     if s.connected {
+        transcript_find::tick(s, tx);
         composer::history::tick(s, tx);
         composer::mentions::tick(s, tx);
     }

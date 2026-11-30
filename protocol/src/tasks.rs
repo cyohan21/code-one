@@ -24,6 +24,13 @@ pub const STALE_SEND: &str =
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Command {
+    FindText {
+        id: String,
+        query: String,
+        after: Option<crate::transcript::Cursor>,
+        reverse: bool,
+        ticket: u64,
+    },
     PutPicture {
         task: String,
         picture: crate::images::Picture,
@@ -221,6 +228,7 @@ pub struct Conversation {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Reply {
+    TextMatch(Option<(crate::transcript::Match, crate::transcript::Page)>),
     PictureSaved,
     Picture(crate::images::Picture),
     PromptHistory(Vec<String>),

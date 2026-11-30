@@ -1,4 +1,5 @@
 mod changes;
+mod find;
 mod parked;
 mod review;
 #[cfg(test)]
@@ -98,6 +99,23 @@ impl Store {
                 .collect::<Result<Vec<_>, _>>()
                 .map(Reply::Bootstrap);
         }
+        if let Command::FindText {
+            id,
+            query,
+            after,
+            reverse,
+            ..
+        } = &command
+        {
+            return find::find(
+                &self.4.with_file_name("code-one.sqlite"),
+                id,
+                query,
+                *after,
+                *reverse,
+            )
+            .map(Reply::TextMatch);
+        }
         if let Command::ExportSession { id } = &command {
             return export_session(&self.4.with_file_name("code-one.sqlite"), id);
         }
@@ -181,7 +199,7 @@ impl Store {
                     .map(|(_, details)| details);
                 Ok(Reply::Activity { id, text, details })
             }
-            Command::ExportSession { .. } => unreachable!(),
+            Command::ExportSession { .. } | Command::FindText { .. } => unreachable!(),
             Command::Home => {
                 let skills = code_one_backend::skills::list(&db)
                     .map_err(|e| invalid(&e.to_string()))?
@@ -604,14 +622,11 @@ fn export_session(path: &Path, id: &str) -> Result<Reply, Failure> {
         serde_json::json!({"info":info,"messages":messages,"images":images}),
     ))
 }
-fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<Reply, Failure> {
-    let (title, draft, pinned, unread, parked, needs_attention) = db
-        .query_row("SELECT t.title,t.draft,coalesce(i.pinned,0),coalesce(i.unread,0),EXISTS(SELECT 1 FROM new_draft d WHERE d.task=t.id),EXISTS(SELECT 1 FROM agent_run a WHERE a.task_id=t.id AND a.state='awaiting_approval') FROM task t LEFT JOIN task_inbox i ON i.task=t.id WHERE t.id=?1", [id], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
-        })
-        .optional()
-        .map_err(db_error)?
-        .ok_or_else(missing)?;
+fn history_page(
+    db: &Connection,
+    id: &str,
+    page: Option<(i64, bool)>,
+) -> Result<code_one_protocol::transcript::Page, Failure> {
     let (anchor, older_direction) = page.unwrap_or((i64::MAX, true));
     let sql = if older_direction {
         "SELECT sequence,role,body FROM message WHERE task_id=?1 AND sequence<?2 ORDER BY sequence DESC LIMIT 60"
@@ -642,6 +657,25 @@ fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<
         newer = next.then_some(*last);
     }
     let messages = rows.into_iter().map(|(_, m)| m).collect();
+    Ok(code_one_protocol::transcript::Page {
+        messages,
+        older,
+        newer,
+    })
+}
+fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<Reply, Failure> {
+    let (title, draft, pinned, unread, parked, needs_attention) = db
+        .query_row("SELECT t.title,t.draft,coalesce(i.pinned,0),coalesce(i.unread,0),EXISTS(SELECT 1 FROM new_draft d WHERE d.task=t.id),EXISTS(SELECT 1 FROM agent_run a WHERE a.task_id=t.id AND a.state='awaiting_approval') FROM task t LEFT JOIN task_inbox i ON i.task=t.id WHERE t.id=?1", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+        })
+        .optional()
+        .map_err(db_error)?
+        .ok_or_else(missing)?;
+    let code_one_protocol::transcript::Page {
+        messages,
+        older,
+        newer,
+    } = history_page(db, id, page)?;
     let (latest_run, response) = crate::runs::latest(db, id)
         .map_err(db_error)?
         .map(|(id, details)| (Some(id), details.response))

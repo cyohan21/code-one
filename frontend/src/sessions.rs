@@ -39,6 +39,7 @@ impl Workspace {
     pub(super) fn navigate(&mut self, target: Option<String>) {
         self.settings = None;
         self.activity = None;
+        self.transcript_find.reset();
         self.navigation = Some(target);
         self.finish_navigation();
     }
@@ -130,6 +131,7 @@ impl Workspace {
             .as_ref()
             .is_some_and(|c| c.draft != self.wire());
         self.current = None;
+        self.transcript_find.reset();
         self.activity = None;
         self.saved_alternative = None;
         self.navigation = None;

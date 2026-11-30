@@ -221,6 +221,13 @@ const FIXED: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "Conversation",
+        &[
+            ("Find in the open conversation", "Mod+F"),
+            ("Next or previous occurrence", "Enter / Shift+Enter"),
+        ],
+    ),
+    (
         "Find and replace",
         &[
             ("Find next or replace the current match", "Enter"),
