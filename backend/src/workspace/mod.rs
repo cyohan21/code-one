@@ -86,6 +86,12 @@ impl Workspace {
         self.root(root)?.list(path)
     }
 
+    pub fn shell_directory(&self, root: usize, directory: &str) -> io::Result<(File, PathBuf)> {
+        let dir = self.root(root)?.dir(directory)?;
+        let cwd = directory::pinned_cwd(&dir)?;
+        Ok((dir, cwd))
+    }
+
     /// Pins the selected parent while a local tool starts in that directory.
     pub fn tool_directory(&self, root: usize, file_path: &str) -> io::Result<(File, PathBuf)> {
         let (dir, name) = self.root(root)?.parent(file_path)?;
