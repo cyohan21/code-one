@@ -1,3 +1,4 @@
+pub(crate) mod shortcuts;
 use super::{Workspace, shell::button};
 use crate::appearance::kit;
 use code_one_protocol::tasks::Command;
@@ -8,6 +9,7 @@ use rune_theme_opencode::icons as glyph;
 pub enum Page {
     General,
     Appearance,
+    Shortcuts,
     About,
     Editor,
     Projects,
@@ -19,6 +21,7 @@ pub enum Page {
 }
 impl Workspace {
     pub fn open_settings(&mut self, page: Page) {
+        self.shortcuts.leave_page();
         self.settings = Some(page);
         self.appearance.dismiss();
         self.settings_filter.clear();
@@ -53,7 +56,7 @@ impl Workspace {
                 let req = self.projects.open();
                 self.projects_request(req);
             }
-            Page::General | Page::Appearance | Page::Editor | Page::About => {}
+            Page::General | Page::Appearance | Page::Shortcuts | Page::Editor | Page::About => {}
         }
     }
 }
@@ -64,6 +67,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         ("Preferences", Page::General, &glyph::SLIDERS),
         ("Editor", Page::Editor, &glyph::SLIDERS),
         ("Appearance", Page::Appearance, &glyph::SLIDERS),
+        ("Shortcuts", Page::Shortcuts, &glyph::KEYBOARD),
         ("Archived sessions", Page::Archive, &glyph::ARCHIVE),
         ("Providers", Page::Connections, &glyph::SERVER),
         ("Usage", Page::Usage, &glyph::INFO),
@@ -91,13 +95,20 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .grow(1.)
                 .shrink()
                 .min_w(0.)
-                .on_edit(|s: &mut Workspace| &mut s.settings_filter),
+                .on_edit(|s: &mut Workspace| &mut s.settings_filter)
+                .on_focus_change(|s: &mut Workspace, focused, _| {
+                    if focused {
+                        s.shortcuts.cancel_recording();
+                    }
+                }),
         );
     let mut list = col().w_full().gap(4.);
     let query = s.settings_filter.text.trim().to_lowercase();
     let mut found = false;
     for (label, destination, glyph) in pages {
         if !label.to_lowercase().contains(&query)
+            && !(destination == Page::Shortcuts
+                && "keyboard shortcuts keybindings".contains(&query))
             && !(destination == Page::General && "general interface layout".contains(&query))
         {
             continue;
@@ -130,6 +141,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     };
     let mut overlays = Vec::new();
     let body = match s.settings {
+        Some(Page::Shortcuts) => shortcuts::view(s),
         Some(Page::Appearance) => s.appearance.view(&mut overlays),
         Some(Page::Editor) => s.editor.settings(cx),
         Some(Page::Skills) => s.management.view(cx),
