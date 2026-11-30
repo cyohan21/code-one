@@ -118,6 +118,14 @@ The Shortcuts page exposes the key bindings implemented in each focus scope. Fou
 - A migrated session accepted a new image through the native chooser, restored its thumbnail and recovered the exact image bytes after relaunch. The check used an isolated import from a copied service database.
 - Activity displays session totals from recorded provider responses. Two desktop requests produced two receipts totaling 164 tokens. Costs appear when the provider supplies them and show receipt coverage. Each returned tool continuation contributes its own receipt. Profiles upgraded from earlier builds contribute the last retained receipt per earlier run. Forking creates a separate session with separate usage. Subagent family totals and the full context-window display still require comparison.
 
+## Imported pictures, Open With and Settings search
+
+The service importer at `349a072` restores inline PNG, JPEG, GIF and WebP bytes from user messages, including turns that contain only an image. Mixed turns kept their order and original bytes across reopening, export and fork. Deleting the original and its fork released the pictures. Repeating the import preserved the deletion. An older destination with ambiguous message identities needs a fresh import to place those historical attachments. Source references to external files, URLs or absent blobs remain archived. [Import formats and limits](../backend/src/migration/REPORT.md)
+
+The Explorer’s Open With menu at `1636845` opens Markdown, notebooks, JSON, CSV and TSV directly in source or default view. Both choices share the same working copy. Native macOS and Firefox exercised unsaved rich previews, malformed JSON, exact saved bytes and reopening. Workspace access stayed confined to the granted directory.
+
+Settings Find at `2f7d9cf` opens from the keyboard at wide and compact widths. A search for “recurring” found the New automation control. Enter opened its page and Escape cleared the query. The current index covers pages and selected local controls. Dynamic project and plugin entries in Rune’s search index require further work.
+
 ## Closing a row
 
 Attach the reference and candidate revisions, platform, viewport, theme/scale, input state, and both observations. For file and account workflows, record independently observed disk bytes, restored records, or provider-reported outcomes as applicable. Record unavailable operating systems, accounts and optional dependencies explicitly. Mark a removed behavior as intentional only when it follows an explicit product decision. Preserve the reference and separate profiles while any retained workflow or release criterion remains open.
