@@ -21,6 +21,7 @@ pub(super) struct Buffer {
     pub(super) path: String,
 }
 pub(super) struct Book {
+    pub(super) completions: Option<super::notebook_completion::Matches>,
     pub(super) catalog: super::notebook::Catalog,
     pub(super) selected: Option<usize>,
     pub(super) more: bool,
@@ -62,6 +63,7 @@ impl Book {
             selected: None,
             more: false,
             catalog: Default::default(),
+            completions: None,
             images: Default::default(),
         })
     }
@@ -136,6 +138,7 @@ impl Buffer {
     }
     pub(super) fn update_cell(&mut self, index: usize) {
         if let Some(book) = self.book.as_mut() {
+            book.completions = None;
             book.doc["cells"][index]["source"] = json!(book.cells[index].text);
             self.sync();
         }

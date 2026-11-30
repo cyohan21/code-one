@@ -262,6 +262,14 @@ pub(super) fn more_actions(e: &Editor, path: &str, b: &Buffer, state: &str) -> E
     commands = commands.child(small(&format!("Cell {}", i + 1)));
     let cells = book.doc["cells"].as_array().expect("notebook");
     let code = cells[i]["cell_type"] == "code";
+    if code {
+        let path = path.to_owned();
+        commands = commands.child(
+            button("Complete", "nb/complete")
+                .disabled(running || state != "idle")
+                .on_press(move |s: &mut Workspace| super::notebook_completion::ask(s, &path, i)),
+        );
+    }
     for (label, scope, range) in [
         ("Run Above", "above", &cells[..i]),
         ("Run Below", "below", &cells[i..]),
