@@ -1,7 +1,8 @@
 //! Projects settings. The native folder picker runs in the host. This surface sends stable
 //! project/folder IDs and cannot grant a filesystem location by typing or pasting a path.
+mod folders;
 use crate::Workspace;
-use rune::{Cx, El, ScrollSpec, TextEdit, col, el, row, text, text_input, tok};
+use rune::{El, ScrollSpec, TextEdit, col, el, row, text, text_input, tok};
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -10,6 +11,7 @@ pub struct Projects {
     name: TextEdit,
     editing: Option<String>,
     choosing: bool,
+    pub(crate) moving: Option<String>,
     rename: TextEdit,
     confirm: Option<String>,
     busy: bool,
@@ -106,6 +108,7 @@ impl Projects {
                 self.name.clear();
                 self.editing = reply["created"].as_str().map(str::to_owned);
             }
+            Some("projects.move_session") => self.moving = None,
             Some("projects.delete") => self.editing = None,
             _ => {}
         }
@@ -150,12 +153,12 @@ impl Projects {
         }
         self.snapshot = reply;
     }
-    pub fn view(&self, _cx: &mut Cx<Workspace>) -> El {
+    pub fn view(&self, skills: &[String]) -> El {
         let mut content=col().w_full().gap(12.)
     .child(row().w_full().center_y().child(crate::settings::page_title("Projects").grow(1.))
       .child(button("Refresh","projects-refresh").disabled(self.busy).on_press(|s:&mut Workspace|send(s,json!({"action":"projects.list"})))))
-    .child(card().child(label("New project")).child(input(&self.name,"project-name","Project name","Name",self.busy,|p|&mut p.name))
-      .child(button("Create project","project-create").disabled(self.busy||self.name.text.trim().is_empty())
+    .child(card().child(label("New session folder")).child(input(&self.name,"project-name","Folder name","Folder name",self.busy,|p|&mut p.name))
+      .child(button("Create folder","project-create").disabled(self.busy||self.name.text.trim().is_empty())
         .on_press(|s:&mut Workspace|send(s,json!({"action":"projects.create","name":s.projects.name.text.trim()})))));
         if !self.error.is_empty() {
             content = content.child(
@@ -184,7 +187,13 @@ impl Projects {
                 }),
             ),
         );
-        for p in entries(&self.snapshot, "projects") {
+        let projects = entries(&self.snapshot, "projects");
+        let editing = |p: &&Value| p["id"].as_str() == self.editing.as_deref();
+        for p in projects
+            .iter()
+            .filter(editing)
+            .chain(projects.iter().filter(|p| !editing(p)))
+        {
             let id = string(p, "id").to_owned();
             let selected = current == Some(&id);
             let mut info = row()
@@ -227,13 +236,13 @@ impl Projects {
                 if f == 1 { "folder" } else { "folders" }
             )));
             if editing {
-                item = item.child(self.details(p));
+                item = item.child(self.details(p, skills));
             }
             content = content.child(item);
         }
         content
     }
-    fn details(&self, p: &Value) -> El {
+    fn details(&self, p: &Value, skills: &[String]) -> El {
         let id = string(p, "id");
         let mut view=col().gap(8.).w_full()
     .child(input(&self.rename,"project-rename","Edit project name","Name",self.busy,|p|&mut p.rename))
@@ -290,6 +299,35 @@ impl Projects {
             format!("project-pick-{id}"),
             json!({"action":"projects.pick_folder","project":id}),
         ));
+        view = view.child(title("Inherited skills"));
+        if skills.is_empty() {
+            view = view.child(
+                button("Register a skill", "folder-register-skill")
+                    .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::Skills)),
+            );
+        }
+        for name in skills {
+            let attached = entries(p, "skills")
+                .iter()
+                .any(|v| v.as_str() == Some(name));
+            let caption = if attached { "Detach" } else { "Attach" };
+            view = view.child(row().w_full().gap(8.).center_y()
+                .child(title(name).grow(1.).shrink().min_w(0.).truncate())
+                .child(action(self,caption,format!("folder-skill-{id}-{name}"),json!({"action":"projects.skill","project":id,"name":name,"enabled":!attached}))
+                    .label(format!("{caption} {name}"))));
+        }
+        let target = id.to_owned();
+        view = view.child(
+            button("New session here", &format!("new-session-in-{id}"))
+                .disabled(self.busy)
+                .on_press(move |s: &mut Workspace| {
+                    if s.projects.selected().as_deref() == Some(&target) {
+                        s.navigate(None);
+                    } else {
+                        send(s, json!({"action":"projects.select","project":target}));
+                    }
+                }),
+        );
         let key = format!("project-delete-{id}");
         let mut footer = row().gap(6.);
         if self.confirm.as_deref() == Some(id) {
@@ -331,6 +369,14 @@ impl Projects {
 }
 fn send(s: &mut Workspace, q: Value) {
     if !s.projects.busy {
+        if matches!(
+            q["action"].as_str(),
+            Some("projects.select" | "projects.create")
+        ) && s.current.is_none()
+            && s.draft_dirty()
+        {
+            s.compose_id();
+        }
         s.projects.busy = true;
         s.projects.error.clear();
         s.projects_request(q);

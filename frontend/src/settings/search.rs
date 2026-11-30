@@ -37,9 +37,9 @@ const ENTRIES: &[Entry] = &[
     ),
     Entry(
         Projects,
-        "Create project",
+        "Create session folder",
         "project-name",
-        "new directory folder",
+        "new directory folder project",
     ),
     Entry(Skills, "Register skill", "skill-name", "add save path"),
     Entry(

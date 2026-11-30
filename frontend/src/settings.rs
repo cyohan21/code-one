@@ -175,7 +175,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         Some(Page::Editor) => s.editor.settings(cx),
         Some(Page::Skills) => s.management.view(None),
         Some(Page::Automations) => s.management.view(Some(s.providers.chat_picker())),
-        Some(Page::Projects) => s.projects.view(cx),
+        Some(Page::Projects) => s.projects.view(&s.skill_names),
         Some(Page::Connections) => s.providers.connections_view(cx),
         Some(Page::Usage) => s.providers.view(cx),
         Some(Page::Archive) => archive(s),

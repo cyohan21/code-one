@@ -323,7 +323,7 @@ pub(super) fn ghost(label: &str, key: &str) -> El {
         .key(key)
 }
 
-fn tool(glyph: &'static rune::Icon, label: &str, key: &str) -> El {
+pub(super) fn tool(glyph: &'static rune::Icon, label: &str, key: &str) -> El {
     row()
         .key(key)
         .role("button")
@@ -344,7 +344,7 @@ const CLOCK: rune::Icon = rune::Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="8" cy="8" r="6.5"/><path d="M8 4v4l3 2"/></g>"#,
 };
 
-fn inbox_action(glyph: &'static rune::Icon, label: &str, key: &str) -> El {
+pub(super) fn inbox_action(glyph: &'static rune::Icon, label: &str, key: &str) -> El {
     row()
         .key(key)
         .role("button")
@@ -412,7 +412,7 @@ fn inbox(s: &Workspace) -> El {
         .gap(2.)
         .scroll(ScrollSpec::default())
         .grow(1.);
-    items = crate::new_drafts::cards(s, items);
+    items = crate::new_drafts::cards(s, items.child(s.projects.sidebar()));
     let selected = s.projects.selected();
     let filtered = s
         .tasks

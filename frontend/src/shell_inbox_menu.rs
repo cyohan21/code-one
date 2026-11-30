@@ -8,6 +8,7 @@ pub(super) fn layer(s: &Workspace, root: El) -> El {
     if let Some((id, point)) = &s.session_menu
         && let Some(task) = s.tasks.iter().find(|task| &task.id == id)
     {
+        let to_move = id.clone();
         let rename = id.clone();
         let pin = id.clone();
         let read = id.clone();
@@ -41,6 +42,14 @@ pub(super) fn layer(s: &Workspace, root: El) -> El {
                     edit(s, &pin, InboxEdit::Pin(!pinned));
                 },
             ),
+        )
+        .item(
+            MenuItem::new("Move to folder…")
+                .key("session-move-folder")
+                .on_select(move |s: &mut Workspace| {
+                    s.session_menu = None;
+                    crate::projects::Projects::begin_move(s, &to_move);
+                }),
         )
         .item(
             MenuItem::new("Rename…").on_select_tx(move |s: &mut Workspace, tx: &mut Tx| {
@@ -144,6 +153,7 @@ pub(super) fn layer(s: &Workspace, root: El) -> El {
             )
             .build(kit(), &mut overlays);
     }
+    s.projects.move_dialog(s, &mut overlays);
     crate::session_delete::layer(s, &mut overlays);
     root.children(overlays)
 }
