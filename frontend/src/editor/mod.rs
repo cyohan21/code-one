@@ -131,6 +131,11 @@ impl Editor {
             return;
         }
         if let Some(err) = response["error"].as_str() {
+            if op == "kernelStatus"
+                && let Some(path) = response["path"].as_str()
+            {
+                self.kernel_states.insert(path.into(), "unknown".into());
+            }
             if op == "read" && request["preferredPreview"].is_boolean() && self.last_read != ticket
             {
                 return;
