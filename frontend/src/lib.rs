@@ -261,7 +261,10 @@ impl Workspace {
                                     });
                                 }
                             }
-                            if run.state == "awaiting_approval"
+                            if (run.state == "awaiting_approval"
+                                || self.run.as_ref().is_some_and(|r| {
+                                    r.id == run.id && r.state == "awaiting_approval"
+                                }))
                                 && self
                                     .run
                                     .as_ref()
