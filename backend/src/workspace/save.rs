@@ -85,3 +85,25 @@ impl Drop for Temporary<'_> {
         }
     }
 }
+
+pub(super) fn create(dir: &File, name: &str, bytes: &[u8]) -> io::Result<()> {
+    if bytes.len() as u64 > MAX_TEXT_BYTES {
+        return Err(invalid("Export exceeds 64 MiB"));
+    }
+    let tmp = format!(".code-one-create-{}", uuid::Uuid::new_v4());
+    let mut output = File::from(fs::openat(
+        dir,
+        tmp.as_str(),
+        OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )?);
+    let _cleanup = Temporary {
+        dir,
+        name: &tmp,
+        remove: true,
+    };
+    output.write_all(bytes)?;
+    output.sync_all()?;
+    fs::renameat_with(dir, tmp.as_str(), dir, name, RenameFlags::NOREPLACE)?;
+    Ok(())
+}

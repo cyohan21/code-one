@@ -22,6 +22,25 @@ pub struct Completion {
 }
 
 impl Kernel {
+    pub fn available() -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        let command =
+            std::env::var_os("CODE_ONE_JUPYTER_LAB").unwrap_or_else(|| "jupyter-lab".into());
+        let file = std::path::Path::new(&command);
+        let executable = |p: &std::path::Path| {
+            p.metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        };
+        if file.components().count() > 1 {
+            return executable(file);
+        }
+        std::env::var_os("PATH")
+            .is_some_and(|paths| std::env::split_paths(&paths).any(|p| executable(&p.join(file))))
+    }
+    pub fn busy(&self) -> bool {
+        self.running.try_lock().is_err()
+    }
+
     pub fn launch(workspace: &Workspace, root: usize, path: &str, name: &str) -> io::Result<Self> {
         let (_pin, cwd) = workspace.tool_directory(root, path)?;
         let filename = path

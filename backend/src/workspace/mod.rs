@@ -99,6 +99,13 @@ impl Workspace {
         save::update(&dir, name, expected_revision, text)
     }
 
+    /// Creates a new file atomically without replacing an existing entry.
+    pub fn create(&self, root: usize, path: &str, bytes: &[u8]) -> io::Result<()> {
+        let _guard = writing()?;
+        let (dir, name) = self.root(root)?.parent(path)?;
+        save::create(&dir, name, bytes)
+    }
+
     pub fn move_entry(&self, root: usize, from: &str, to: &str) -> io::Result<()> {
         let _guard = writing()?;
         let root = self.root(root)?;

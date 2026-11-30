@@ -471,18 +471,28 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
 }
 
 fn notebook_bar(e: &Editor, path: &str, b: &Buffer) -> El {
-    let mut bar = row().w_full().gap(5.).px(8.).py(4.);
+    let state = e
+        .kernel_states
+        .get(path)
+        .map(String::as_str)
+        .unwrap_or("checking");
+    let running = e.busy(path, "run");
+    let mut bar = row().w_full().gap(4.).px(6.).py(3.);
     for (title, op) in [
         ("Run all", "run"),
         ("Interrupt", "interrupt"),
-        ("Restart kernel", "restart"),
+        ("Restart", "restart"),
         ("Shut down", "shutdown"),
-        ("JupyterLab", "lab"),
     ] {
         let k = path.to_owned();
+        let disabled = match op {
+            "run" => running || state == "unavailable",
+            "interrupt" => !running && state != "busy",
+            _ => state != "idle" && state != "busy" && !running,
+        };
         bar = bar.child(
             button(title, &format!("nb/{op}"))
-                .disabled((op == "run" && e.busy(path, op)) || (op == "lab" && b.dirty))
+                .disabled(disabled)
                 .on_press(move |s: &mut Workspace| kernel(s, &k, op, None)),
         );
     }
@@ -495,8 +505,45 @@ fn notebook_bar(e: &Editor, path: &str, b: &Buffer) -> El {
                 }
             },
         ));
+    } else {
+        let k = path.to_owned();
+        bar = bar.child(
+            button("Start JupyterLab", "nb/lab")
+                .disabled(b.dirty || state == "unavailable")
+                .on_press(move |s: &mut Workspace| kernel(s, &k, "lab", None)),
+        );
     }
-    bar
+    bar = bar.child(
+        button("Export…", "nb/export")
+            .on_press(|s: &mut Workspace| s.editor.export_menu = !s.editor.export_menu),
+    );
+    let status = if running {
+        "Kernel running"
+    } else {
+        match state {
+            "stopped" => "Kernel not started",
+            "idle" => "Kernel idle",
+            "busy" => "Kernel running",
+            "starting" => "Kernel starting",
+            "unavailable" => {
+                "JupyterLab unavailable. Install jupyterlab and ipykernel, or set CODE_ONE_JUPYTER_LAB."
+            }
+            "checking" => "Checking JupyterLab…",
+            _ => "Kernel state unavailable",
+        }
+    };
+    let mut area = col().w_full().child(bar).child(small(status).px(8.));
+    if e.export_menu {
+        let mut options = row().gap(4.).px(8.);
+        for (label, format) in [("Python (.py)", "python"), ("HTML", "html"), ("PDF", "pdf")] {
+            let k = path.to_owned();
+            options=options.child(button(label,&format!("export/{format}")).disabled(e.busy(path,"export")).on_press(move|s:&mut Workspace|{
+                if let Some(buf)=s.editor.files.get(&k){let req=json!({"op":"export","path":k,"text":buf.edit.text,"format":format});request(s,req);}
+            }));
+        }
+        area = area.child(options);
+    }
+    area
 }
 fn code_style() -> TextStyle {
     TextStyle::new(13., 430.).lh(19.).mono()
