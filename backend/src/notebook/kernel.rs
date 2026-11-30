@@ -152,10 +152,22 @@ impl Kernel {
             self.server.auth().parse().map_err(io::Error::other)?,
         );
         let sock = TcpStream::connect(("127.0.0.1", self.server.port))?;
-        sock.set_read_timeout(Some(Duration::from_secs(1)))?;
+        // Jupyter waits for a cold or restarted kernel to answer kernel_info
+        // before upgrading the connection. Message polling starts afterwards.
+        sock.set_read_timeout(Some(Duration::from_secs(35)))?;
         sock.set_write_timeout(Some(Duration::from_secs(8)))?;
-        let (ws, _) = tungstenite::client(req, sock)
-            .map_err(|_| io::Error::other("Failed to open Jupyter kernel channels"))?;
+        let (ws, _) = tungstenite::client(req, sock).map_err(|e| match e {
+            tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response)) => {
+                io::Error::other(format!(
+                    "Jupyter rejected the kernel channel ({})",
+                    response.status()
+                ))
+            }
+            tungstenite::HandshakeError::Failure(tungstenite::Error::Io(error)) => error,
+            _ => io::Error::other("Jupyter kernel channel handshake did not finish"),
+        })?;
+        ws.get_ref()
+            .set_read_timeout(Some(Duration::from_secs(1)))?;
         Ok(Channels { ws, session })
     }
 }
