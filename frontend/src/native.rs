@@ -9,10 +9,23 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
+fn client() -> &'static ureq::Agent {
+    static CLIENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| {
+        ureq::Agent::config_builder()
+            .proxy(None)
+            .max_redirects(0)
+            .timeout_global(Some(Duration::from_secs(45)))
+            .build()
+            .new_agent()
+    });
+    &CLIENT
+}
+
 fn hello() -> Result<Hello> {
     let file = fs::File::open(code_one_protocol::profile()?.join("connection.json"))?;
     let connection: Connection = serde_json::from_reader(file)?;
-    let response = ureq::get(format!("{}{HELLO}", connection.origin()))
+    let response = client()
+        .get(format!("{}{HELLO}", connection.origin()))
         .config()
         .timeout_global(Some(Duration::from_secs(2)))
         .max_redirects(0)
@@ -60,18 +73,17 @@ pub fn command(cmd: &code_one_protocol::tasks::Command) -> Result<code_one_proto
     let connection: Connection = serde_json::from_reader(fs::File::open(
         code_one_protocol::profile()?.join("connection.json"),
     )?)?;
-    let mut response = ureq::post(format!(
-        "{}{}",
-        connection.origin(),
-        code_one_protocol::tasks::COMMAND
-    ))
-    .config()
-    .timeout_global(Some(Duration::from_secs(45)))
-    .max_redirects(0)
-    .http_status_as_error(false)
-    .build()
-    .header("Authorization", format!("Bearer {}", connection.token))
-    .send_json(cmd)?;
+    let mut response = client()
+        .post(format!(
+            "{}{}",
+            connection.origin(),
+            code_one_protocol::tasks::COMMAND
+        ))
+        .config()
+        .http_status_as_error(false)
+        .build()
+        .header("Authorization", format!("Bearer {}", connection.token))
+        .send_json(cmd)?;
     if !response.status().is_success() {
         return Err(response.body_mut().read_to_string()?.into());
     }
