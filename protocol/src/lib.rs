@@ -49,3 +49,4 @@ pub fn external_document(path: &str) -> bool {
     ];
     DOCUMENTS.contains(&extension.to_ascii_lowercase().as_str())
 }
+pub mod images;
