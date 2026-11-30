@@ -1,0 +1,207 @@
+use super::*;
+use crate::projects;
+use serde_json::json;
+
+pub(super) fn copy(c: &mut Copy<'_>) -> Result<()> {
+    c.report.database = "OpenCode service (session_v2)".into();
+    c.note("Projects, session titles/archive state, and readable user/assistant text are copied. Source folders arrive disabled and must be selected in the native picker.");
+    let mut ps = c
+        .src
+        .prepare("SELECT id,worktree,name FROM project ORDER BY time_created,id")
+        .map_err(e)?;
+    for r in ps
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })
+        .map_err(e)?
+    {
+        let (id, root, name) = r.map_err(e)?;
+        let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| {
+            Path::new(&root)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("Imported project")
+                .to_owned()
+        });
+        if c.add("project", &id, &json!([root, name]))? && c.apply {
+            let local = c.id("project", &id);
+            c.dst
+                .execute(
+                    "INSERT INTO local_project(id,name)VALUES(?1,?2)",
+                    params![local, name],
+                )
+                .map_err(e)?;
+            if root != "/" {
+                projects::import_folder_hint(c.dst, &local, &root)?;
+            }
+        }
+    }
+    if has(c.src, "project_directory")? {
+        let mut q = c
+            .src
+            .prepare("SELECT project_id,directory FROM project_directory ORDER BY time_created")
+            .map_err(e)?;
+        for r in q
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(e)?
+        {
+            let (id, p) = r.map_err(e)?;
+            if c.add("additional-folder", &json!([id, p]).to_string(), &json!(p))? && c.apply {
+                let local = c.id("project", &id);
+                if project_exists(c.dst, &local)? {
+                    projects::import_folder_hint(c.dst, &local, &p)?;
+                }
+            }
+        }
+    }
+    let mut qs=c.src.prepare("SELECT id,project_id,COALESCE(title,''),time_archived IS NOT NULL FROM session_v2 ORDER BY time_created,id").map_err(e)?;
+    for r in qs
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, bool>(3)?,
+            ))
+        })
+        .map_err(e)?
+    {
+        let (id, p, title, archived) = r.map_err(e)?;
+        if c.add("session", &id, &json!([p, title, archived]))? && c.apply {
+            let local = c.id("session", &id);
+            c.dst
+                .execute(
+                    "INSERT INTO task(id,title,archived)VALUES(?1,?2,?3)",
+                    params![
+                        local,
+                        if title.is_empty() {
+                            "Imported session"
+                        } else {
+                            &title
+                        },
+                        archived
+                    ],
+                )
+                .map_err(e)?;
+            let project = c.id("project", &p);
+            if project_exists(c.dst, &project)? {
+                projects::bind_task(c.dst, &local, Some(&project))?;
+            }
+        }
+    }
+    messages(c)?;
+    if has(c.src, "automation")? {
+        let mut qa=c.src.prepare("SELECT id,project_id,session_id,directory,name,trigger,tz,action,status,next_due_at,last_run_at,last_outcome,last_output FROM automation ORDER BY time_created,id").map_err(e)?;
+        let rows=qa.query_map([],|r|Ok((r.get::<_,String>(0)?,json!({"project":r.get::<_,String>(1)?,"session":r.get::<_,Option<String>>(2)?,"directory":r.get::<_,String>(3)?,"name":r.get::<_,String>(4)?,"trigger":r.get::<_,String>(5)?,"timezone":r.get::<_,String>(6)?,"action":r.get::<_,String>(7)?,"status":r.get::<_,String>(8)?,"next_due":r.get::<_,Option<i64>>(9)?,"last_run":r.get::<_,Option<i64>>(10)?,"last_outcome":r.get::<_,Option<String>>(11)?,"last_output":r.get::<_,Option<String>>(12)?})))).map_err(e)?;
+        for r in rows {
+            let (id, v) = r.map_err(e)?;
+            c.archive("automation-definition", &id, v)?;
+        }
+    }
+    c.note("Automation definitions and their latest outcome are stored as inert records. Event replay, historical unread markers, retries, schedules and the source scheduler are never activated or moved.");
+    c.note("Only rendered text enters the new transcript. Message payloads and ordered part JSON are retained in the migration archive; attachments, blobs, tool execution state, provider credentials, grants, events and worktree contents are not imported.");
+    Ok(())
+}
+fn project_exists(db: &Connection, id: &str) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM local_project WHERE id=?1)",
+        [id],
+        |r| r.get(0),
+    )
+    .map_err(e)
+}
+fn messages(c: &mut Copy<'_>) -> Result<()> {
+    let mut msgs=c.src.prepare("SELECT id,session_id,type,data FROM session_message ORDER BY session_id,seq,time_created,id").map_err(e)?;
+    let has_parts = has(c.src, "session_part")?;
+    let mut parts = if has_parts {
+        Some(c.src.prepare("SELECT ordinal,type,data FROM session_part WHERE session_id=?1 AND message_id=?2 ORDER BY ordinal").map_err(e)?)
+    } else {
+        None
+    };
+    for item in msgs
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })
+        .map_err(e)?
+    {
+        let (id, sid, role, raw) = item.map_err(e)?;
+        let mut fragment = vec![];
+        let mut archives = vec![];
+        if let Some(q) = parts.as_mut() {
+            for part in q
+                .query_map(params![sid, id], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                })
+                .map_err(e)?
+            {
+                let (ord, kind, data) = part.map_err(e)?;
+                if kind == "text"
+                    && let Ok(v) = serde_json::from_str::<Value>(&data)
+                    && let Some(t) = v["text"].as_str()
+                {
+                    fragment.push(t.to_owned());
+                }
+                archives.push(json!({"ordinal":ord,"type":kind,"data":data}));
+            }
+        }
+        let key = json!([sid, id]).to_string();
+        let v: Value = serde_json::from_str(&raw).unwrap_or_default();
+        let body = if role == "user" {
+            v["text"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| fragment.join(""))
+        } else if role == "assistant" {
+            if fragment.is_empty() {
+                v["content"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|v| v["type"] == "text")
+                    .filter_map(|v| v["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("")
+            } else {
+                fragment.join("")
+            }
+        } else {
+            String::new()
+        };
+        c.archive(
+            "message-payload",
+            &key,
+            json!({"session":sid,"role":role,"data":raw,"parts":archives}),
+        )?;
+        if body.is_empty() {
+            c.skip("messages-without-display-text");
+            continue;
+        }
+        if c.add("transcript-message", &key, &json!([role, body]))? && c.apply {
+            let local = c.id("session", &sid);
+            let inserted = c
+                .dst
+                .execute(
+                    "INSERT INTO message(task_id,role,body) SELECT id,?2,?3 FROM task WHERE id=?1",
+                    params![local, role, body],
+                )
+                .map_err(e)?;
+            if inserted == 0 {
+                c.skip("destination-session-removed");
+            }
+        }
+    }
+    Ok(())
+}

@@ -1,0 +1,99 @@
+use super::*;
+use crate::projects;
+use serde_json::json;
+pub(super) fn copy(c: &mut Copy<'_>) -> Result<()> {
+    c.report.database = "Rune native desktop state".into();
+    let mut q = c
+        .src
+        .prepare(
+            "SELECT name,key,value FROM state WHERE
+ (name='opencode.global.dat' AND key GLOB 'code-one-library-*')
+ OR name IN('code-one-manual-tasks','code-one-preview-manual-sessions') ORDER BY name,key",
+        )
+        .map_err(e)?;
+    for row in q
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(e)?
+    {
+        let (namespace, key, raw) = row.map_err(e)?;
+        let parsed: Value = serde_json::from_str(&raw).unwrap_or(Value::String(raw));
+        if namespace != "opencode.global.dat" {
+            c.archive(
+                "manual-session-state",
+                &json!([namespace, key]).to_string(),
+                parsed,
+            )?;
+            continue;
+        }
+        let tags = key
+            .strip_prefix("code-one-library-")
+            .and_then(|s| serde_json::from_str::<[String; 3]>(s).ok());
+        let Some([kind, server, dir]) = tags else {
+            c.skip("unknown-library-key");
+            continue;
+        };
+        let Some(entries) = parsed.as_object() else {
+            c.skip("invalid-library-record");
+            continue;
+        };
+        for (id, rec) in entries {
+            let original = json!([server, dir, id]).to_string();
+            match kind.as_str() {
+                "projects" => {
+                    let Some(name) = rec["name"].as_str() else {
+                        c.skip("invalid-desktop-project");
+                        continue;
+                    };
+                    if c.add("desktop-project", &original, &json!(name))? && c.apply {
+                        c.dst
+                            .execute(
+                                "INSERT INTO local_project(id,name)VALUES(?1,?2)",
+                                params![c.id("desktop-project", &original), name],
+                            )
+                            .map_err(e)?;
+                    }
+                    let local = c.id("desktop-project", &original);
+                    for path in std::iter::once(id.as_str()).chain(
+                        rec["folders"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_str),
+                    ) {
+                        if c.add(
+                            "desktop-folder-hint",
+                            &json!([original, path]).to_string(),
+                            &json!(path),
+                        )? && c.apply
+                        {
+                            let present: bool = c
+                                .dst
+                                .query_row(
+                                    "SELECT EXISTS(SELECT 1 FROM local_project WHERE id=?1)",
+                                    [&local],
+                                    |r| r.get(0),
+                                )
+                                .map_err(e)?;
+                            if present {
+                                projects::import_folder_hint(c.dst, &local, path)?;
+                            }
+                        }
+                    }
+                    c.archive("desktop-project-options", &original, rec.clone())?;
+                }
+                "skills" => c.archive("skill-registration", &original, rec.clone())?,
+                _ => c.skip("unknown-library-kind"),
+            }
+        }
+    }
+    c.note("Desktop project names and folder hints are copied per source/server. Folder grants, skill registrations and automatic invocation require review and explicit selection in the new app.");
+    c.note("Manual coaching turns and preview session metadata are retained in the migration archive. Rehydrating a live Manual session requires equivalent mode enforcement and source-to-task mapping.");
+    c.note("Browser localStorage, IndexedDB, draft/editor buffers, preferences, tokens, private activity log files and unrelated desktop state are outside this SQLite import. Export the relevant browser profile/source separately.");
+    Ok(())
+}
