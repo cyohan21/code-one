@@ -5,6 +5,7 @@ use rune::{Cx, El, ScrollSpec, col, row, text, tok};
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
     General,
+    About,
     Editor,
     Projects,
     Usage,
@@ -67,6 +68,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         ("Projects", Page::Projects),
         ("Automations", Page::Automations),
         ("Archived sessions", Page::Archive),
+        ("About", Page::About),
     ] {
         nav = nav
             .child(button(label, label).on_press(move |s: &mut Workspace| s.open_settings(page)));
@@ -78,6 +80,15 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         Some(Page::Connections) => s.providers.connections_view(cx),
         Some(Page::Usage) => s.providers.view(cx),
         Some(Page::Archive) => archive(s),
+        Some(Page::About) => col()
+            .padding(20.)
+            .gap(8.)
+            .child(text("Code: One").font(tok::type_::TITLE).color(p.text))
+            .child(
+                text(format!("Version {} · by Openly", env!("CARGO_PKG_VERSION")))
+                    .color(p.text_secondary),
+            )
+            .child(text("Built with Rune").color(p.text_secondary)),
         _ => col()
             .gap(14.)
             .padding(18.)
