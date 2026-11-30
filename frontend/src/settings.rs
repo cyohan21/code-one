@@ -304,16 +304,22 @@ fn nav_button(label: &str, key: &str, glyph: &'static rune::Icon, selected: bool
 }
 fn archive(s: &Workspace) -> El {
     let p = crate::appearance::palette();
-    let mut list = col()
-        .padding(16.)
-        .w_full()
-        .gap(8.)
-        .scroll(ScrollSpec::default())
-        .child(
-            text("Archived sessions")
-                .font(tok::type_::TITLE)
-                .color(p.text),
-        );
+    let mut list = col().padding(16.).w_full().h_full().gap(8.).child(
+        row()
+            .w_full()
+            .center_y()
+            .gap(8.)
+            .child(
+                text("Archived sessions")
+                    .grow(1.)
+                    .font(tok::type_::TITLE)
+                    .color(p.text),
+            )
+            .child(
+                super::shell::ghost("Refresh", "refresh-archive")
+                    .on_press(|s: &mut Workspace| s.request(Command::List { archived: true })),
+            ),
+    );
     if s.archived.is_empty() {
         return list.child(text("No archived sessions").color(p.text_secondary));
     }
@@ -340,25 +346,58 @@ fn archive(s: &Workspace) -> El {
                     .on_press(|s: &mut Workspace| s.confirm_delete = Some(None)),
             ),
     );
-    for task in &s.archived {
-        let restore = task.id.clone();
-        let delete = task.id.clone();
-        list = list.child(
-            row()
-                .w_full()
-                .gap(8.)
-                .child(text(task.title.clone()).color(p.text).grow(1.))
-                .child(button("Restore", &format!("restore-{restore}")).on_press(
-                    move |s: &mut Workspace| {
-                        s.request(Command::RestoreArchive {
-                            id: Some(restore.clone()),
-                        })
-                    },
-                ))
-                .child(button("Delete", &format!("delete-{delete}")).on_press(
-                    move |s: &mut Workspace| s.confirm_delete = Some(Some(delete.clone())),
-                )),
+    let entries = col()
+        .key("archive-entries")
+        .w_full()
+        .gap(4.)
+        .growth(rune::GrowthSpec::default())
+        .virtual_rows(
+            s.archived.len(),
+            36.,
+            |s: &Workspace, i| {
+                s.archived
+                    .get(i)
+                    .map(|t| t.id.clone())
+                    .unwrap_or_default()
+                    .into()
+            },
+            |s: &Workspace, i| {
+                let Some(task) = s.archived.get(i) else {
+                    return el();
+                };
+                let restore = task.id.clone();
+                let delete = task.id.clone();
+                row()
+                    .w_full()
+                    .h(36.)
+                    .center_y()
+                    .gap(8.)
+                    .child(
+                        text(task.title.clone())
+                            .color(crate::appearance::palette().text)
+                            .grow(1.)
+                            .shrink()
+                            .min_w(0.)
+                            .truncate(),
+                    )
+                    .child(button("Restore", &format!("restore-{restore}")).on_press(
+                        move |s: &mut Workspace| {
+                            s.request(Command::RestoreArchive {
+                                id: Some(restore.clone()),
+                            })
+                        },
+                    ))
+                    .child(button("Delete", &format!("delete-{delete}")).on_press(
+                        move |s: &mut Workspace| s.confirm_delete = Some(Some(delete.clone())),
+                    ))
+            },
         );
-    }
-    list
+    list.child(
+        col()
+            .grow(1.)
+            .min_h(0.)
+            .w_full()
+            .scroll(ScrollSpec::default())
+            .child(entries),
+    )
 }
