@@ -41,6 +41,10 @@ pub fn probe() -> Result<ProviderInfo, String> {
     let cancel = AtomicBool::new(false);
     let mut rpc = Rpc::connect(&cancel).map_err(message)?;
     let account = account(&mut rpc, &cancel).map_err(message)?;
+    catalog(&mut rpc, &account, &cancel)
+}
+
+fn catalog(rpc: &mut Rpc, account: &Value, cancel: &AtomicBool) -> Result<ProviderInfo, String> {
     let mut cursor = Value::Null;
     let mut models = Vec::new();
     loop {
@@ -48,7 +52,7 @@ pub fn probe() -> Result<ProviderInfo, String> {
             .call(
                 "model/list",
                 json!({"modelProvider":"openai","includeHidden":false,"cursor":cursor,"limit":100}),
-                &cancel,
+                cancel,
             )
             .map_err(message)?;
         let rows = page["data"]
@@ -87,3 +91,18 @@ pub fn probe() -> Result<ProviderInfo, String> {
 
 mod usage;
 pub use usage::{Usage, UsageWindow, usage};
+
+/// The account must remain the same over the catalog and plan reads. Account
+/// identity is compared inside the process and is never serialized to the UI.
+pub fn dashboard() -> Result<(ProviderInfo, Result<Usage, String>), String> {
+    let cancel = AtomicBool::new(false);
+    let mut rpc = Rpc::connect(&cancel).map_err(message)?;
+    let before = account(&mut rpc, &cancel).map_err(message)?;
+    let info = catalog(&mut rpc, &before, &cancel)?;
+    let usage = usage::read(&mut rpc, &before, &cancel);
+    let after = account(&mut rpc, &cancel).map_err(message)?;
+    if before != after {
+        return Err("The local Codex account changed. Refresh Usage.".into());
+    }
+    Ok((info, usage))
+}
