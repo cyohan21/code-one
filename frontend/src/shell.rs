@@ -1,3 +1,5 @@
+#[path = "shell_brand.rs"]
+mod brand;
 use super::Workspace;
 
 use rune::{Cx, El, ScrollSpec, col, el, row, text, text_input, tok};
@@ -111,6 +113,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         inbox = inbox.child(
             row()
                 .w_full()
+                .hover_group()
                 .gap(4.)
                 .child(
                     button(&item.title, &format!("task-{}", item.id))
@@ -120,6 +123,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 .child(
                     button("⌑", &format!("archive-{}", item.id))
                         .label("Archive task")
+                        .group_opacity(0., 1.)
                         .on_press(move |s: &mut Workspace| {
                             s.request(code_one_protocol::tasks::Command::Archive {
                                 id: archive.clone(),
@@ -184,10 +188,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             )
             .child(compose);
     } else {
-        body = body
-            .center()
-            .child(text("Code: One").font(tok::type_::TITLE).color(p.text))
-            .child(compose);
+        body = body.center().child(brand::wordmark()).child(compose);
     }
     if s.current.is_none() && !s.unread.is_empty() {
         let mut runs = col()
