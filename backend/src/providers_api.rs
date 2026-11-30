@@ -13,9 +13,15 @@ pub fn dispatch(request: Value) -> Result<Value, String> {
                 .map_err(|_| "Could not open the Codex usage dashboard.")?;
             Ok(json!({"generation":generation,"action":"open_usage"}))
         }
-        Some("refresh") => {
+        Some("refresh" | "redeem" | "auto" | "monitor") => {
+            let notice = if request["action"] == "refresh" {
+                None
+            } else {
+                provider::change(&request)?
+            };
             let mut data =
                 json!({"generation":generation,"action":"refresh","source":"Local Codex"});
+            data["notice"] = json!(notice);
             let usage = match provider::dashboard() {
                 Ok((info, usage)) => {
                     data["connected"] = json!(true);
@@ -36,6 +42,7 @@ pub fn dispatch(request: Value) -> Result<Value, String> {
             };
             match usage {
                 Ok(usage) => {
+                    data["controls"] = provider::controls(&usage)?;
                     data["plan"] = json!(usage.plan);
                     data["windows"]=json!(usage.windows.into_iter().map(|w|json!({"bucket":w.bucket,"minutes":w.minutes,"remaining":w.remaining_percent,"resetsAt":w.resets_at})).collect::<Vec<_>>());
                     data["availableResets"] = json!(usage.available_resets);

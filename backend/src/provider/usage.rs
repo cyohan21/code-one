@@ -5,6 +5,7 @@ use std::sync::atomic::AtomicBool;
 #[derive(Debug)]
 pub struct UsageWindow {
     pub bucket: String,
+    pub(crate) codex: bool,
     pub minutes: Option<u64>,
     pub remaining_percent: u8,
     pub resets_at: Option<i64>,
@@ -15,6 +16,8 @@ pub struct Usage {
     pub plan: Option<String>,
     pub windows: Vec<UsageWindow>,
     pub available_resets: Option<u64>,
+    pub(crate) owner: Option<String>,
+    pub(crate) credits: Vec<Value>,
 }
 
 fn windows(name: &str, limits: &Value, output: &mut Vec<UsageWindow>) {
@@ -24,6 +27,7 @@ fn windows(name: &str, limits: &Value, output: &mut Vec<UsageWindow>) {
             continue;
         };
         output.push(UsageWindow {
+            codex: name.eq_ignore_ascii_case("codex"),
             bucket: limits["limitName"].as_str().unwrap_or(name).into(),
             minutes: window["windowDurationMins"].as_u64(),
             remaining_percent: (100 - used) as u8,
@@ -37,14 +41,19 @@ pub fn usage() -> Result<Usage, String> {
     let cancel = AtomicBool::new(false);
     let mut rpc = Rpc::connect(&cancel).map_err(message)?;
     let account = account(&mut rpc, &cancel).map_err(message)?;
-    read(&mut rpc, &account, &cancel)
+    read(&mut rpc, &account, &cancel, false)
 }
 
-pub(super) fn read(rpc: &mut Rpc, account: &Value, cancel: &AtomicBool) -> Result<Usage, String> {
+pub(super) fn read(
+    rpc: &mut Rpc,
+    account: &Value,
+    cancel: &AtomicBool,
+    details: bool,
+) -> Result<Usage, String> {
     let data = rpc
         .call(
             "account/rateLimits/read",
-            json!({"excludeResetCreditDetails":true}),
+            json!({"excludeResetCreditDetails":!details}),
             cancel,
         )
         .map_err(message)?;
@@ -59,7 +68,26 @@ pub(super) fn read(rpc: &mut Rpc, account: &Value, cancel: &AtomicBool) -> Resul
     } else {
         windows("Codex", &data["rateLimits"], &mut output);
     }
+    let account_id = data["accountId"].as_str();
+    if account_id.is_some()
+        && account["workspaceId"]
+            .as_str()
+            .is_some_and(|workspace| Some(workspace) != account_id)
+    {
+        return Err("Codex returned usage for a different account. Refresh Usage.".into());
+    }
+    let owner = account["userId"]
+        .as_str()
+        .or(account["email"].as_str())
+        .zip(account_id.or(account["workspaceId"].as_str()))
+        .map(|ids| json!(ids).to_string());
+    let credits = data["rateLimitResetCredits"]["credits"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     Ok(Usage {
+        owner,
+        credits,
         plan: data["rateLimits"]["planType"]
             .as_str()
             .or(account["planType"].as_str())
