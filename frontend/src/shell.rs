@@ -52,15 +52,22 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     bar = bar.leading(brand::wordmark(brand::Size::Compact));
     if !s.editor_layout {
         bar = bar.leading(
-            tool(&glyph::LAYOUT_LEFT, "Toggle inbox", "toggle-inbox").on_press(
-                |s: &mut Workspace| {
-                    if s.narrow_window {
-                        s.inbox_drawer = !s.inbox_drawer;
-                    } else {
-                        s.inbox_hidden = !s.inbox_hidden;
-                    }
+            tool(
+                if (!s.narrow_window && !s.inbox_hidden) || s.inbox_drawer {
+                    &glyph::LAYOUT_LEFT_FULL
+                } else {
+                    &glyph::LAYOUT_LEFT
                 },
-            ),
+                "Toggle inbox",
+                "toggle-inbox",
+            )
+            .on_press(|s: &mut Workspace| {
+                if s.narrow_window {
+                    s.inbox_drawer = !s.inbox_drawer;
+                } else {
+                    s.inbox_hidden = !s.inbox_hidden;
+                }
+            }),
         );
     }
     let switch = if s.editor_layout {
@@ -103,7 +110,10 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 }),
             );
         }
-        if let Some(task) = &s.current {
+        if s.editor_layout
+            && !s.agent_panel
+            && let Some(task) = s.current.as_ref().filter(|c| !c.task.parked)
+        {
             let id = task.task.id.clone();
             bar = bar.trailing(
                 ghost("Activity", "activity").on_press(move |s: &mut Workspace| {
@@ -191,7 +201,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             .h_full()
             .fill(p.bg)
             .radius(10.)
-            .clip_soft(0.)
+            .clip_rounded(10.)
             .child(surface),
         &kit().elevation.raised,
     );
@@ -234,7 +244,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     if s.editor_layout && s.settings.is_none() {
         root = root.children(s.editor.context_layers());
     }
-    session_actions::layer(s, root)
+    session_actions::layer(s, root.children(crate::new_drafts::menu(s)))
 }
 
 pub(super) fn ghost(label: &str, key: &str) -> El {
@@ -289,7 +299,7 @@ fn inbox_action(glyph: &'static rune::Icon, label: &str, key: &str) -> El {
         )
 }
 
-fn section(label: &str) -> El {
+pub(super) fn section(label: &str) -> El {
     text(label)
         .pl(8.)
         .pt(12.)
@@ -334,25 +344,12 @@ fn inbox(s: &Workspace) -> El {
         .gap(2.)
         .scroll(ScrollSpec::default())
         .grow(1.);
-    if s.current.is_none() {
-        let project = s.projects.selected_name().unwrap_or("Personal");
-        let label = s
-            .composer
-            .text
-            .lines()
-            .next()
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or("New session");
-        items = items.child(section("Drafts")).child(
-            inbox_card(label, project, "current-draft", true)
-                .on_press(|s: &mut Workspace| s.inbox_drawer = false),
-        );
-    }
+    items = crate::new_drafts::cards(s, items);
     let selected = s.projects.selected();
     let filtered = s
         .tasks
         .iter()
-        .filter(|task| selected.is_none() || task.project == selected);
+        .filter(|task| !task.parked && (selected.is_none() || task.project == selected));
     let count = filtered.clone().count();
     let offset = s.inbox_offset.min(count.saturating_sub(1) / 40 * 40);
     let mut group = None;
@@ -431,7 +428,7 @@ fn inbox(s: &Workspace) -> El {
     inbox
 }
 
-fn inbox_card(title: &str, project: &str, key: &str, selected: bool) -> El {
+pub(super) fn inbox_card(title: &str, project: &str, key: &str, selected: bool) -> El {
     let c = &kit().c;
     let initial = project
         .chars()
@@ -490,35 +487,47 @@ fn inbox_card(title: &str, project: &str, key: &str, selected: bool) -> El {
 
 fn conversation_message(role: &str, source: &str) -> El {
     let p = palette();
-    let author = match role {
-        "user" => "You",
-        "assistant" => "Assistant",
-        "system" => "System",
-        "tool" => "Tool",
-        other => other,
-    };
-    let content = if role == "assistant" {
-        rune_kit::Markdown::new(source)
-            .selectable(true)
-            .scroll_wide(true)
-            .tasks_read_only()
-            .build(kit())
-    } else {
-        text(source.to_owned())
-            .selectable(true)
+    match role {
+        "user" => row().w_full().justify_end().child(
+            text(source.to_owned())
+                .role("note")
+                .label("Your message")
+                .selectable(true)
+                .shrink()
+                .min_w(0.)
+                .max_w(688.)
+                .px(12.)
+                .py(8.)
+                .radius(10.)
+                .fill(kit().c.layer_02)
+                .font(TextStyle::new(14., 440.).lh(21.))
+                .color(p.text),
+        ),
+        "assistant" => {
+            let copy = source.to_owned();
+            col()
+                .w_full()
+                .gap(8.)
+                .items_start()
+                .child(
+                    rune_kit::Markdown::new(source)
+                        .selectable(true)
+                        .scroll_wide(true)
+                        .tasks_read_only()
+                        .build(kit()),
+                )
+                .child(
+                    tool(&glyph::COPY, "Copy response", "copy-response")
+                        .size(24., 24.)
+                        .on_press_tx(move |_: &mut Workspace, tx| tx.copy(&copy)),
+                )
+        }
+        _ => col()
             .w_full()
-            .font(tok::type_::BODY)
-            .color(p.text)
-    };
-    col()
-        .w_full()
-        .gap(4.)
-        .child(
-            text(author.to_owned())
-                .font(tok::type_::LABEL)
-                .color(p.text_secondary),
-        )
-        .child(content)
+            .gap(4.)
+            .child(text(role).font(tok::type_::LABEL).color(p.text_secondary))
+            .child(text(source).selectable(true).w_full().color(p.text)),
+    }
 }
 
 fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
@@ -532,8 +541,8 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         .py(12.)
         .gap(12.)
         .fill(p.bg);
-    if let Some(task) = &s.current {
-        let mut messages = col().w_full().gap(10.);
+    if let Some(task) = s.current.as_ref().filter(|c| !c.task.parked) {
+        let mut messages = col().w_full().max_w(720.).px(12.).gap(10.);
         if let Some(anchor) = task.older {
             let id = task.task.id.clone();
             messages = messages.child(button("Earlier messages", "older-messages").on_press(
@@ -584,17 +593,63 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 },
             ));
         }
-        body = body
+        if let Some(run) = &s.run
+            && run.task == task.task.id
+        {
+            if s.running() {
+                messages = messages.child(if run.text.is_empty() {
+                    text(if run.state == "awaiting_approval" {
+                        "Waiting for your approval…"
+                    } else {
+                        "Thinking"
+                    })
+                    .color(p.text_secondary)
+                } else {
+                    rune_kit::Markdown::new(&run.text)
+                        .selectable(true)
+                        .scroll_wide(true)
+                        .tasks_read_only()
+                        .build(kit())
+                });
+            } else if !run.error.is_empty() {
+                messages = messages.child(text(&run.error).role("alert").color(p.text_secondary));
+            }
+        }
+        let id = task.task.id.clone();
+        let project = s
+            .projects
+            .name_for(task.task.project.as_deref())
+            .unwrap_or("Personal");
+        let header = row()
+            .w_full()
+            .h(36.)
+            .center_y()
+            .gap(8.)
+            .child(text(project).color(p.text_secondary))
+            .child(text("/").color(p.text_secondary))
             .child(
-                text(task.task.title.clone())
-                    .font(tok::type_::TITLE)
+                text(&task.task.title)
+                    .truncate()
+                    .grow(1.)
+                    .shrink()
+                    .min_w(0.)
                     .color(p.text),
             )
+            .child(
+                ghost("Activity", "activity").on_press(move |s: &mut Workspace| {
+                    s.request(code_one_protocol::tasks::Command::Activity { id: id.clone() })
+                }),
+            );
+        body = body
+            .items_center()
+            .child(header)
             .child(
                 col()
                     .grow(1.)
                     .shrink()
+                    .min_h(0.)
                     .w_full()
+                    .items_center()
                     .scroll(ScrollSpec { stick_bottom: true })
                     .child(messages),
             )
@@ -615,7 +670,7 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 .child(draft)
         };
     }
-    if s.current.is_none() && !s.unread.is_empty() {
+    if s.starting() && !s.unread.is_empty() {
         let mut runs = col()
             .w_full()
             .max_w(740.)
@@ -634,25 +689,6 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             ));
         }
         body = body.child(runs);
-    }
-    if s.running() {
-        if let Some(run) = &s.run {
-            body = body.child(
-                text(if run.state == "awaiting_approval" {
-                    "Waiting for your approval…".into()
-                } else if run.text.is_empty() {
-                    "Working…".into()
-                } else {
-                    run.text.clone()
-                })
-                .color(p.text_secondary),
-            );
-        }
-    } else if let Some(run) = &s.run
-        && s.current.as_ref().is_some_and(|c| c.task.id == run.task)
-        && !run.error.is_empty()
-    {
-        body = body.child(text(run.error.clone()).color(p.text_secondary));
     }
     if !s.status.is_empty() {
         body = body.child(

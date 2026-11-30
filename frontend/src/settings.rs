@@ -114,7 +114,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     }
     let nav = |list| {
         col()
-            .w(204.)
+            .w(216.)
             .gap(16.)
             .pt(50.)
             .pl(24.)
@@ -242,7 +242,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .w_full()
             .h_full()
             .px(16.)
-            .gap(28.)
+            .gap(36.)
             .justify_center()
             .child(nav(list))
             .child(

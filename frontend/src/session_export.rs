@@ -38,7 +38,18 @@ pub fn start(s: &mut Workspace, _tx: &mut rune::Tx, id: String) {
                     let result = super::native::command(&command)
                         .map_err(|e| e.to_string())
                         .and_then(bytes)
-                        .and_then(|data| std::fs::write(path, data).map_err(|e| e.to_string()));
+                        .and_then(|data| {
+                            use std::io::Write;
+                            let parent = path.parent().ok_or("Missing export directory")?;
+                            let mut staged = tempfile::NamedTempFile::new_in(parent)
+                                .map_err(|e| e.to_string())?;
+                            staged
+                                .write_all(&data)
+                                .and_then(|()| staged.as_file().sync_all())
+                                .map_err(|e| e.to_string())?;
+                            staged.persist(path).map_err(|e| e.to_string())?;
+                            Ok(())
+                        });
                     finish(result);
                 });
             }
@@ -60,7 +71,7 @@ pub fn start(s: &mut Workspace, _tx: &mut rune::Tx, id: String) {
 pub(crate) fn download(name: &str, data: &[u8]) -> Result<(), String> {
     use wasm_bindgen::JsCast;
     use web_sys::{Blob, HtmlAnchorElement, Url, js_sys};
-    let failed = |_| "Could not download the exported session".to_owned();
+    let failed = |_| "Could not download the file".to_owned();
     let document = web_sys::window()
         .and_then(|w| w.document())
         .ok_or("Browser document unavailable")?;

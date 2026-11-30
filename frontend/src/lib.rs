@@ -8,6 +8,7 @@ mod new_drafts;
 mod permissions;
 mod projects;
 mod providers;
+mod session_export;
 mod sessions;
 mod settings;
 mod shell;
@@ -25,6 +26,7 @@ use std::{
 
 enum Event {
     FileContext(composer::PickedText),
+    ExportResult(Result<(), String>),
     #[cfg(not(target_arch = "wasm32"))]
     PreviewError(String),
     Connected(Result<Option<Reply>, String>),
@@ -69,6 +71,7 @@ pub struct Workspace {
     #[cfg(target_arch = "wasm32")]
     draft_exit: web::DraftExit,
     session_revision: i64,
+    exporting: bool,
     next_session_check: f64,
     editor_layout: bool,
     editor: editor::Editor,
@@ -245,6 +248,12 @@ impl Workspace {
     fn handle(&mut self, msg: Event) {
         match msg {
             Event::FileContext(file) => file.apply(self),
+            Event::ExportResult(outcome) => {
+                self.exporting = false;
+                if let Err(error) = outcome {
+                    self.status = error;
+                }
+            }
             #[cfg(not(target_arch = "wasm32"))]
             Event::PreviewError(msg) => self.status = msg,
             Event::Connected(Ok(initial)) => {
@@ -273,6 +282,7 @@ impl Workspace {
                     self.busy = false;
                 }
                 match reply {
+                    Ok(Reply::SessionExport(_)) => {} // The export worker delivers ExportResult after writing the file.
                     Ok(Reply::Bootstrap(replies)) => {
                         for (request, reply) in code_one_protocol::tasks::bootstrap_requests()
                             .into_iter()
@@ -311,7 +321,7 @@ impl Workspace {
                     Ok(Reply::Editor(value)) if value["domain"] == "terminal" => {
                         self.terminal.receive(value)
                     }
-                    Ok(Reply::Editor(value)) => self.editor.receive(value),
+                    Ok(Reply::Editor(value)) => self.receive_editor(value),
                     Ok(Reply::Providers(value)) => self.providers.receive(value),
                     Ok(Reply::Run(run)) => {
                         let obsolete_watch = matches!(cmd.as_ref(),Command::WatchRun{id,..} if self.run.as_ref().is_none_or(|active|active.id!=*id));

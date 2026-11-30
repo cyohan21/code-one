@@ -96,6 +96,9 @@ impl Store {
                 .collect::<Result<Vec<_>, _>>()
                 .map(Reply::Bootstrap);
         }
+        if let Command::ExportSession { id } = &command {
+            return export_session(&self.4.with_file_name("code-one.sqlite"), id);
+        }
         if let Command::Permissions { request } = command {
             return self.review(request, native);
         }
@@ -139,6 +142,7 @@ impl Store {
                 let text = crate::activity::read(&db, &id).map_err(|e| invalid(&e))?;
                 Ok(Reply::Activity { id, text })
             }
+            Command::ExportSession { .. } => unreachable!(),
             Command::Home => {
                 let skills = code_one_backend::skills::list(&db)
                     .map_err(|e| invalid(&e.to_string()))?
@@ -525,6 +529,20 @@ impl Store {
             }
         }
     }
+}
+// A read snapshot on its own WAL connection keeps large exports off the chat writer lock.
+fn export_session(path: &Path, id: &str) -> Result<Reply, Failure> {
+    let mut db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(db_error)?;
+    let tx = db.transaction().map_err(db_error)?;
+    let info = tx.query_row("SELECT t.title,p.project,t.archived FROM task t LEFT JOIN task_project p ON p.task=t.id WHERE t.id=?", [&id], |r| Ok(serde_json::json!({"id":id,"title":r.get::<_,String>(0)?,"project":r.get::<_,Option<String>>(1)?,"archived":r.get::<_,bool>(2)?}))).optional().map_err(db_error)?.ok_or_else(missing)?;
+    let mut q = tx
+        .prepare("SELECT sequence,role,body FROM message WHERE task_id=? ORDER BY sequence")
+        .map_err(db_error)?;
+    let messages = q.query_map([&id], |r| Ok(serde_json::json!({"sequence":r.get::<_,i64>(0)?,"role":r.get::<_,String>(1)?,"text":r.get::<_,String>(2)?}))).map_err(db_error)?.collect::<rusqlite::Result<Vec<_>>>().map_err(db_error)?;
+    Ok(Reply::SessionExport(
+        serde_json::json!({"info":info,"messages":messages}),
+    ))
 }
 fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<Reply, Failure> {
     let (title, draft, pinned, unread, parked) = db

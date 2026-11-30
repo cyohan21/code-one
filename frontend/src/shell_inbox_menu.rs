@@ -12,6 +12,8 @@ pub(super) fn layer(s: &Workspace, root: El) -> El {
         let pin = id.clone();
         let read = id.clone();
         let copy = id.clone();
+        let copy_title = id.clone();
+        let export = id.clone();
         let archive = id.clone();
         let pinned = task.pinned;
         let unread = task.unread;
@@ -28,7 +30,8 @@ pub(super) fn layer(s: &Workspace, root: El) -> El {
                     s.session_menu = None;
                     s.rename_session = Some(target.id.clone());
                     s.session_name = TextEdit::new(&target.title);
-                    tx.focus("rename-field", true);
+                    s.session_name.set_selection(0, target.title.len());
+                    tx.focus_when_shown("rename-field", true);
                     tx.select_all_text("rename-field");
                 }),
             )
@@ -46,6 +49,20 @@ pub(super) fn layer(s: &Workspace, root: El) -> El {
                 move |s: &mut Workspace, tx: &mut Tx| {
                     tx.copy(&copy);
                     s.session_menu = None;
+                },
+            ))
+            .item(MenuItem::new("Copy title").on_select_tx(
+                move |s: &mut Workspace, tx: &mut Tx| {
+                    if let Some(task) = s.tasks.iter().find(|task| task.id == copy_title) {
+                        tx.copy(&task.title);
+                    }
+                    s.session_menu = None;
+                },
+            ))
+            .item(MenuItem::new("Export…").disabled(s.exporting).on_select_tx(
+                move |s: &mut Workspace, tx: &mut Tx| {
+                    s.session_menu = None;
+                    crate::session_export::start(s, tx, export.clone());
                 },
             ))
             .item(

@@ -46,6 +46,9 @@ pub enum Command {
     Activity {
         id: String,
     },
+    ExportSession {
+        id: String,
+    },
     Providers {
         request: serde_json::Value,
     },
@@ -202,6 +205,7 @@ pub struct Conversation {
 pub enum Reply {
     Bootstrap(Vec<Reply>),
     Permissions(serde_json::Value),
+    SessionExport(serde_json::Value),
     Activity {
         id: String,
         text: String,
