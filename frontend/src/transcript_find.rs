@@ -16,6 +16,9 @@ pub(crate) struct Find {
     hit: Option<Match>,
     status: String,
     jump: bool,
+    center_at: Option<f64>,
+    pub(crate) viewport_height: f32,
+    focus_on_layout: bool,
 }
 impl Find {
     pub(crate) fn reset(&mut self) {
@@ -24,6 +27,10 @@ impl Find {
             ticket,
             ..Default::default()
         };
+    }
+    pub(crate) fn range_for_row(&self, row: usize) -> Option<std::ops::Range<usize>> {
+        let hit = self.hit.as_ref().filter(|_| row == 0)?;
+        Some(hit.at.offset..hit.at.offset + hit.found.len())
     }
     pub(crate) fn shown(&self, s: &Workspace) -> bool {
         self.task.is_some()
@@ -35,6 +42,7 @@ pub(crate) fn open(s: &mut Workspace, tx: &mut Tx) {
         if s.transcript_find.task.as_ref() != Some(&c.task.id) {
             s.transcript_find.reset();
             s.transcript_find.task = Some(c.task.id.clone());
+            s.transcript_find.focus_on_layout = true;
         }
         tx.focus_when_shown("transcript-query", true);
         tx.select_all_text("transcript-query");
@@ -47,7 +55,7 @@ fn close(s: &mut Workspace, tx: &mut Tx) {
 pub(crate) fn shortcut(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.settings.is_some()
         || s.activity.is_some()
-        || s.editor_layout
+        || s.fork.is_some()
         || s.session_menu.is_some()
         || s.rename_session.is_some()
         || s.command_palette.is_some()
@@ -90,6 +98,8 @@ fn edited(s: &mut Workspace) {
     f.ticket = f.ticket.wrapping_add(1);
     f.hit = None;
     f.status.clear();
+    f.center_at = None;
+    f.jump = false;
     f.due = (!f.input.text.is_empty()).then_some(s.now + 0.12);
 }
 pub(crate) fn tick(s: &mut Workspace, tx: &mut Tx) {
@@ -98,7 +108,19 @@ pub(crate) fn tick(s: &mut Workspace, tx: &mut Tx) {
     }
     if s.transcript_find.jump {
         tx.scroll_to_y("transcript-scroll", 0.);
+        s.transcript_find.center_at = Some(s.now + 0.04);
         s.transcript_find.jump = false;
+    }
+    if let Some(due) = s.transcript_find.center_at {
+        if due <= s.now {
+            tx.scroll_key_center_at(
+                "transcript-active-match",
+                s.transcript_find.viewport_height * 0.5,
+            );
+            s.transcript_find.center_at = None;
+        } else {
+            tx.wake_after(Duration::from_secs_f64(due - s.now));
+        }
     }
     if let Some(due) = s.transcript_find.due {
         if due <= s.now {
@@ -148,6 +170,12 @@ pub(crate) fn bar(s: &Workspace) -> Option<El> {
     let field = text_input(&f.input, tok::type_::BODY)
         .key("transcript-query")
         .label("Find in conversation")
+        .on_layout_tx(|s: &mut Workspace, _, tx| {
+            if std::mem::take(&mut s.transcript_find.focus_on_layout) {
+                tx.focus("transcript-query", true);
+                tx.select_all_text("transcript-query");
+            }
+        })
         .placeholder("Find in conversation", c.text_faint)
         .single_line()
         .color(c.text_base)

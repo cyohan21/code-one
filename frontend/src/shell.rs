@@ -569,7 +569,7 @@ pub(super) fn inbox_card(title: &str, project: &str, key: &str, selected: bool) 
         )
 }
 
-fn reply_markdown(source: &str, streaming: bool) -> El {
+fn reply_markdown(source: &str, streaming: bool, hit: Option<std::ops::Range<usize>>) -> El {
     let k = kit();
     let style = rune_kit::MarkdownStyle::from_kit(k)
         .inline_code_font(1., 530.)
@@ -579,6 +579,18 @@ fn reply_markdown(source: &str, streaming: bool) -> El {
         .list_nested_indent(16., 28.);
     rune_kit::Markdown::new(source)
         .style(style)
+        .highlights(hit.map(|r| {
+            (
+                [r].to_vec(),
+                rune_kit::Highlight::new()
+                    .bg(k.c.text_accent)
+                    .fg(k.c.bg_deep)
+                    .pad(0.)
+                    .vpad(0.5)
+                    .radius(0.)
+                    .key("transcript-active-match"),
+            )
+        }))
         .selectable(true)
         .streaming(streaming)
         .scroll_wide(true)
@@ -594,8 +606,18 @@ fn reply_markdown(source: &str, streaming: bool) -> El {
         .build(k)
 }
 
-fn conversation_message(role: &str, source: &str) -> El {
+fn conversation_message(role: &str, source: &str, hit: Option<std::ops::Range<usize>>) -> El {
     let p = palette();
+    let mark = || {
+        hit.clone().map(|r| {
+            rune::TextHighlight::new(r, kit().c.text_accent)
+                .color(kit().c.bg_deep)
+                .pad(0.)
+                .vpad(0.5)
+                .radius(0.)
+                .key("transcript-active-match")
+        })
+    };
     match role {
         "user" => {
             let copy = source.to_owned();
@@ -608,6 +630,7 @@ fn conversation_message(role: &str, source: &str) -> El {
                     row().w_full().justify_end().child(
                         text(source.to_owned())
                             .key("user-bubble")
+                            .text_highlights(mark())
                             .role("note")
                             .label("Your message")
                             .selectable(true)
@@ -637,7 +660,7 @@ fn conversation_message(role: &str, source: &str) -> El {
                 .w_full()
                 .gap(8.)
                 .items_start()
-                .child(reply_markdown(source, false))
+                .child(reply_markdown(source, false, hit))
                 .child(
                     tool(&glyph::COPY, "Copy response", "copy-response")
                         .size(24., 24.)
@@ -648,7 +671,13 @@ fn conversation_message(role: &str, source: &str) -> El {
             .w_full()
             .gap(4.)
             .child(text(role).font(tok::type_::LABEL).color(p.text_secondary))
-            .child(text(source).selectable(true).w_full().color(p.text)),
+            .child(
+                text(source)
+                    .text_highlights(mark())
+                    .selectable(true)
+                    .w_full()
+                    .color(p.text),
+            ),
     }
 }
 
@@ -689,6 +718,7 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                         else {
                             return el();
                         };
+                        let hit = s.transcript_find.range_for_row(index);
                         if message.role == "user" {
                             let (text, ids) = code_one_protocol::images::split(&message.text);
                             if !ids.is_empty() {
@@ -697,15 +727,15 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                                     .items_end()
                                     .children(
                                         (!text.is_empty())
-                                            .then(|| conversation_message("user", text)),
+                                            .then(|| conversation_message("user", text, hit)),
                                     )
                                     .child(crate::pictures::gallery(s, &ids, false));
                             }
                         }
                         rune::memo(
                             format!("transcript-row-{index}"),
-                            (kit().dark, &message.role, &message.text),
-                            || conversation_message(&message.role, &message.text),
+                            (kit().dark, &message.role, &message.text, &hit),
+                            || conversation_message(&message.role, &message.text, hit.clone()),
                         )
                     },
                 ),
@@ -735,7 +765,7 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     })
                     .color(p.text_secondary)
                 } else {
-                    reply_markdown(&run.text, true)
+                    reply_markdown(&run.text, true, None)
                 });
             } else if !run.error.is_empty() {
                 messages = messages.child(text(&run.error).role("alert").color(p.text_secondary));
@@ -818,6 +848,9 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     .pt(8.)
                     .items_center()
                     .key("transcript-scroll")
+                    .on_layout_tx(|s: &mut Workspace, rect, _| {
+                        s.transcript_find.viewport_height = rect[3];
+                    })
                     .scroll(ScrollSpec {
                         stick_bottom: !s.transcript_find.shown(s),
                     })
@@ -879,7 +912,7 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 .color(p.text_secondary),
         );
     }
-    body
+    body.on_key_preview(crate::transcript_find::shortcut)
 }
 
 fn usage_ring(s: &Workspace) -> El {

@@ -8,6 +8,7 @@ enum Action {
     Settings(Page),
     New,
     Export,
+    Find,
     Fork,
     Selection,
     Open,
@@ -19,6 +20,7 @@ const COMMANDS: &[(&str, Action)] = &[
     ("/new", Action::New),
     ("/export", Action::Export),
     ("/fork", Action::Fork),
+    ("/find", Action::Find),
     ("/open", Action::Open),
     ("/terminal", Action::Terminal),
     ("/model", Action::Model),
@@ -33,7 +35,7 @@ const COMMANDS: &[(&str, Action)] = &[
 ];
 fn available(s: &Workspace, a: Action) -> bool {
     match a {
-        Action::Export => !s.starting(),
+        Action::Export | Action::Find => !s.starting(),
         Action::Fork => s
             .current
             .as_ref()
@@ -51,7 +53,7 @@ pub(super) fn submit(s: &mut Workspace, tx: &mut Tx) {
     if s.saved_alternative.is_some() || super::mentions::pending(s) {
         return;
     }
-    if !s.pictures.draft.is_empty() && s.composer.text.trim() != "/fork" {
+    if !s.pictures.draft.is_empty() && !matches!(s.composer.text.trim(), "/fork" | "/find") {
         s.create();
         return;
     }
@@ -73,6 +75,15 @@ fn run(s: &mut Workspace, action: Action, tx: &mut Tx) {
     match action {
         Action::Settings(page) => s.open_settings(page),
         Action::New => s.navigate(None),
+        Action::Find => {
+            s.settings = None;
+            s.activity = None;
+            if s.editor_layout {
+                s.show_panel(true);
+                s.remember();
+            }
+            crate::transcript_find::open(s, tx);
+        }
         Action::Fork => {
             if let Some(c) = &s.current {
                 crate::fork::open(s, c.task.id.clone(), tx);
@@ -122,7 +133,7 @@ pub(crate) fn shortcut(s: &mut Workspace, event: &KeyEvent, tx: &mut Tx) -> bool
     if s.settings == Some(Page::Shortcuts) && s.shortcuts.record(event) {
         return true;
     }
-    if crate::transcript_find::shortcut(s, event, tx) {
+    if !s.editor_layout && crate::transcript_find::shortcut(s, event, tx) {
         return true;
     }
     match s.shortcuts.action(event) {
