@@ -421,6 +421,7 @@ fn inbox(s: &Workspace) -> El {
     let count = filtered.clone().count();
     let offset = s.inbox_offset.min(count.saturating_sub(1) / 40 * 40);
     let mut group = None;
+    let now = crate::unix_seconds();
     for item in filtered.skip(offset).take(40) {
         let heading = if item.needs_attention {
             "Needs attention"
@@ -444,53 +445,78 @@ fn inbox(s: &Workspace) -> El {
             .current
             .as_ref()
             .is_some_and(|current| current.task.id == item.id);
-        items = items.child(
-            row()
-                .w_full()
-                .hover_group_focus()
-                .center_y()
-                .radius(6.)
-                .fill(if active {
-                    c.pressed
-                } else {
-                    rune::Color::TRANSPARENT
-                })
-                .hover(c.hover)
-                .on_secondary_press(move |s: &mut Workspace, point, _| {
-                    s.session_menu = Some((menu_id.clone(), Some(point)))
-                })
-                .child(
-                    inbox_card(&item.title, project, &format!("task-{id}"), false)
-                        .grow(1.)
-                        .shrink()
-                        .min_w(0.)
-                        .on_press(move |s: &mut Workspace| {
-                            s.inbox_drawer = false;
-                            s.navigate(Some(id.clone()));
-                        }),
-                )
-                .children(item.needs_attention.then(|| {
-                    el().size(6., 6.)
-                        .radius(3.)
-                        .fill(crate::appearance::color("state-fg-warning"))
-                        .label("Approval requested")
-                }))
-                .children((item.unread && !item.needs_attention).then(|| {
-                    el().size(6., 6.)
-                        .radius(3.)
-                        .fill(c.icon_accent)
-                        .label("Unread")
-                }))
-                .child(
-                    tool(
-                        &glyph::ARCHIVE,
-                        "Archive task",
-                        &format!("archive-{archive}"),
+        let age = item.running_since_ms.or(item.updated_ms).map(|at| {
+            let seconds = now.saturating_sub(at.max(0) as u64 / 1000);
+            match seconds {
+                0..60 if item.running_since_ms.is_some() => format!("{seconds}s"),
+                0..60 => "now".into(),
+                60..3600 => format!("{}m", seconds / 60),
+                3600..86400 => format!("{}h", seconds / 3600),
+                _ => format!("{}d", seconds / 86400),
+            }
+        });
+        let end = row()
+            .h(16.)
+            .min_w(24.)
+            .gap(6.)
+            .center_y()
+            .justify_end()
+            .children((item.needs_attention || item.unread).then(|| {
+                let (color, label) = if item.needs_attention {
+                    (
+                        crate::appearance::color("state-fg-warning"),
+                        "Approval requested",
                     )
-                    .w(26.)
-                    .group_opacity(0., 1.)
-                    .on_press(move |s: &mut Workspace| s.archive(archive.clone())),
-                ),
+                } else {
+                    (c.icon_accent, "Unread")
+                };
+                el().size(7., 7.)
+                    .radius(3.5)
+                    .fill(color)
+                    .label(label)
+                    .group_opacity(1., 0.)
+            }))
+            .children(age.map(|label| {
+                text(label)
+                    .key(format!("age-{id}"))
+                    .font(
+                        TextStyle::new(12., 440.)
+                            .lh(16.)
+                            .tracking(-0.04)
+                            .features("\"tnum\""),
+                    )
+                    .color(c.text_faint)
+                    .group_opacity(1., 0.)
+            }))
+            .child(
+                tool(
+                    &glyph::ARCHIVE,
+                    &format!("Archive {}", item.title),
+                    &format!("archive-{archive}"),
+                )
+                .size(24., 24.)
+                .press_on_return()
+                .pin(None, Some(-4.), Some(0.), None)
+                .group_opacity(0., 1.)
+                .focus_ring(1., -1., c.border_focus)
+                .on_press(move |s: &mut Workspace| s.archive(archive.clone())),
+            );
+        items = items.child(
+            inbox_card(
+                &item.title,
+                project,
+                &format!("task-{id}"),
+                active,
+                Some(end),
+            )
+            .hover_group_focus()
+            .on_secondary_press(move |s: &mut Workspace, point, _| {
+                s.session_menu = Some((menu_id.clone(), Some(point)))
+            })
+            .on_press(move |s: &mut Workspace| {
+                s.inbox_drawer = false;
+                s.navigate(Some(id.clone()));
+            }),
         );
     }
     inbox = inbox.child(items);
@@ -510,36 +536,50 @@ fn inbox(s: &Workspace) -> El {
 }
 
 fn project_badge(project: &str) -> El {
-    let c = &kit().c;
     let initial = project
         .chars()
         .next()
-        .unwrap_or('·')
+        .unwrap_or('?')
         .to_uppercase()
         .to_string();
     el().size(16., 16.)
         .radius(4.)
         .center()
-        .fill(c.layer_03)
+        .fill(crate::appearance::color("avatar-bg-gray"))
+        .box_shadow(rune::Shadow {
+            spread: 0.5,
+            inset: true,
+            color: crate::appearance::color("avatar-border-gray"),
+            ..Default::default()
+        })
         .child(
             text(initial)
-                .font(TextStyle::new(10., 500.))
-                .color(c.text_base),
+                .font(TextStyle::new(11., 530.).lh(16.))
+                .color(crate::appearance::color("avatar-fg")),
         )
 }
 
-pub(super) fn inbox_card(title: &str, project: &str, key: &str, selected: bool) -> El {
+pub(super) fn inbox_card(
+    title: &str,
+    project: &str,
+    key: &str,
+    selected: bool,
+    end: Option<El>,
+) -> El {
     let c = &kit().c;
-    row()
+    col()
         .key(key)
         .role("button")
         .label(title)
         .focusable(true)
+        .focus_selected(selected)
+        .press_on_return()
+        .focus_ring(1., -1., c.border_focus)
         .h(54.)
         .w_full()
         .min_w(0.)
         .padding(8.)
-        .gap(8.)
+        .gap(6.)
         .radius(6.)
         .hover(c.hover)
         .fill(if selected {
@@ -547,25 +587,40 @@ pub(super) fn inbox_card(title: &str, project: &str, key: &str, selected: bool) 
         } else {
             rune::Color::TRANSPARENT
         })
-        .child(project_badge(project))
         .child(
-            col()
-                .grow(1.)
-                .shrink()
-                .min_w(0.)
-                .gap(6.)
+            row()
+                .w_full()
+                .h(16.)
+                .gap(8.)
+                .center_y()
+                .child(project_badge(project))
                 .child(
                     text(title)
+                        .grow(1.)
+                        .shrink()
+                        .min_w(0.)
                         .truncate()
-                        .font(TextStyle::new(13., 500.).lh(16.))
+                        .font(TextStyle::new(13., 500.).lh(16.).tracking(-0.04))
                         .color(c.text_base),
-                )
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .h(16.)
+                .pl(24.)
+                .gap(8.)
+                .center_y()
                 .child(
                     text(project)
+                        .grow(1.)
+                        .shrink()
+                        .min_w(0.)
                         .truncate()
-                        .font(TextStyle::new(13., 440.).lh(16.))
+                        .font(TextStyle::new(13., 440.).lh(16.).tracking(-0.04))
                         .color(c.text_muted),
-                ),
+                )
+                .children(end),
         )
 }
 

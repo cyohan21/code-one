@@ -86,7 +86,7 @@ pub(super) fn cards(s: &Workspace, mut items: El) -> El {
     if s.current.is_none() {
         let name = s.projects.selected_name().unwrap_or("Personal");
         items = items.child(
-            shell::inbox_card("New session", name, "current-draft", true)
+            shell::inbox_card("New session", name, "current-draft", true, None)
                 .on_press(|s: &mut Workspace| s.inbox_drawer = false),
         );
     }
@@ -117,7 +117,7 @@ pub(super) fn cards(s: &Workspace, mut items: El) -> El {
             .unwrap_or("Personal");
         let active = s.current.as_ref().is_some_and(|t| t.task.id == id);
         items = items.child(
-            shell::inbox_card(title, name, &format!("parked-{id}"), active)
+            shell::inbox_card(title, name, &format!("parked-{id}"), active, None)
                 .on_secondary_press(move |s: &mut Workspace, p, _| {
                     s.new_drafts.menu = Some((target.clone(), p))
                 })

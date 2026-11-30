@@ -1,5 +1,5 @@
 mod connections;
-use crate::Workspace;
+use crate::{Workspace, unix_seconds as now};
 use rune::{Cx, El, ScrollSpec, col, el, row, text, tok};
 use serde_json::{Value, json};
 
@@ -13,19 +13,6 @@ pub struct Providers {
     failed: bool,
     confirm: Option<String>,
     next_monitor: u64,
-}
-
-fn now() -> u64 {
-    #[cfg(target_arch = "wasm32")]
-    {
-        (web_sys::js_sys::Date::now() / 1000.) as u64
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |t| t.as_secs())
-    }
 }
 
 impl Providers {
