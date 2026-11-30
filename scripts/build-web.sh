@@ -13,6 +13,7 @@ assets=${CODE_ONE_DIST:-dist}
 trunk build --locked --dist "$assets" "$@"
 case " $* " in
     *" --release "*)
+        python3 scripts/notices.py "$assets/third-party-notices.txt" wasm32-unknown-unknown
         for file in "$assets"/*.wasm "$assets"/*.js; do
             [ -f "$file" ] || continue
             gzip -nc -9 "$file" > "$file.gz.tmp"

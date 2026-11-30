@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import tempfile
 
+from notices import write_notices
+
 
 ROOT = Path(__file__).resolve().parent.parent
 IDENTIFIER = "com.openly.codeone"
@@ -75,6 +77,9 @@ def main():
         bundle = stage / destination.name
         binaries = bundle / "Contents/MacOS"
         binaries.mkdir(parents=True)
+        host = subprocess.check_output(["rustc", "-vV"], cwd=ROOT, text=True)
+        triple = next(row.removeprefix("host: ") for row in host.splitlines() if row.startswith("host: "))
+        write_notices(bundle / "Contents/Resources/Third-party notices.txt", triple)
         plist = {
             "CFBundleDevelopmentRegion": "en",
             "CFBundleDisplayName": "Code: One",
