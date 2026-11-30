@@ -2,6 +2,16 @@ use serde::{Deserialize, Serialize};
 
 pub const COMMAND: &str = "/api/command";
 
+#[derive(Clone, Serialize, Deserialize)]
+pub struct RunRequest {
+    pub id: String,
+    pub task: String,
+    pub message: Option<String>,
+    pub model: Option<String>,
+    pub provider: Option<String>,
+    pub host: Option<String>,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Command {
@@ -13,6 +23,9 @@ pub enum Command {
     },
     Restore,
     Home,
+    Activity {
+        id: String,
+    },
     Providers {
         request: serde_json::Value,
     },
@@ -20,10 +33,8 @@ pub enum Command {
         request: serde_json::Value,
     },
     StartRun {
-        id: String,
-        task: String,
-        message: Option<String>,
-        model: Option<String>,
+        #[serde(flatten)]
+        request: RunRequest,
     },
     ReadRun {
         id: String,
@@ -91,6 +102,10 @@ pub struct Conversation {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Reply {
+    Activity {
+        id: String,
+        text: String,
+    },
     Home {
         skills: Vec<String>,
         unread: Vec<Task>,

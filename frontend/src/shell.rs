@@ -66,6 +66,38 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::Projects)),
         );
     }
+    if let Some(task) = &s.current {
+        let id = task.task.id.clone();
+        bar = bar.child(
+            button("Activity", "activity").on_press(move |s: &mut Workspace| {
+                s.request(code_one_protocol::tasks::Command::Activity { id: id.clone() })
+            }),
+        );
+    }
+    if let Some((_, log)) = &s.activity {
+        return col()
+            .w_full()
+            .h_full()
+            .fill(p.bg)
+            .child(bar)
+            .child(
+                button("Close activity", "close-activity")
+                    .on_press(|s: &mut Workspace| s.activity = None),
+            )
+            .child(
+                col()
+                    .w_full()
+                    .grow(1.)
+                    .padding(18.)
+                    .scroll(ScrollSpec::default())
+                    .child(
+                        text(log.clone())
+                            .w_full()
+                            .font(tok::type_::BODY)
+                            .color(p.text),
+                    ),
+            );
+    }
     let mut inbox = col()
         .w(216.)
         .h_full()
@@ -113,7 +145,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     if let Some(popup) = crate::composer::popup(s) {
         compose = compose.child(popup);
     }
-    let compose = compose.child(
+    let compose = compose.child(s.providers.chat_picker()).child(
         button("Send", "send")
             .disabled(!s.connected || s.busy || s.composer.text.trim().is_empty() || s.running())
             .on_press(Workspace::create),

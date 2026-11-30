@@ -19,6 +19,7 @@ pub fn init(db: &Connection) -> rusqlite::Result<()> {
         state TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT '',
         model TEXT, submitted TEXT, created INTEGER NOT NULL DEFAULT (unixepoch()));
         CREATE UNIQUE INDEX IF NOT EXISTS agent_run_active ON agent_run(task_id) WHERE state='running';
+        CREATE TABLE IF NOT EXISTS run_connection(id TEXT PRIMARY KEY REFERENCES agent_run(id) ON DELETE CASCADE,provider TEXT NOT NULL,host TEXT);
         UPDATE agent_run SET state='interrupted',error='The backend restarted' WHERE state='running';")
 }
 
@@ -45,11 +46,24 @@ impl Jobs {
     pub fn start(
         &self,
         store: &Db,
-        id: &str,
-        task: &str,
-        message: &Option<String>,
-        model: &Option<String>,
+        logs: &Arc<std::path::PathBuf>,
+        request: &code_one_protocol::tasks::RunRequest,
     ) -> Result<Run, String> {
+        let code_one_protocol::tasks::RunRequest {
+            id,
+            task,
+            message,
+            model,
+            provider: which,
+            host,
+        } = request;
+        let which = which.as_deref().unwrap_or("codex");
+        if !matches!(
+            which,
+            "codex" | "ollama" | "anthropic" | "xai" | "google" | "openai-api"
+        ) {
+            return Err("Unknown provider".into());
+        }
         if uuid::Uuid::parse_str(id).is_err()
             || message
                 .as_ref()
@@ -68,7 +82,18 @@ impl Jobs {
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .map_err(|e| e.to_string())?;
-            if existing.task != task || &params.0 != message || &params.1 != model {
+            let binding: Option<(String, Option<String>)> = tx
+                .query_row(
+                    "SELECT provider,host FROM run_connection WHERE id=?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if binding.is_some_and(|(p, h)| p != which || &h != host) {
+                return Err("Run ID belongs to a different provider connection".into());
+            }
+            if &existing.task != task || &params.0 != message || &params.1 != model {
                 return Err("Run ID already used for a different request".into());
             }
             return Ok(existing);
@@ -84,6 +109,11 @@ impl Jobs {
         tx.execute(
             "INSERT INTO agent_run(id,task_id,state,model,submitted) VALUES(?1,?2,'running',?3,?4)",
             params![id, task, model, message],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "INSERT INTO run_connection(id,provider,host) VALUES(?1,?2,?3)",
+            params![id, which, host],
         )
         .map_err(|e| e.to_string())?;
         if let Some(text) = message {
@@ -133,6 +163,7 @@ impl Jobs {
             return Err("Conversation and requested skills exceed the input limit".into());
         }
         tx.commit().map_err(|e| e.to_string())?;
+        crate::activity::sync(&guard, logs, task)?;
         let initial = snapshot(&guard, id)?;
         self.0
             .lock()
@@ -143,16 +174,36 @@ impl Jobs {
         let id = id.to_owned();
         let task = task.to_owned();
         let model = model.clone();
+        let which = which.to_owned();
+        let host = host.clone();
         let jobs = self.clone();
+        let logs = logs.clone();
         std::thread::spawn(move || {
-            let result = provider::stream(&prompt, model.as_deref(), &cancel, |part| {
+            let collect = |part: &str| {
                 if let Ok(db) = store.lock() {
                     let _ = db.execute(
                         "UPDATE agent_run SET body=body||?2 WHERE id=?1 AND state='running'",
                         params![id, part],
                     );
                 }
-            });
+            };
+            let result = match which.as_str() {
+                "codex" => provider::stream(&prompt, model.as_deref(), &cancel, collect),
+                "ollama" => match (host.as_deref(), model.as_deref()) {
+                    (Some(host), Some(model)) => {
+                        provider::direct::stream_at(host, &which, &prompt, model, &cancel, collect)
+                    }
+                    _ => Err(provider::ChatError::Unavailable(
+                        "Select an Ollama server and model".into(),
+                    )),
+                },
+                _ => match model.as_deref() {
+                    Some(model) => {
+                        provider::direct::stream(&which, &prompt, model, &cancel, collect)
+                    }
+                    None => Err(provider::ChatError::Unavailable("Select a model".into())),
+                },
+            };
             if let Ok(mut db) = store.lock()
                 && let Ok(tx) = db.transaction()
             {
@@ -166,6 +217,9 @@ impl Jobs {
                     params![id, state, error],
                 );
                 if wrote==Ok(1) && (state!="completed" || tx.execute("INSERT INTO message(task_id,role,body) SELECT ?2,'assistant',body FROM agent_run WHERE id=?1",params![id,task]).is_ok()) {let _=tx.commit();}
+            }
+            if let Ok(db) = store.lock() {
+                let _ = crate::activity::sync(&db, &logs, &task);
             }
             if let Ok(mut jobs) = jobs.0.lock() {
                 jobs.remove(&id);

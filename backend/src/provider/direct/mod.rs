@@ -33,7 +33,7 @@ fn failure(e: ureq::Error) -> String {
         _ => "Could not reach the provider. Check the address, network and service.".into(),
     }
 }
-fn headers<'a>(id: &str, key: Option<&'a str>) -> Vec<(&'static str, String)> {
+fn headers(id: &str, key: Option<&str>) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
     if id == "anthropic" {
         out.push(("anthropic-version", "2023-06-01".into()));

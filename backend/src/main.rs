@@ -1,3 +1,4 @@
+mod activity;
 mod runs;
 mod scheduler;
 mod tasks;
@@ -105,7 +106,9 @@ async fn main() -> io::Result<()> {
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
     }
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let port = std::env::var("CODE_ONE_PORT")
+        .map_or(Ok(0u16), |p| p.parse::<u16>().map_err(io::Error::other))?;
+    let listener = TcpListener::bind(("127.0.0.1", port)).await?;
     let connection = Connection {
         port: listener.local_addr()?.port(),
         token: format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()),

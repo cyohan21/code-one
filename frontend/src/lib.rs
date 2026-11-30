@@ -43,6 +43,7 @@ pub struct Workspace {
     editor: editor::Editor,
     projects: projects::Projects,
     skill_names: Vec<String>,
+    activity: Option<(String, String)>,
     unread: Vec<Task>,
     next_home: f64,
     agent_panel: bool,
@@ -63,12 +64,19 @@ impl Workspace {
         })
     }
     fn start_run(&mut self, task: String, message: Option<String>) {
-        self.request(Command::StartRun {
+        let Some((provider, model)) = self.providers.selection() else {
+            self.status = "Choose a connected model to send this task.".into();
+            return;
+        };
+        let request = code_one_protocol::tasks::RunRequest {
             id: uuid::Uuid::new_v4().to_string(),
             task,
             message,
-            model: None,
-        });
+            provider: Some(provider.into()),
+            model: Some(model.into()),
+            host: self.providers.selection_host().map(String::from),
+        };
+        self.request(Command::StartRun { request });
     }
     fn editor_request(&mut self, request: serde_json::Value) {
         self.send_command(Command::Editor { request }, false);
@@ -180,6 +188,8 @@ impl Workspace {
                 self.request(Command::Home);
                 let query = self.projects.open();
                 self.projects_request(query);
+                let catalog = self.providers.connections_refresh();
+                self.providers_request(catalog);
                 let request = self.providers.refresh();
                 self.providers_request(request);
             }
@@ -193,6 +203,7 @@ impl Workspace {
                         self.management.receive(value);
                         self.request(Command::Home);
                     }
+                    Ok(Reply::Activity { id, text }) => self.activity = Some((id, text)),
                     Ok(Reply::Projects(value)) => self.projects.receive(value),
                     Ok(Reply::Home { skills, unread }) => {
                         self.skill_names = skills;
@@ -202,10 +213,8 @@ impl Workspace {
                     Ok(Reply::Providers(value)) => self.providers.receive(value),
                     Ok(Reply::Run(run)) => {
                         if self.current.as_ref().is_some_and(|c| c.task.id == run.task) {
-                            if let Command::StartRun {
-                                message: Some(sent),
-                                ..
-                            } = cmd.as_ref()
+                            if let Command::StartRun { request } = cmd.as_ref()
+                                && let Some(sent) = &request.message
                                 && self.composer.text == *sent
                             {
                                 self.composer.clear();

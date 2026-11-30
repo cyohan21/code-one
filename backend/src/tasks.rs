@@ -12,6 +12,7 @@ pub struct Store(
     Arc<code_one_backend::editor_api::EditorApi>,
     crate::runs::Jobs,
     Arc<std::sync::OnceLock<std::sync::mpsc::SyncSender<()>>>,
+    Arc<std::path::PathBuf>,
 );
 type Failure = (StatusCode, String);
 fn db_error(e: rusqlite::Error) -> Failure {
@@ -40,11 +41,14 @@ impl Store {
         code_one_backend::migration::init(&db)?;
         let ms = chrono::Utc::now().timestamp_millis();
         code_one_backend::automations::recover_interrupted(&db, i64::MAX, ms)?;
+        let logs = root.join("activity");
+        crate::activity::init(&db, &logs)?;
         Ok(Self(
             Arc::new(Mutex::new(db)),
             Arc::default(),
             Default::default(),
             Arc::default(),
+            Arc::new(logs),
         ))
     }
 
@@ -78,16 +82,10 @@ impl Store {
                 .map(Reply::Providers)
                 .map_err(|e| invalid(&e));
         }
-        if let Command::StartRun {
-            id,
-            task,
-            message,
-            model,
-        } = command
-        {
+        if let Command::StartRun { request } = command {
             return self
                 .2
-                .start(&self.0, &id, &task, &message, &model)
+                .start(&self.0, &self.4, &request)
                 .map(Reply::Run)
                 .map_err(|e| invalid(&e));
         }
@@ -105,6 +103,10 @@ impl Store {
             )
         })?;
         match command {
+            Command::Activity { id } => {
+                let text = crate::activity::read(&db, &id).map_err(|e| invalid(&e))?;
+                Ok(Reply::Activity { id, text })
+            }
             Command::Home => {
                 let skills = code_one_backend::skills::list(&db)
                     .map_err(|e| invalid(&e.to_string()))?
@@ -175,11 +177,23 @@ impl Store {
                 Ok(Reply::Saved)
             }
             Command::DeleteArchived { id } => {
+                let mut q = db
+                    .prepare("SELECT id FROM task WHERE archived=1 AND (?1 IS NULL OR id=?1)")
+                    .map_err(db_error)?;
+                let removed = q
+                    .query_map([&id], |r| r.get::<_, String>(0))
+                    .map_err(db_error)?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .map_err(db_error)?;
+                drop(q);
                 db.execute(
                     "DELETE FROM task WHERE archived=1 AND (?1 IS NULL OR id=?1)",
                     [&id],
                 )
                 .map_err(db_error)?;
+                for id in removed {
+                    crate::activity::sync(&db, &self.4, &id).map_err(|e| invalid(&e))?;
+                }
                 Ok(Reply::Saved)
             }
             Command::Editor { .. } => unreachable!(),
@@ -273,6 +287,7 @@ impl Store {
                     }
                 }
                 tx.commit().map_err(db_error)?;
+                crate::activity::sync(&db, &self.4, &id).map_err(|e| invalid(&e))?;
                 conversation(&db, &id)
             }
             Command::Open { id } => conversation(&db, &id),

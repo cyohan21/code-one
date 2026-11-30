@@ -3,9 +3,11 @@ use super::{
     buffer::{Buffer, multiline, spans},
     history, kernel, open_file, request, save,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use rune::FileDialogOptions;
 use rune::{
-    El, FileDialogOptions, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col, el, icon, row,
-    text, text_input, tok,
+    El, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col, el, icon, row, text, text_input,
+    tok,
 };
 use rune_kit::{Kit, Markdown, glyphs};
 use serde_json::json;

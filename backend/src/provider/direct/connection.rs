@@ -145,12 +145,11 @@ pub fn forget_key(id: &str, expected: &str) -> Result<(), String> {
     }
     let slot = slot(id, &current);
     #[cfg(target_os = "macos")]
-    if setting(&slot)?.as_deref() == Some("keychain") {
-        if let Err(e) = security_framework::passwords::delete_generic_password(&service()?, &slot)
-            && e.code() != -25300
-        {
-            return Err("Could not remove the saved provider key.".into());
-        }
+    if setting(&slot)?.as_deref() == Some("keychain")
+        && let Err(e) = security_framework::passwords::delete_generic_password(&service()?, &slot)
+        && e.code() != -25300
+    {
+        return Err("Could not remove the saved provider key.".into());
     }
     write_setting(&slot, "")
 }
