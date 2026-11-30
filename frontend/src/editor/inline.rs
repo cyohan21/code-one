@@ -1,0 +1,226 @@
+use super::{
+    Editor, Workspace, request,
+    view::{button, small},
+};
+use rune::time::Instant;
+use rune::{Cx, El, Tx, col, text, tok};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+#[derive(Default)]
+pub(super) struct Suggestions {
+    loaded: bool,
+    pub(super) model: String,
+    origin: String,
+    choices: Vec<String>,
+    choice_origin: String,
+    pub(super) error: String,
+    client: String,
+    seq: u64,
+    due: Option<Instant>,
+    cancel: Option<String>,
+    active: Option<(u64, String)>,
+    pub(super) ghost: Option<(String, usize, u64, String)>,
+    pub(super) point: Option<[f32; 2]>,
+}
+impl Suggestions {
+    pub(super) fn stop(&mut self) {
+        if let Some((_, path)) = self.active.take() {
+            self.cancel = Some(path);
+        }
+        self.ghost = None;
+        self.point = None;
+        self.due = None;
+    }
+    pub(super) fn edited(&mut self) {
+        self.stop();
+        if !self.model.is_empty() {
+            self.due = Some(Instant::now() + Duration::from_millis(650));
+        }
+    }
+}
+impl Editor {
+    pub fn set_waker(&mut self, wake: rune::Waker) {
+        self.wake = Some(wake);
+    }
+    pub fn settings(&self, _: &mut Cx<Workspace>) -> El {
+        let i = &self.inline;
+        let mut out = col()
+            .grow(1.)
+            .h_full()
+            .padding(20.)
+            .gap(8.)
+            .child(text("Inline suggestions").font(tok::type_::TITLE));
+        if i.model.is_empty() {
+            out = out.child(small("Off"));
+        } else {
+            out = out
+                .child(small(&format!("{} · {}", i.model, i.origin)))
+                .child(
+                    button("Turn off", "editor-inline-off").on_press(|s: &mut Workspace| {
+                        s.editor.inline.stop();
+                        request(s, json!({"op":"inlineSet","enabled":false}));
+                    }),
+                );
+        }
+        out = out
+            .child(small(
+                "Choose an Ollama model to send nearby code as you type. Tab accepts a suggestion.",
+            ))
+            .child(
+                button("Choose Ollama model", "editor-inline-models")
+                    .on_press(|s: &mut Workspace| request(s, json!({"op":"inlineModels"}))),
+            );
+        if !i.choice_origin.is_empty() {
+            out = out.child(small(&i.choice_origin));
+        }
+        for model in &i.choices {
+            let origin = i.choice_origin.clone();
+            let model = model.clone();
+            out = out.child(button(&model, &format!("inline-model/{model}")).on_press(
+                move |s: &mut Workspace| {
+                    request(
+                        s,
+                        json!({"op":"inlineSet","enabled":true,"origin":origin,"model":model}),
+                    )
+                },
+            ));
+        }
+        if !i.error.is_empty() {
+            out = out.child(small(&i.error));
+        }
+        out
+    }
+    pub fn tick(&mut self, tx: &mut Tx) -> Option<Value> {
+        let op = if !self.inline.loaded {
+            self.inline.loaded = true;
+            json!({"op":"inlineSettings"})
+        } else if let Some(path) = self.inline.cancel.take() {
+            self.inline.seq += 1;
+            json!({"op":"inlineCancel","path":path,"client":self.inline.client,"seq":self.inline.seq})
+        } else {
+            let due = self.inline.due?;
+            if let Some(left) = due.checked_duration_since(Instant::now()) {
+                tx.wake_after(left);
+                return None;
+            }
+            self.inline.due = None;
+            let path = self.active.as_deref()?;
+            let b = self.files.get(path)?;
+            if !b.edit.focused
+                || b.preview
+                || b.edit.focus != b.edit.anchor
+                || self.inline.model.is_empty()
+                || rune_kit::syntax::lang_for_path(path).is_none()
+            {
+                return None;
+            }
+            let caret = b.edit.focus;
+            let start = b.edit.text.ceil_char_boundary(caret.saturating_sub(4096));
+            let end = b
+                .edit
+                .text
+                .floor_char_boundary((caret + 1024).min(b.edit.text.len()));
+            if self.inline.client.is_empty() {
+                self.inline.client = uuid::Uuid::new_v4().to_string();
+            }
+            self.inline.seq += 1;
+            self.inline.active = Some((self.inline.seq, path.into()));
+            json!({"op":"inlineComplete","client":self.inline.client,"seq":self.inline.seq,"path":path,"version":b.version,"caret":caret,
+                "before":&b.edit.text[start..caret],"after":&b.edit.text[caret..end]})
+        };
+        Some(self.track(op))
+    }
+
+    pub(super) fn inline_response(&mut self, r: &Value, request: &Value) {
+        let op = r["op"].as_str().unwrap_or("");
+        if op == "inlineCancel" {
+            return;
+        }
+        if op == "inlineComplete" {
+            let path = request["path"].as_str().unwrap_or_default();
+            let seq = request["seq"].as_u64().unwrap_or_default();
+            if self.inline.active.as_ref() != Some(&(seq, path.to_owned())) {
+                return;
+            }
+            self.inline.active = None;
+            if let Some(err) = r["error"].as_str() {
+                self.inline.error = err.into();
+                return;
+            }
+            let Some(b) = self.files.get(path) else {
+                return;
+            };
+            let caret = request["caret"].as_u64().unwrap_or_default() as usize;
+            if self.active.as_deref() == Some(path)
+                && b.version == request["version"].as_u64().unwrap_or(u64::MAX)
+                && b.edit.focus == caret
+                && b.edit.anchor == caret
+                && b.edit.focused
+                && let Some(text) = r["value"]
+                    .as_str()
+                    .filter(|s| !s.is_empty() && !s.starts_with("```"))
+            {
+                self.inline.ghost = Some((path.into(), caret, b.version, text.into()));
+            }
+            return;
+        }
+        if let Some(err) = r["error"].as_str() {
+            self.inline.error = err.into();
+            return;
+        }
+        let value = &r["value"];
+        self.inline.error.clear();
+        match op {
+            "inlineSettings" | "inlineSet" => {
+                self.inline.stop();
+                self.inline.origin = super::string(value, "origin");
+                self.inline.model = super::string(value, "model");
+                self.inline.choices.clear();
+                self.inline.choice_origin.clear();
+            }
+            "inlineModels" => {
+                self.inline.choice_origin = super::string(value, "origin");
+                self.inline.choices = value["models"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect();
+                if self.inline.choices.is_empty() {
+                    self.inline.error = "No Ollama models are available at this host.".into();
+                }
+            }
+            _ => (),
+        }
+    }
+    pub(super) fn track(&mut self, mut req: Value) -> Value {
+        let id = uuid::Uuid::new_v4().to_string();
+        req["workspace"] = json!(self.workspace);
+        req["root"] = json!(self.root);
+        req["ticket"] = json!(id);
+        if req["op"] == "read" {
+            self.last_read = id.clone();
+        }
+        self.pending.insert(id, req.clone());
+        req
+    }
+}
+
+pub(super) fn accept(s: &mut Workspace, path: &str) -> bool {
+    let Some((p, at, rev, text)) = s.editor.inline.ghost.take() else {
+        return false;
+    };
+    let Some(b) = s.editor.files.get_mut(path) else {
+        return false;
+    };
+    if p != path || b.version != rev || b.edit.focus != at || b.edit.anchor != at {
+        return false;
+    }
+    b.finish_burst();
+    b.edit.insert(&text);
+    b.changed();
+    s.editor.inline.stop();
+    true
+}

@@ -7,6 +7,7 @@ pub(super) struct Buffer {
     pub(super) saved: String,
     pub(super) revision: String,
     pub(super) dirty: bool,
+    pub(super) version: u64,
     pub(super) burst: Burst,
     pub(super) conflict: Option<Value>,
     pub(super) book: Option<Book>,
@@ -58,6 +59,7 @@ impl Buffer {
             saved: text.into(),
             revision: revision.into(),
             dirty: false,
+            version: 0,
             burst: Default::default(),
             conflict: None,
             book,
@@ -69,6 +71,7 @@ impl Buffer {
         buf
     }
     pub(super) fn changed(&mut self) {
+        self.version = self.version.wrapping_add(1);
         self.dirty = self.saved != self.edit.text;
         self.highlight();
     }
