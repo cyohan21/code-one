@@ -758,6 +758,7 @@ dependencies = [
  "csv",
  "gloo-net",
  "imara-diff",
+ "memchr",
  "rune",
  "rune-kit",
  "rune-theme-opencode",
