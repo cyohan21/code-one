@@ -27,12 +27,14 @@ def render(binary, args, env, directory, screen, theme, action):
     return elements
 
 
-def compare(reference, candidate, pairs):
+def compare(reference, candidate, pairs, *, y_offset=0):
     for source, target in pairs:
         a, b = reference[source], candidate[target]
-        error = max(abs(x - y) for x, y in zip(a["rect"], b["rect"]))
+        left, top, width, height = a["rect"]
+        expected = [left, top + y_offset, width, height]
+        error = max(abs(x - y) for x, y in zip(expected, b["rect"]))
         if error > 1:
-            raise ValueError(f"{source} bounds differ: {a['rect']} vs {b['rect']}")
+            raise ValueError(f"{source} bounds differ: {expected} vs {b['rect']}")
         if source in ("titlebar", "composer") and a["fill"] != b["fill"]:
             raise ValueError(f"{source} fill differs: {a['fill']} vs {b['fill']}")
 
@@ -118,8 +120,8 @@ def main():
                         compare(a, b, [("settings-back", "back"), ("settings-search", "settings-search-row"),
                                        ("settings-search-input", "settings-search"), ("settings-nav-general", "Preferences"),
                                        ("setting-code-one-layout", "setting-code-one-layout"),
-                                       ("code-one-layout-choice-trigger", "code-one-layout-choice-trigger")])
-                        print(f"{theme} Settings navigation, search, layout row and dropdown matched.", flush=True)
+                                       ("code-one-layout-choice-trigger", "code-one-layout-choice-trigger")], y_offset=16)
+                        print(f"{theme} Settings controls matched with the extra 16-point title bar gap.", flush=True)
                     if screen == "editor":
                         compare(a, b, EDITOR)
                         print(f"{theme} Editor panels, divider, folder picker and agent composer matched.", flush=True)

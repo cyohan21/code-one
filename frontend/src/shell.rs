@@ -269,7 +269,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         .grow(1.)
         .shrink()
         .min_h(0.)
-        .pt(8.)
+        .pt(if s.settings.is_some() { 24. } else { 8. })
         .pb(8.)
         .pr(8.)
         .pl(if show_inbox { 0. } else { 8. })

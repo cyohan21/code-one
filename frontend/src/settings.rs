@@ -260,7 +260,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .child(search)
                 .child(list.max_h(240.).scroll(ScrollSpec::default()));
         }
-        compact.child(col().grow(1.).min_h(0.).w_full().child(body))
+        compact.child(col().grow(1.).min_h(0.).w_full().pt(8.).child(body))
     } else {
         row()
             .w_full()
