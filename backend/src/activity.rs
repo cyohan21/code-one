@@ -61,6 +61,18 @@ fn init_response_traces(db: &Connection) -> rusqlite::Result<()> {
     }
     tx.commit()
 }
+pub fn stats(
+    db: &Connection,
+    id: &str,
+) -> rusqlite::Result<code_one_protocol::response_usage::SessionStats> {
+    db.query_row("SELECT count(*),count(*) FILTER(WHERE role='user'),count(*) FILTER(WHERE role='assistant'),
+        (SELECT strftime('%Y-%m-%d %H:%M UTC',at) FROM activity WHERE task_id=?1 AND detail='Task created'
+         AND NOT EXISTS(SELECT 1 FROM legacy_import WHERE local_id=?1) ORDER BY sequence LIMIT 1),
+        (SELECT strftime('%Y-%m-%d %H:%M UTC',updated_ms/1000,'unixepoch') FROM task WHERE id=?1)
+        FROM message WHERE task_id=?1", [id], |r| Ok(code_one_protocol::response_usage::SessionStats {
+            messages:r.get::<_,i64>(0)? as u64,user:r.get::<_,i64>(1)? as u64,assistant:r.get::<_,i64>(2)? as u64,created:r.get(3)?,updated:r.get(4)?
+        }))
+}
 pub fn read(db: &Connection, id: &str) -> Result<String, String> {
     let mut q = db
         .prepare("SELECT line FROM (SELECT 0 AS imported,0 AS historic,rowid AS seq,line FROM legacy_activity WHERE task=?1 UNION ALL SELECT 1,at='Time unavailable',sequence,at || '  ' || detail FROM activity WHERE task_id=?1) ORDER BY imported, historic DESC, seq")

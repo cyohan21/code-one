@@ -112,6 +112,12 @@ impl Providers {
         let (row, model) = self.connections.selection()?;
         Some((row["id"].as_str()?, model["id"].as_str()?))
     }
+    pub(crate) fn selected_window(
+        &self,
+    ) -> Option<code_one_protocol::response_usage::ContextLimit> {
+        let (_, m) = self.connections.selection()?;
+        serde_json::from_value(m["context"].clone()).ok()
+    }
     pub fn selection_host(&self) -> Option<&str> {
         let (row, _) = self.connections.selection()?;
         if row["id"] == "ollama" {

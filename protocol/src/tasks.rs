@@ -261,6 +261,8 @@ pub struct Conversation {
     pub latest_run: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response: Option<crate::response_usage::ResponseUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_usage: Option<crate::response_usage::ResponseUsage>,
     pub task: Task,
     pub draft: String,
     pub messages: Vec<Message>,
@@ -298,7 +300,9 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<String>,
         #[serde(default)]
-        details: Option<crate::response_usage::RunDetails>,
+        details: Option<Box<crate::response_usage::RunDetails>>,
+        #[serde(default)]
+        stats: Option<crate::response_usage::SessionStats>,
     },
     Home {
         skills: Vec<String>,

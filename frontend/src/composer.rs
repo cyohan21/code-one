@@ -356,6 +356,7 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         )
         .child(s.permissions.mode_view(cx))
         .child(s.providers.chat_picker())
+        .child(crate::activity::indicator(s))
         .child(el().grow(1.))
         .child(submit);
     form = form.child(s.permissions.review_view(cx)).child(toolbar);

@@ -410,7 +410,8 @@ impl Workspace {
                         text,
                         path,
                         details,
-                    }) => activity::receive(self, &id, &text, path, details),
+                        stats,
+                    }) => activity::receive(self, &id, &text, path, details.map(|v| *v), stats),
                     Ok(Reply::Projects(value)) => {
                         let changed = value["action"] == "projects.select"
                             && value["selected"].as_str() != self.projects.selected().as_deref();

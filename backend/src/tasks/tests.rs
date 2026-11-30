@@ -743,3 +743,30 @@ fn folder_sessions_inherit_grants_and_skills_and_move_independently() {
     project(json!({"action":"projects.move_session","task":a,"project":null}));
     check(&a, None, false, false);
 }
+
+#[test]
+fn context_keeps_the_last_measured_step_after_a_failed_run() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    let id = create(&store);
+    {
+        let db = store.0.lock().unwrap();
+        db.execute("INSERT INTO agent_run(id,task_id,state) VALUES('first',?,'completed'),('next',?,'failed')", [&id,&id]).unwrap();
+        for n in [84, 32] {
+            crate::runs_usage::record(
+                &db,
+                "first",
+                Some(&serde_json::json!({"total":n,"context":{"window":128}}).to_string()),
+            )
+            .unwrap();
+        }
+    }
+    let c = open(&store, Command::Open { id });
+    assert_eq!(c.latest_run.as_deref(), Some("next"));
+    assert!(c.response.is_none());
+    let measured = c.previous_usage.unwrap();
+    assert_eq!(
+        (measured.total, measured.context.map(|w| w.tokens())),
+        (Some(32), Some(128))
+    );
+}

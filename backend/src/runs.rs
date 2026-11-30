@@ -1,6 +1,9 @@
 //! Durable run state and a cancellation handle that never outlives the owning process.
 use code_one_backend::{provider, skills, tools};
-use code_one_protocol::tasks::Run;
+use code_one_protocol::{
+    response_usage::{ResponseUsage, RunDetails},
+    tasks::Run,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     collections::HashMap,
@@ -75,14 +78,37 @@ pub(crate) fn latest(
     task: &str,
 ) -> rusqlite::Result<Option<(String, code_one_protocol::response_usage::RunDetails)>> {
     db.query_row(
-       "SELECT c.provider,a.model,a.response_usage,a.id,a.state FROM agent_run a LEFT JOIN run_connection c ON c.id=a.id
+       "SELECT c.provider,a.model,a.response_usage,a.id,a.state,c.host FROM agent_run a LEFT JOIN run_connection c ON c.id=a.id
        WHERE a.task_id=?1 ORDER BY a.rowid DESC LIMIT 1", [task], |row| {
-           let receipt: Option<String> = row.get(2)?;
-           Ok((row.get(3)?, code_one_protocol::response_usage::RunDetails {
-               state: row.get(4)?, session: None, provider: row.get(0)?, selected_model: row.get(1)?,
-               response: receipt.as_deref().map(serde_json::from_str).transpose().map_err(|e|rusqlite::Error::FromSqlConversionFailure(2,rusqlite::types::Type::Text,Box::new(e)))?,
-           }))
+           let (provider,model,raw,host):(Option<String>,Option<String>,Option<String>,Option<String>)=(row.get(0)?,row.get(1)?,row.get(2)?,row.get(5)?);
+           let response=raw.as_deref().map(|raw|decode_receipt(raw,provider.as_deref(),host.as_deref(),model.as_deref())).transpose()?;
+           Ok((row.get(3)?, RunDetails {state:row.get(4)?,session:None,provider,selected_model:model,response}))
        }).optional()
+}
+fn decode_receipt(
+    raw: &str,
+    provider: Option<&str>,
+    host: Option<&str>,
+    model: Option<&str>,
+) -> rusqlite::Result<ResponseUsage> {
+    let mut r: ResponseUsage = serde_json::from_str(raw).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(e))
+    })?;
+    if r.context.is_none()
+        && let (Some(id), Some(m)) = (provider, model.or(r.model.as_deref()))
+    {
+        r.context = provider::catalog_context(id, host, m);
+    }
+    Ok(r)
+}
+// A pending or failed turn has no new measurement. Keep its predecessor's context visible.
+pub(crate) fn previous_usage(
+    db: &Connection,
+    task: &str,
+) -> rusqlite::Result<Option<ResponseUsage>> {
+    db.query_row("SELECT r.receipt,c.provider,c.host,a.model FROM agent_run a JOIN response_receipt r ON r.run=a.id
+        LEFT JOIN run_connection c ON c.id=a.id WHERE a.task_id=? AND (json_extract(r.receipt,'$.total') IS NOT NULL OR json_extract(r.receipt,'$.input') IS NOT NULL)
+        ORDER BY r.rowid DESC LIMIT 1", [task], |r| decode_receipt(&r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?.as_deref(),r.get::<_,Option<String>>(2)?.as_deref(),r.get::<_,Option<String>>(3)?.as_deref())).optional()
 }
 
 /// A terminal review and its task transcript entry commit together. A restart may

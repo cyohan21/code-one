@@ -975,10 +975,8 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     body.on_key_preview(crate::transcript_find::shortcut)
 }
 
-fn usage_ring(s: &Workspace) -> El {
+pub(super) fn meter_ring(fraction: f32, color: rune::Color) -> El {
     use rune::{LineCap, Shape, canvas};
-    let p = palette();
-    let left = s.providers.remaining();
     let path = |fraction: f32| {
         (0..=48)
             .map(|step| {
@@ -987,20 +985,20 @@ fn usage_ring(s: &Workspace) -> El {
             })
             .collect::<Vec<_>>()
     };
-    let mut ring = Shape::new().stroke_with(path(1.), true, 2., LineCap::Round, p.control_off);
-    if let Some(n) = left.filter(|&v| v > 0) {
-        ring = ring.stroke_with(
-            path(n as f32 / 100.),
-            false,
-            2.,
-            LineCap::Round,
-            if n <= 10 {
-                rune::Color::p3(0.9, 0.27, 0.27)
-            } else {
-                p.text
-            },
-        );
+    let mut ring =
+        Shape::new().stroke_with(path(1.), true, 2., LineCap::Round, palette().control_off);
+    if fraction > 0. {
+        ring = ring.stroke_with(path(fraction.min(1.)), false, 2., LineCap::Round, color);
     }
+    canvas(ring).size(20., 20.)
+}
+fn usage_ring(s: &Workspace) -> El {
+    let left = s.providers.remaining();
+    let color = if left.is_some_and(|n| n <= 10) {
+        rune::Color::p3(0.9, 0.27, 0.27)
+    } else {
+        palette().text
+    };
     let label = left
         .map(|v| format!("Usage: {v}% remaining"))
         .unwrap_or_else(|| "Usage: limits unavailable".into());
@@ -1010,6 +1008,6 @@ fn usage_ring(s: &Workspace) -> El {
         .focusable(true)
         .size(30., 30.)
         .center()
-        .child(canvas(ring).size(20., 20.))
+        .child(meter_ring(left.unwrap_or(0) as f32 / 100., color))
         .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::Usage))
 }

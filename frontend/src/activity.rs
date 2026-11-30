@@ -1,7 +1,10 @@
 //! Keep the log beside the working file; only build entries near the viewport.
 use crate::{Workspace, appearance::kit, session_export, shell::ghost};
 use code_one_protocol::{response_usage::RunDetails, tasks::Command};
+mod context;
 mod details;
+use code_one_protocol::response_usage::SessionStats;
+pub(crate) use context::indicator;
 use rune::{El, ScrollSpec, TextStyle, col, el, row, text};
 
 #[derive(Default)]
@@ -10,6 +13,7 @@ pub(crate) struct Log {
     lines: Option<Vec<String>>,
     details: Option<RunDetails>,
     path: Option<String>,
+    stats: Option<SessionStats>,
     traces: bool,
     problem: Option<String>,
 }
@@ -48,10 +52,12 @@ pub(crate) fn receive(
     value: &str,
     path: Option<String>,
     details: Option<RunDetails>,
+    stats: Option<SessionStats>,
 ) {
     if let Some(log) = &mut s.activity
         && log.id.as_deref() == Some(id)
     {
+        log.stats = stats;
         log.path = path;
         log.details = details;
         log.lines = Some(value.lines().map(str::to_owned).collect());
@@ -163,10 +169,11 @@ pub(crate) fn view(s: &Workspace, log: &Log) -> El {
             );
         }
     } else {
-        let mut overview = col().w_full().gap(10.);
-        if let Some(latest) = &log.details {
-            overview = overview.child(details::view(latest));
-        }
+        let mut overview = col().w_full().gap(12.).child(details::view(
+            s,
+            log.details.as_ref(),
+            log.stats.as_ref(),
+        ));
         if let Some(lines) = &log.lines
             && !lines.is_empty()
         {

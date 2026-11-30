@@ -157,6 +157,7 @@ mod tests {
             project: None,
             latest_run: None,
             response: None,
+            previous_usage: None,
             task: Task {
                 id: "one".into(),
                 title: "Example".into(),

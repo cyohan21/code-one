@@ -240,11 +240,13 @@ impl Store {
                     crate::activity::sync(&db, &self.4, &id).map_err(|e| invalid(&e))?;
                 }
                 let path = file.is_file().then(|| file.to_string_lossy().into_owned());
+                let stats = crate::activity::stats(&db, &id).map_err(db_error)?;
                 Ok(Reply::Activity {
+                    stats: Some(stats),
                     id,
                     text,
                     path,
-                    details,
+                    details: details.map(Box::new),
                 })
             }
             Command::ExportSession { .. }
@@ -786,6 +788,15 @@ fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<
     Ok(Reply::Conversation(Box::new(Conversation {
         checkout: code_one_backend::projects::checkout_id(db, id).map_err(|e| invalid(&e))?,
         last_user,
+        previous_usage: if latest_run.is_some()
+            && response
+                .as_ref()
+                .is_none_or(|r| r.total.is_none() && r.input.is_none())
+        {
+            crate::runs::previous_usage(db, id).map_err(db_error)?
+        } else {
+            None
+        },
         latest_run,
         response,
         project: project.clone(),
