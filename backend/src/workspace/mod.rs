@@ -3,6 +3,7 @@
 #[cfg(unix)]
 mod directory;
 mod explorer;
+mod handoff;
 #[cfg(unix)]
 mod save;
 #[cfg(windows)]

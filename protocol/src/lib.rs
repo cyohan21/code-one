@@ -31,3 +31,20 @@ pub fn profile() -> std::io::Result<std::path::PathBuf> {
         .ok_or_else(|| std::io::Error::other("Cannot locate the current user's application data"))
 }
 pub mod tasks;
+
+/// File types the desktop opens with the operating system's document association.
+pub fn external_document(path: &str) -> bool {
+    let Some(extension) = std::path::Path::new(path)
+        .extension()
+        .and_then(|v| v.to_str())
+    else {
+        return false;
+    };
+    const DOCUMENTS: &[&str] = &[
+        "txt", "md", "markdown", "rst", "log", "csv", "tsv", "json", "ipynb", "xml", "yaml", "yml",
+        "pdf", "rtf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "pages",
+        "numbers", "key", "png", "jpg", "jpeg", "gif", "bmp", "tiff", "tif", "webp", "heic",
+        "avif", "svg", "mp3", "m4a", "wav", "ogg", "flac", "mp4", "mov", "m4v", "webm", "ogv",
+    ];
+    DOCUMENTS.contains(&extension.to_ascii_lowercase().as_str())
+}

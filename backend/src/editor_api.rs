@@ -148,6 +148,14 @@ impl EditorApi {
                 self.inline.complete(op, r)
             }
             "list" => Ok(json!(workspace.list(root, path)?)),
+            "reveal" | "openExternal" => {
+                if op == "reveal" {
+                    workspace.reveal(root, path)?;
+                } else {
+                    workspace.open_external(root, path)?;
+                }
+                Ok(Value::Null)
+            }
             "newFolder" | "newFile" | "copyEntry" => {
                 let target = field(r, "target")?;
                 match op {

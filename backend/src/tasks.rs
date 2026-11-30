@@ -621,11 +621,20 @@ pub async fn command(
     headers: axum::http::HeaderMap,
     Json(cmd): Json<Command>,
 ) -> Result<Json<Reply>, Failure> {
-    if let Command::Editor { request } = &cmd
-        && request["op"] == "grant"
-        && (headers.contains_key("origin") || headers.contains_key("sec-fetch-site"))
-    {
-        return Err((StatusCode::FORBIDDEN, "Use the host folder picker".into()));
+    let native = !headers.contains_key("origin") && !headers.contains_key("sec-fetch-site");
+    if !native && let Command::Editor { request } = &cmd {
+        match request["op"].as_str() {
+            Some("grant") => {
+                return Err((StatusCode::FORBIDDEN, "Use the host folder picker".into()));
+            }
+            Some("reveal" | "openExternal") => {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    "Open this file action in the Code: One desktop app".into(),
+                ));
+            }
+            _ => (),
+        }
     }
     if let Command::WatchRun { id, revision } = cmd {
         // Register before reading SQLite so an intervening commit cannot be missed.
@@ -653,7 +662,6 @@ pub async fn command(
         Command::Permissions { .. } | Command::CancelRun { .. } | Command::DeleteArchived { .. }
     )
     .then(|| store.2.1.clone());
-    let native = !headers.contains_key("origin") && !headers.contains_key("sec-fetch-site");
     let reply = tokio::task::spawn_blocking(move || store.run_from(cmd, native))
         .await
         .map_err(|_| {
