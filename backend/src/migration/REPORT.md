@@ -89,11 +89,11 @@ The report identifies the former target, calendar conversion, destination projec
 code-one-backend --resume-imported-schedule <source-db> <source-key> <original-id> --source-paused --standalone-inbox
 ```
 
-The destination runs a text prompt independently and places its result in the automation inbox. It does not send to the former session or subagent. Supported calendar shapes are a future one-time RFC 3339 timestamp, a positive fixed interval in seconds through weeks, or a single daily/weekly cron wall time in a known IANA timezone. A successful handoff records the destination ID atomically with schedule creation. Retrying returns that same ID. The CLI does not start either scheduler.
+The destination runs a text prompt independently and places its result in the automation inbox. It does not send to the former session or subagent. Supported calendar shapes are a future one-time RFC 3339 timestamp, a positive fixed interval in seconds through weeks, or a five-field cron expression in the source schedule’s IANA timezone. A successful handoff records the destination ID atomically with schedule creation. Retrying returns that same ID. The CLI does not start either scheduler.
 
 ## Coverage gaps
 
-Browser IndexedDB blobs, queued outbox records and caches, binary attachments, editor buffers and undo, tool widgets, exact fork timelines, old v1 service schemas, provider credentials, spending/reset settings, unknown application settings require separate recovery. Rich draft references remain unavailable until their original blobs can be resolved. Source-side shell/code automations, event triggers, multi-time or monthly cron expressions, session delivery, retries and expiring schedules require deliberate recreation. Archive snapshots cannot reconstruct executions they never recorded.
+Browser IndexedDB blobs, queued outbox records and caches, binary attachments, editor buffers and undo, tool widgets, exact fork timelines, old v1 service schemas, provider credentials, spending/reset settings, unknown application settings require separate recovery. Rich draft references remain unavailable until their original blobs can be resolved. Source-side shell/code automations, event triggers, session delivery, retries and expiring schedules require deliberate recreation. Archive snapshots cannot reconstruct executions they never recorded.
 
 ## Validation
 
