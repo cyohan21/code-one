@@ -2,7 +2,7 @@ use crate::appearance::kit;
 use code_one_protocol::response_usage::RunDetails;
 use rune::{El, TextStyle, col, text};
 
-fn usd(ticks: u64) -> String {
+pub(super) fn usd(ticks: u64) -> String {
     let units = ticks / 10_000_000_000;
     let fraction = format!("{:010}", ticks % 10_000_000_000);
     let digits = fraction.trim_end_matches('0');

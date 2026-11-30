@@ -168,8 +168,9 @@ impl Store {
             Command::FileMention { .. } | Command::Permissions { .. } => unreachable!(),
             Command::Activity { id } => {
                 let text = crate::activity::read(&db, &id).map_err(|e| invalid(&e))?;
-                let details =
-                    crate::runs::details(&db, &id).map_err(|e| invalid(&e.to_string()))?;
+                let details = crate::runs::latest(&db, &id)
+                    .map_err(db_error)?
+                    .map(|(_, details)| details);
                 Ok(Reply::Activity { id, text, details })
             }
             Command::ExportSession { .. } => unreachable!(),
@@ -613,14 +614,10 @@ fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<
         newer = next.then_some(*last);
     }
     let messages = rows.into_iter().map(|(_, m)| m).collect();
-    let latest_run = db
-        .query_row(
-            "SELECT id FROM agent_run WHERE task_id=?1 ORDER BY rowid DESC LIMIT 1",
-            [id],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(db_error)?;
+    let (latest_run, response) = crate::runs::latest(db, id)
+        .map_err(db_error)?
+        .map(|(id, details)| (Some(id), details.response))
+        .unwrap_or_default();
     let project = code_one_backend::projects::bound_project(db, id).map_err(|e| invalid(&e))?;
     let last_user = db
         .query_row(
@@ -632,6 +629,7 @@ fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<
     Ok(Reply::Conversation(Box::new(Conversation {
         last_user,
         latest_run,
+        response,
         project: project.clone(),
         task: Task {
             needs_attention,

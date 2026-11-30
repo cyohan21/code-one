@@ -11,6 +11,21 @@ pub(crate) struct Log {
     details: Option<RunDetails>,
 }
 
+pub(crate) fn summary(usage: &code_one_protocol::response_usage::ResponseUsage) -> Option<El> {
+    let tokens = usage.total.map(|n| format!("{n} tokens"));
+    let price = usage.usd_ticks.map(details::usd);
+    let label = match (tokens, price) {
+        (Some(count), Some(cost)) => format!("{count} · {cost}"),
+        (Some(value), None) | (None, Some(value)) => value,
+        _ => return None,
+    };
+    Some(
+        ghost(&label, "response-usage")
+            .label(format!("Last response: {label}. Open session details"))
+            .on_press(open),
+    )
+}
+
 pub(crate) fn open(s: &mut Workspace) {
     let id = s
         .current

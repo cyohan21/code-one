@@ -151,6 +151,7 @@ mod tests {
             last_user: Some(1),
             project: None,
             latest_run: None,
+            response: None,
             task: Task {
                 id: "one".into(),
                 title: "Example".into(),
