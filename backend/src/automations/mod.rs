@@ -233,7 +233,7 @@ pub fn claim_due(db: &mut Connection, now_ms: i64, limit: usize) -> Result<Vec<R
         let id = uuid::Uuid::new_v4().to_string();
         tx.execute("INSERT INTO automation_runs(id,schedule_id,spec,due_ms,started_ms) VALUES(?1,?2,?3,?4,?5)",
             params![id,s.id,serde_json::to_string(&s.spec)?,due,now_ms])?;
-        let next = s.spec.trigger.after_claim(now_ms)?;
+        let next = s.spec.trigger.after_claim(due, now_ms)?;
         let status = if next.is_some() {
             "active"
         } else {

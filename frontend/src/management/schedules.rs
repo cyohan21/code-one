@@ -13,6 +13,7 @@ const DAYS: [&str; 7] = [
 enum Frequency {
     #[default]
     Once,
+    Interval,
     Daily,
     Weekly,
 }
@@ -20,6 +21,7 @@ pub(super) struct Form {
     open: bool,
     name: TextEdit,
     prompt: TextEdit,
+    interval: TextEdit,
     at: TextEdit,
     time: TextEdit,
     zone: TextEdit,
@@ -33,6 +35,7 @@ impl Default for Form {
             open: false,
             name: Default::default(),
             prompt: Default::default(),
+            interval: TextEdit::new("15 minutes"),
             at: Default::default(),
             time: TextEdit::new("09:00"),
             zone: TextEdit::new("UTC"),
@@ -45,6 +48,7 @@ impl Default for Form {
 impl Form {
     fn request(&self) -> Value {
         let trigger = match self.frequency {
+            Frequency::Interval => json!({"type":"interval","every":self.interval.text.trim()}),
             Frequency::Once => json!({"type":"once","at":self.at.text.trim()}),
             Frequency::Daily => {
                 json!({"type":"daily","time":self.time.text.trim(),"timezone":self.zone.text.trim()})
@@ -59,6 +63,7 @@ impl Form {
         !self.name.text.trim().is_empty()
             && !self.prompt.text.trim().is_empty()
             && match self.frequency {
+                Frequency::Interval => !self.interval.text.trim().is_empty(),
                 Frequency::Once => !self.at.text.trim().is_empty(),
                 _ => !self.time.text.trim().is_empty() && !self.zone.text.trim().is_empty(),
             }
@@ -88,6 +93,7 @@ impl Management {
         let mut choices = row().gap(6.);
         for (kind, name) in [
             (Frequency::Once, "Once"),
+            (Frequency::Interval, "Interval"),
             (Frequency::Daily, "Daily"),
             (Frequency::Weekly, "Weekly"),
         ] {
@@ -111,6 +117,15 @@ impl Management {
                 "YYYY-MM-DD HH:MM",
                 self.busy,
                 |m| &mut m.schedule.at,
+            ));
+        } else if f.frequency == Frequency::Interval {
+            form = form.child(field(
+                &f.interval,
+                "schedule-interval",
+                "Repeat every",
+                "15 minutes",
+                self.busy,
+                |m| &mut m.schedule.interval,
             ));
         } else {
             if f.frequency == Frequency::Weekly {
@@ -314,6 +329,21 @@ fn trigger_caption(trigger: &Value) -> String {
     let hour = trigger["hour"].as_u64().unwrap_or(0);
     let minute = trigger["minute"].as_u64().unwrap_or(0);
     let freq = match string(trigger, "type") {
+        "interval" => {
+            let seconds = trigger["seconds"].as_i64().unwrap_or_default();
+            let (unit, size) = [
+                ("week", 604800),
+                ("day", 86400),
+                ("hour", 3600),
+                ("minute", 60),
+                ("second", 1),
+            ]
+            .into_iter()
+            .find(|(_, size)| seconds % size == 0)
+            .unwrap();
+            let count = seconds / size;
+            return format!("Every {count} {unit}{}", if count == 1 { "" } else { "s" });
+        }
         "weekly" => trigger["weekday"]
             .as_u64()
             .and_then(|n| n.checked_sub(1))

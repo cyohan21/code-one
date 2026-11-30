@@ -57,6 +57,9 @@ enum Action {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum When {
+    Interval {
+        every: String,
+    },
     Once {
         at: String,
     },
@@ -81,6 +84,7 @@ impl When {
             Ok((t.hour() as u8, t.minute() as u8))
         }
         match self {
+            Self::Interval { every } => Trigger::interval(&every).map_err(|e| e.to_string()),
             Self::Once { at } => {
                 let at_ms = DateTime::parse_from_rfc3339(&at)
                     .map(|t| t.timestamp_millis())
