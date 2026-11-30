@@ -5,6 +5,7 @@ mod parked;
 mod review;
 #[cfg(test)]
 mod tests;
+mod time;
 use axum::{Json, extract::State, http::StatusCode};
 use code_one_protocol::tasks::{Command, Conversation, Message, Reply, Task};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -37,7 +38,7 @@ impl Store {
     pub fn open_database(
         root: &Path,
     ) -> Result<Connection, Box<dyn std::error::Error + Send + Sync>> {
-        let db = Connection::open(root.join("code-one.sqlite"))?;
+        let mut db = Connection::open(root.join("code-one.sqlite"))?;
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.execute_batch("PRAGMA foreign_keys=ON;
             CREATE TABLE IF NOT EXISTS task(id TEXT PRIMARY KEY,title TEXT NOT NULL,draft TEXT NOT NULL DEFAULT '',archived INTEGER NOT NULL DEFAULT 0);
@@ -55,6 +56,7 @@ impl Store {
         code_one_backend::images::init(&db)?;
         parked::init(&db)?;
         fork::init(&db)?;
+        time::schema(&mut db)?;
         Ok(db)
     }
     pub fn open(root: &Path) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
@@ -66,6 +68,7 @@ impl Store {
         code_one_backend::tools::recover(&db)?;
         let logs = root.join("activity");
         let dirty = crate::activity::init(&db, &logs)?;
+        time::record(&db)?;
         let db = Arc::new(Mutex::new(db));
         if !dirty.is_empty() {
             let storage = db.clone();
@@ -447,7 +450,7 @@ impl Store {
             }
             Command::List { archived } => {
                 let mut query = db
-                    .prepare("SELECT t.id,t.title,p.project,coalesce(i.pinned,0),coalesce(i.unread,0),EXISTS(SELECT 1 FROM new_draft d WHERE d.task=t.id),EXISTS(SELECT 1 FROM agent_run a WHERE a.task_id=t.id AND a.state='awaiting_approval') AS needs_attention FROM task t LEFT JOIN task_project p ON p.task=t.id LEFT JOIN task_inbox i ON i.task=t.id WHERE t.archived=?1 ORDER BY needs_attention DESC,coalesce(i.pinned,0) DESC,t.rowid DESC")
+                    .prepare("SELECT t.id,t.title,p.project,coalesce(i.pinned,0),coalesce(i.unread,0),EXISTS(SELECT 1 FROM new_draft d WHERE d.task=t.id),EXISTS(SELECT 1 FROM agent_run a WHERE a.task_id=t.id AND a.state='awaiting_approval') AS needs_attention,t.updated_ms,r.created*1000 FROM task t LEFT JOIN agent_run r ON r.task_id=t.id AND r.state='running' LEFT JOIN task_project p ON p.task=t.id LEFT JOIN task_inbox i ON i.task=t.id WHERE t.archived=?1 ORDER BY needs_attention DESC,coalesce(i.pinned,0) DESC,t.rowid DESC")
                     .map_err(db_error)?;
                 let rows = query
                     .query_map([archived], |row| {
@@ -459,6 +462,8 @@ impl Store {
                             unread: row.get(4)?,
                             parked: row.get(5)?,
                             needs_attention: row.get(6)?,
+                            updated_ms: row.get(7)?,
+                            running_since_ms: row.get(8)?,
                         })
                     })
                     .map_err(db_error)?;
@@ -676,9 +681,9 @@ fn history_page(
     })
 }
 fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<Reply, Failure> {
-    let (title, draft, pinned, unread, parked, needs_attention) = db
-        .query_row("SELECT t.title,t.draft,coalesce(i.pinned,0),coalesce(i.unread,0),EXISTS(SELECT 1 FROM new_draft d WHERE d.task=t.id),EXISTS(SELECT 1 FROM agent_run a WHERE a.task_id=t.id AND a.state='awaiting_approval') FROM task t LEFT JOIN task_inbox i ON i.task=t.id WHERE t.id=?1", [id], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+    let (title, draft, pinned, unread, parked, needs_attention, updated_ms, running_since_ms) = db
+        .query_row("SELECT t.title,t.draft,coalesce(i.pinned,0),coalesce(i.unread,0),EXISTS(SELECT 1 FROM new_draft d WHERE d.task=t.id),EXISTS(SELECT 1 FROM agent_run a WHERE a.task_id=t.id AND a.state='awaiting_approval'),t.updated_ms,r.created*1000 FROM task t LEFT JOIN agent_run r ON r.task_id=t.id AND r.state='running' LEFT JOIN task_inbox i ON i.task=t.id WHERE t.id=?1", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
         })
         .optional()
         .map_err(db_error)?
@@ -706,6 +711,8 @@ fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<
         response,
         project: project.clone(),
         task: Task {
+            updated_ms,
+            running_since_ms,
             needs_attention,
             pinned,
             unread,

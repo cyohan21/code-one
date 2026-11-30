@@ -98,7 +98,9 @@ pub(super) fn init(db: &Connection) -> rusqlite::Result<()> {
               ON CONFLICT(task) DO UPDATE SET {column}=excluded.{column}; END;"))?;
     }
     db.execute_batch(
-        "CREATE TRIGGER IF NOT EXISTS sync_removed AFTER DELETE ON task BEGIN
+        "CREATE TRIGGER IF NOT EXISTS sync_inbox_time AFTER UPDATE OF updated_ms ON task BEGIN
+        UPDATE task_clock SET revision=revision+1,inbox=revision+1 WHERE slot=1; END;
+        CREATE TRIGGER IF NOT EXISTS sync_removed AFTER DELETE ON task BEGIN
         UPDATE task_clock SET revision=revision+1,inbox=revision+1 WHERE slot=1; END;",
     )
 }
