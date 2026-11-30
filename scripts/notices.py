@@ -1,10 +1,11 @@
 """Collect third-party notices from the exact sources resolved by Cargo."""
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
-def write_notices(destination, target):
+def write_notices(destination, target, *, web_fonts=False):
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--format-version=1", "--locked", "--filter-platform", target],
         cwd=Path(__file__).resolve().parent.parent))
@@ -31,6 +32,12 @@ def write_notices(destination, target):
                     notices.setdefault(content, set()).add(label + " / " + path.name)
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
+    if web_fonts:
+        rune = next(p for p in metadata["packages"] if p["name"] == "rune" and "anomalyco/rune" in p["id"])
+        fonts = Path(rune["manifest_path"]).parent / "assets/web"
+        for weight in ("Regular", "Medium", "SemiBold"):
+            font = fonts / f"Inter-{weight}.ttf"
+            shutil.copyfile(font, destination.parent / font.name)
     with destination.open("w", encoding="utf-8") as out:
         out.write("Code: One by Openly\n\nCargo dependency inventory\n\n")
         out.write("\n".join(inventory))
@@ -38,4 +45,4 @@ def write_notices(destination, target):
             out.write("\n\n" + "\n".join(sorted(labels)) + "\n\n" + content + "\n")
 
 if __name__ == "__main__":
-    write_notices(sys.argv[1], sys.argv[2])
+    write_notices(sys.argv[1], sys.argv[2], web_fonts="--web-fonts" in sys.argv[3:])

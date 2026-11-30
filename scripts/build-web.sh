@@ -11,10 +11,10 @@ export CXXSTDLIB_wasm32_unknown_unknown=c++
 export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-C link-arg=-zstack-size=2097152"
 assets=${CODE_ONE_DIST:-dist}
 trunk build --locked --dist "$assets" "$@"
+python3 scripts/notices.py "$assets/third-party-notices.txt" wasm32-unknown-unknown --web-fonts
 case " $* " in
     *" --release "*)
-        python3 scripts/notices.py "$assets/third-party-notices.txt" wasm32-unknown-unknown
-        for file in "$assets"/*.wasm "$assets"/*.js; do
+        for file in "$assets"/*.wasm "$assets"/*.js "$assets"/*.ttf; do
             [ -f "$file" ] || continue
             gzip -nc -9 "$file" > "$file.gz.tmp"
             mv "$file.gz.tmp" "$file.gz"
