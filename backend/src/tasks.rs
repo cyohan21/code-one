@@ -294,9 +294,10 @@ impl Store {
                 }
                 tx.commit().map_err(db_error)?;
                 crate::activity::sync(&db, &self.4, &id).map_err(|e| invalid(&e))?;
-                conversation(&db, &id)
+                conversation(&db, &id, None)
             }
-            Command::Open { id } => conversation(&db, &id),
+            Command::Open { id } => conversation(&db, &id, None),
+            Command::History { id, anchor, older } => conversation(&db, &id, Some((anchor, older))),
             Command::Draft { id, previous, text } => {
                 if text.len() > 256 * 1024 {
                     return Err(invalid("Draft is too large"));
@@ -319,7 +320,7 @@ impl Store {
         }
     }
 }
-fn conversation(db: &Connection, id: &str) -> Result<Reply, Failure> {
+fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<Reply, Failure> {
     let (title, draft) = db
         .query_row("SELECT title,draft FROM task WHERE id=?1", [id], |r| {
             Ok((r.get(0)?, r.get(1)?))
@@ -327,19 +328,36 @@ fn conversation(db: &Connection, id: &str) -> Result<Reply, Failure> {
         .optional()
         .map_err(db_error)?
         .ok_or_else(missing)?;
-    let mut query = db
-        .prepare("SELECT role,body FROM message WHERE task_id=?1 ORDER BY sequence")
-        .map_err(db_error)?;
-    let messages = query
-        .query_map([id], |r| {
-            Ok(Message {
-                role: r.get(0)?,
-                text: r.get(1)?,
-            })
+    let (anchor, older_direction) = page.unwrap_or((i64::MAX, true));
+    let sql = if older_direction {
+        "SELECT sequence,role,body FROM message WHERE task_id=?1 AND sequence<?2 ORDER BY sequence DESC LIMIT 60"
+    } else {
+        "SELECT sequence,role,body FROM message WHERE task_id=?1 AND sequence>?2 ORDER BY sequence LIMIT 60"
+    };
+    let mut query = db.prepare_cached(sql).map_err(db_error)?;
+    let mut rows = query
+        .query_map(params![id, anchor], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                Message {
+                    role: r.get(1)?,
+                    text: r.get(2)?,
+                },
+            ))
         })
         .map_err(db_error)?
-        .collect::<rusqlite::Result<_>>()
+        .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(db_error)?;
+    if older_direction {
+        rows.reverse();
+    }
+    let (mut older, mut newer) = (None, None);
+    if let (Some((first, _)), Some((last, _))) = (rows.first(), rows.last()) {
+        let (prior,next):(bool,bool)=db.query_row("SELECT EXISTS(SELECT 1 FROM message WHERE task_id=?1 AND sequence<?2),EXISTS(SELECT 1 FROM message WHERE task_id=?1 AND sequence>?3)",params![id,first,last],|r| Ok((r.get(0)?,r.get(1)?))).map_err(db_error)?;
+        older = prior.then_some(*first);
+        newer = next.then_some(*last);
+    }
+    let messages = rows.into_iter().map(|(_, m)| m).collect();
     let latest_run = db
         .query_row(
             "SELECT id FROM agent_run WHERE task_id=?1 ORDER BY rowid DESC LIMIT 1",
@@ -358,6 +376,8 @@ fn conversation(db: &Connection, id: &str) -> Result<Reply, Failure> {
         },
         draft,
         messages,
+        older,
+        newer,
     }))
 }
 pub async fn command(

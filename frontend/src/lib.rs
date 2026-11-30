@@ -29,6 +29,7 @@ pub struct Workspace {
     inbox: Option<Receiver<Event>>,
     wake: Option<Waker>,
     tasks: Vec<Task>,
+    inbox_offset: usize,
     archived: Vec<Task>,
     settings: Option<settings::Page>,
     providers: providers::Providers,
@@ -257,6 +258,7 @@ impl Workspace {
                             && !self.tasks.iter().any(|t| t.id == conversation.task.id)
                         {
                             self.tasks.insert(0, conversation.task.clone());
+                            self.inbox_offset=0;
                         }
                         let same = self
                             .current

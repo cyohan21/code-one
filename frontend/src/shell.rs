@@ -107,10 +107,18 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         .gap(7.)
         .fill(p.card)
         .child(button("New task", "new").on_press(|s: &mut Workspace| s.navigate(None)));
-    for item in &s.tasks {
+    let mut items = col()
+        .w_full()
+        .gap(4.)
+        .scroll(ScrollSpec::default())
+        .grow(1.);
+    let offset = s
+        .inbox_offset
+        .min(s.tasks.len().saturating_sub(1) / 40 * 40);
+    for item in s.tasks.iter().skip(offset).take(40) {
         let id = item.id.clone();
         let archive = id.clone();
-        inbox = inbox.child(
+        items = items.child(
             row()
                 .w_full()
                 .hover_group()
@@ -130,6 +138,19 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                             })
                         }),
                 ),
+        );
+    }
+    inbox = inbox.child(items);
+    if offset > 0 {
+        inbox = inbox.child(
+            button("Newer sessions", "newer-sessions")
+                .on_press(move |s: &mut Workspace| s.inbox_offset = offset.saturating_sub(40)),
+        );
+    }
+    if offset + 40 < s.tasks.len() {
+        inbox = inbox.child(
+            button("Older sessions", "older-sessions")
+                .on_press(move |s: &mut Workspace| s.inbox_offset = offset + 40),
         );
     }
     let field = text_input(&s.composer, tok::type_::BODY)
@@ -164,6 +185,18 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     }
     if let Some(task) = &s.current {
         let mut messages = col().w_full().gap(10.);
+        if let Some(anchor) = task.older {
+            let id = task.task.id.clone();
+            messages = messages.child(button("Earlier messages", "older-messages").on_press(
+                move |s: &mut Workspace| {
+                    s.request(code_one_protocol::tasks::Command::History {
+                        id: id.clone(),
+                        anchor,
+                        older: true,
+                    })
+                },
+            ));
+        }
         for m in &task.messages {
             messages = messages.child(
                 text(m.text.clone())
@@ -171,6 +204,18 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     .font(tok::type_::BODY)
                     .color(p.text),
             );
+        }
+        if let Some(anchor) = task.newer {
+            let id = task.task.id.clone();
+            messages = messages.child(button("Later messages", "newer-messages").on_press(
+                move |s: &mut Workspace| {
+                    s.request(code_one_protocol::tasks::Command::History {
+                        id: id.clone(),
+                        anchor,
+                        older: false,
+                    })
+                },
+            ));
         }
         body = body
             .child(

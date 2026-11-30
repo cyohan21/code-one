@@ -15,6 +15,9 @@ pub struct RunRequest {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Command {
+    Permissions {
+        request: serde_json::Value,
+    },
     Management {
         request: serde_json::Value,
     },
@@ -59,8 +62,15 @@ pub enum Command {
         archived: bool,
     },
     Create {
+        #[serde(default)]
+        mode: Option<String>,
         id: String,
         prompt: String,
+    },
+    History {
+        id: String,
+        anchor: i64,
+        older: bool,
     },
     Open {
         id: String,
@@ -98,10 +108,13 @@ pub struct Conversation {
     pub task: Task,
     pub draft: String,
     pub messages: Vec<Message>,
+    pub older: Option<i64>,
+    pub newer: Option<i64>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Reply {
+    Permissions(serde_json::Value),
     Activity {
         id: String,
         text: String,
