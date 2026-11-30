@@ -70,3 +70,5 @@ Across 30 alternating warm launches per app on the shared Mac, input-ready p95 w
 ## Local build at `cca66e1`
 
 Thirty alternating warm launches per app produced input-ready p95 of 163.950 ms in Rune and 133.383 ms in Code: One, an 18.6% reduction. Medians were 129.52 and 116.40 ms. First presented frame p95 was 111.290 and 89.478 ms, a 19.6% reduction. The earlier 25.1% improvement did not repeat on this build. Reproducible 20% improvement and physical input-to-display measurements remain open.
+
+After the notebook restoration fix at `9f1fd97`, the same 30-pair packaged test measured input-ready p95 of 165.230 ms for Rune and 133.068 ms for Code: One (19.5% lower). First frame p95 was 107.516 ms versus 86.438 ms. Input-ready medians were 132.18 ms versus 118.80 ms.
