@@ -1,16 +1,18 @@
 //! Bound syntax work to the visible portion of large files. The Rune field owns the whole text.
-use rune::{Span, Waker};
+use rune::{El, Span, Waker, col, text};
+use std::fmt::Write;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
 const LARGE: usize = 96 * 1024;
 const BAND: usize = 24;
-pub(super) const LINE_HEIGHT: f32 = 19.;
+pub(super) const LINE_HEIGHT: f32 = 20.;
 #[derive(Default)]
 pub(super) struct Viewport {
     starts: Vec<usize>,
-    lines: usize,
+    large: bool,
+    visible_rows: Rc<Cell<usize>>,
     longest: usize,
     band: Rc<Cell<usize>>,
     cache: RefCell<Option<(usize, Vec<Span>)>>,
@@ -21,29 +23,66 @@ impl Viewport {
     pub fn index(&mut self, source: &str) {
         self.cache.get_mut().take();
         self.starts.clear();
+        self.large = source.len() > LARGE;
         self.longest = 0;
-        if source.len() <= LARGE {
-            self.lines = source.as_bytes().iter().filter(|&&b| b == b'\n').count() + 1;
-            return;
-        }
-        self.starts.push(0);
-        for (i, _) in source.match_indices('\n') {
+        let mut start = 0;
+        for line in source.split('\n') {
+            self.starts.push(start);
+            // Rune expands tabs. Four columns per tab is a safe upper bound.
             self.longest = self
                 .longest
-                .max(i - self.starts.last().copied().unwrap_or(0));
-            self.starts.push(i + 1);
+                .max(line.len() + 3 * line.bytes().filter(|&c| c == b'\t').count());
+            start += line.len() + 1;
         }
-        self.longest = self
-            .longest
-            .max(source.len() - self.starts.last().copied().unwrap_or(0));
-        self.lines = self.starts.len();
     }
     pub fn height(&self) -> f32 {
-        // Include the final empty line (if present) and vertical padding.
-        (self.lines as f32 * LINE_HEIGHT + 20.).max(140.)
+        (self.starts.len() as f32 * LINE_HEIGHT + 20.).max(140.)
     }
     pub fn large(&self) -> bool {
-        !self.starts.is_empty()
+        self.large
+    }
+    pub fn position(&self, source: &str, byte: usize) -> (usize, usize) {
+        let at = source.floor_char_boundary(byte.min(source.len()));
+        let line = self.starts.partition_point(|&b| b <= at).max(1);
+        let before = &source[self.starts[line - 1]..at];
+        let column = if before.is_ascii() {
+            before.len()
+        } else {
+            before.chars().count()
+        };
+        (line, column + 1)
+    }
+    pub fn lines(&self) -> usize {
+        self.starts.len()
+    }
+    pub fn gutter(&self, style: rune::TextStyle) -> El {
+        let count = self.lines();
+        let width = (count.to_string().len() + 1) as f32 * rune::text::advance("M", style);
+        let first = self
+            .band
+            .get()
+            .saturating_mul(BAND)
+            .saturating_sub(BAND)
+            .min(count);
+        let end = (first + self.visible_rows.get().max(72) + 3 * BAND).min(count);
+        let mut numbers = String::new();
+        for n in first + 1..=end {
+            if n != first + 1 {
+                numbers.push('\n');
+            }
+            let _ = write!(numbers, "{n}");
+        }
+        col().w(width).h(self.height()).child(
+            text(numbers)
+                .key("editor-line-numbers")
+                .absolute(0., 10. + first as f32 * LINE_HEIGHT)
+                .w(width)
+                .nowrap()
+                .font(style)
+                .align(rune::Align::End)
+                .color(super::view::tone("text-text-faint"))
+                .a11y_hidden(),
+        )
     }
     pub fn width(&self, style: rune::TextStyle) -> f32 {
         // Rune's paragraph layouts are keyed by wrap width. When the longest
@@ -60,12 +99,13 @@ impl Viewport {
     pub fn watch(&self, wake: Option<Waker>) -> impl Fn(rune::ScrollPos) + 'static {
         let band = self.band.clone();
         let scroll = self.scroll.clone();
-        let large = self.large();
+        let rows = self.visible_rows.clone();
         move |pos| {
             scroll.set(pos.offset);
             let visible = (pos.offset[1].max(0.) / LINE_HEIGHT) as usize / BAND;
-            if band.replace(visible) != visible
-                && large
+            let visible_rows = (pos.viewport[1] / LINE_HEIGHT).ceil() as usize;
+            let changed_band = band.replace(visible) != visible;
+            if (rows.replace(visible_rows) != visible_rows || changed_band)
                 && let Some(wake) = &wake
             {
                 wake();

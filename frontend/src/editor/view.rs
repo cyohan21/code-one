@@ -15,7 +15,7 @@ use rune_theme_opencode::{file_icons, icons, tree_icons};
 const UI: TextStyle = TextStyle::new(13., 440.).lh(16.).tracking(-0.04);
 const UI_SMALL: TextStyle = TextStyle::new(12., 440.).lh(16.);
 
-fn tone(name: &str) -> rune::Color {
+pub(super) fn tone(name: &str) -> rune::Color {
     rune_theme_opencode::theme(true).color(&format!("v2-{name}"))
 }
 use serde_json::json;
@@ -651,11 +651,10 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
     let focus = k.clone();
     let key = k.clone();
     let large = b.viewport.large();
-    let mut field = text_input(&b.edit, code_style()).wrap();
-    if large {
-        field = field.min_w(b.viewport.width(code_style()));
-    }
-    let field = field
+    let field = text_input(&b.edit, code_style())
+        .wrap()
+        .color(tone("text-text-base"))
+        .min_w(b.viewport.width(code_style()))
         .key("editor-source")
         .label(format!("Edit {path}"))
         .w_full()
@@ -696,19 +695,15 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             tx.scroll_to_x("code-one-source-scroll", offset[0]);
         });
     }
+    let (line, column) = b.viewport.position(&b.edit.text, b.edit.focus);
+    let lines = b.viewport.lines();
     pane.child(
         scroller
             .on_scroll_offset(b.viewport.watch(e.wake.clone()))
             .child({
                 let mut paper = col()
-                    .w_full()
-                    .min_h(b.viewport.height())
-                    .min_w(if large {
-                        b.viewport.width(code_style())
-                    } else {
-                        0.
-                    })
                     .grow(1.)
+                    .min_w(b.viewport.width(code_style()))
                     .child(field);
                 if let Some((k, at, revision, words)) = &e.inline.ghost
                     && k == path
@@ -737,8 +732,22 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                         })
                     });
                 }
-                paper
+                row()
+                    .w_full()
+                    .pl(8.)
+                    .min_h(b.viewport.height())
+                    .child(b.viewport.gutter(code_style()))
+                    .child(paper)
             }),
+    )
+    .child(
+        small(&format!(
+            "Ln {line}, Col {column}   ·   {lines} {}",
+            if lines == 1 { "line" } else { "lines" }
+        ))
+        .key("editor-file-position")
+        .px(10.)
+        .py(3.),
     )
 }
 
@@ -818,7 +827,9 @@ fn notebook_bar(e: &Editor, path: &str, b: &Buffer) -> El {
     area
 }
 fn code_style() -> TextStyle {
-    TextStyle::new(13., 430.).lh(19.).mono()
+    TextStyle::new(13., 440.)
+        .lh(super::viewport::LINE_HEIGHT)
+        .mono()
 }
 fn shortcut(s: &mut Workspace, path: &str, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if (ev.mods.cmd || ev.mods.ctrl)
