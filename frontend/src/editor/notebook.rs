@@ -1,4 +1,5 @@
 //! Notebook operations act on the selected cell in the full document.
+use super::request;
 use super::{
     Buffer, Editor, Workspace,
     buffer::{Book, multiline},
@@ -8,6 +9,100 @@ use super::{
 use rune::{El, TextEdit, row};
 use serde_json::{Value, json};
 use uuid::Uuid;
+
+#[derive(Default)]
+pub(super) enum Catalog {
+    #[default]
+    Closed,
+    Loading,
+    Ready(Vec<Value>),
+}
+
+pub(super) fn kernel_button(e: &Editor, path: &str, book: &Book, state: &str) -> El {
+    let label = book.doc["metadata"]["kernelspec"]["display_name"]
+        .as_str()
+        .or(book.doc["metadata"]["kernelspec"]["name"].as_str())
+        .unwrap_or("Select kernel");
+    let path = path.to_owned();
+    button(label, "nb/kernels")
+        .label(format!("Select kernel, {label}"))
+        .disabled(state == "unavailable" || e.busy(&path, "shutdown"))
+        .on_press(move |s: &mut Workspace| {
+            let Some(book) = s.editor.files.get_mut(&path).and_then(|b| b.book.as_mut()) else {
+                return;
+            };
+            if matches!(book.catalog, Catalog::Closed) {
+                book.catalog = Catalog::Loading;
+                request(s, json!({"op":"kernels","path":path}));
+            } else {
+                book.catalog = Catalog::Closed;
+            }
+        })
+}
+
+pub(super) fn kernel_choices(e: &Editor, path: &str, book: &Book) -> Option<El> {
+    match &book.catalog {
+        Catalog::Closed => None,
+        Catalog::Loading => Some(small("Finding installed kernels…")),
+        Catalog::Ready(choices) if choices.is_empty() => Some(small("No installed kernels found.")),
+        Catalog::Ready(choices) => {
+            let mut bar = row().w_full().flex_wrap().gap(4.).px(6.);
+            for choice in choices {
+                let name = choice["name"].as_str()?;
+                let label = choice["display_name"].as_str().unwrap_or(name);
+                let path = path.to_owned();
+                let choice = choice.clone();
+                bar = bar.child(
+                    button(label, &format!("nb/kernel/{name}"))
+                        .disabled(e.busy(&path, "run") || e.busy(&path, "shutdown"))
+                        .on_press(move |s: &mut Workspace| {
+                            let Some(book) =
+                                s.editor.files.get_mut(&path).and_then(|b| b.book.as_mut())
+                            else {
+                                return;
+                            };
+                            book.catalog = Catalog::Closed;
+                            if book.doc["metadata"]["kernelspec"]["name"] != choice["name"] {
+                                request(
+                                    s,
+                                    json!({"op":"shutdown","path":path,"selectSpec":choice}),
+                                );
+                            }
+                        }),
+                );
+            }
+            Some(bar)
+        }
+    }
+}
+
+impl Buffer {
+    pub(super) fn select_kernel(&mut self, spec: &Value) -> Result<(), String> {
+        let book = self
+            .book
+            .as_mut()
+            .filter(|_| self.preview)
+            .ok_or("Reopen the notebook view to select its kernel")?;
+        let meta = book.doc["metadata"]
+            .as_object_mut()
+            .ok_or("Fix notebook metadata in Source to select a kernel")?;
+        let kernel = meta
+            .entry("kernelspec")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .ok_or("Fix notebook kernel metadata in Source")?;
+        for key in ["name", "display_name", "language"] {
+            kernel.insert(key.to_owned(), spec[key].clone());
+        }
+        if let Some(info) = meta.get_mut("language_info").and_then(Value::as_object_mut)
+            && spec["language"].as_str().is_some_and(|s| !s.is_empty())
+        {
+            info.insert("name".into(), spec["language"].clone());
+        }
+        self.sync();
+        Ok(())
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum CellEdit {

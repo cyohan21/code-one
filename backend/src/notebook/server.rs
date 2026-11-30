@@ -24,7 +24,7 @@ impl Server {
         command: &OsStr,
         cwd: &Path,
         filename: &str,
-        kernel: &str,
+        kernel: Option<&str>,
     ) -> io::Result<Self> {
         let port = TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port();
         let runtime = tempfile::tempdir()?;
@@ -78,6 +78,9 @@ impl Server {
             }
             std::thread::sleep(Duration::from_millis(80));
         }
+        let Some(kernel) = kernel else {
+            return Ok(server);
+        };
         let session = server.post(
             "api/sessions",
             json!({"path":filename,"name":filename,"type":"notebook","kernel":{"name":kernel}}),
@@ -87,6 +90,28 @@ impl Server {
             .ok_or_else(|| invalid("Jupyter did not return a kernel ID"))?;
         server.kernel = Uuid::parse_str(id).map_err(io::Error::other)?.to_string();
         Ok(server)
+    }
+
+    pub(super) fn specs(&self) -> io::Result<Vec<Value>> {
+        let reply: Value = self
+            .agent
+            .get(format!("http://127.0.0.1:{}/api/kernelspecs", self.port))
+            .header("Authorization", self.auth())
+            .call()
+            .map_err(io::Error::other)?
+            .body_mut()
+            .with_config()
+            .limit(2 << 20)
+            .read_json()
+            .map_err(io::Error::other)?;
+        let catalog = reply["kernelspecs"]
+            .as_object()
+            .ok_or_else(|| invalid("Jupyter returned an invalid kernel catalog"))?;
+        Ok(catalog.iter().filter_map(|(name, entry)| {
+            let spec = entry["spec"].as_object()?;
+            Some(json!({"name":name,"display_name":spec.get("display_name").and_then(Value::as_str).unwrap_or(name),
+                "language":spec.get("language").and_then(Value::as_str).unwrap_or("")}))
+        }).collect())
     }
 
     pub(super) fn auth(&self) -> String {

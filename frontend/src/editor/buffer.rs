@@ -20,6 +20,7 @@ pub(super) struct Buffer {
     pub(super) path: String,
 }
 pub(super) struct Book {
+    pub(super) catalog: super::notebook::Catalog,
     pub(super) selected: Option<usize>,
     pub(super) more: bool,
     pub(super) editing_markdown: Option<usize>,
@@ -59,6 +60,7 @@ impl Book {
             editing_markdown: None,
             selected: None,
             more: false,
+            catalog: Default::default(),
             images: Default::default(),
         })
     }

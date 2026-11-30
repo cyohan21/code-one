@@ -240,6 +240,21 @@ impl EditorApi {
                 };
                 Ok(json!({"state":state}))
             }
+            "kernels" => {
+                let slot = lock(&project.kernels)?
+                    .get(&(root, path.to_owned()))
+                    .cloned();
+                let current = match slot {
+                    Some(slot) => lock(&slot)?.clone(),
+                    None => None,
+                };
+                Ok(json!(Kernel::installed(
+                    workspace,
+                    root,
+                    path,
+                    current.as_ref()
+                )?))
+            }
             "notebook" => Ok(json!(Notebook::open(workspace, root, path)?)),
             "run" | "complete" | "interrupt" | "restart" | "lab" => {
                 let name = r["kernel"].as_str().unwrap_or("python3");
@@ -266,6 +281,11 @@ impl EditorApi {
                     }
                     guard.as_ref().unwrap().clone()
                 };
+                if matches!(op, "run" | "lab" | "complete") && kernel.name != name {
+                    return Err(bad(
+                        "The running kernel differs from the notebook. Shut it down before switching kernels.",
+                    ));
+                }
                 match op {
                     "interrupt" => {
                         kernel.interrupt()?;

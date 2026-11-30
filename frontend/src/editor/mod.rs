@@ -86,6 +86,14 @@ impl Editor {
             return;
         }
         if let Some(err) = response["error"].as_str() {
+            if op == "kernels"
+                && let Some(book) = response["path"]
+                    .as_str()
+                    .and_then(|p| self.files.get_mut(p))
+                    .and_then(|b| b.book.as_mut())
+            {
+                book.catalog = notebook::Catalog::Closed;
+            }
             self.status = err.into();
             if ticket.is_empty() {
                 self.pending.clear();
@@ -198,6 +206,14 @@ impl Editor {
                     self.folders.insert(string(value, "parent"), rows.clone());
                 }
             }
+            "kernels" => {
+                if let Some(book) = self.files.get_mut(path).and_then(|b| b.book.as_mut())
+                    && matches!(book.catalog, notebook::Catalog::Loading)
+                {
+                    book.catalog =
+                        notebook::Catalog::Ready(value.as_array().cloned().unwrap_or_default());
+                }
+            }
             "kernelStatus" => {
                 self.kernel_states
                     .insert(path.into(), string(value, "state"));
@@ -217,6 +233,14 @@ impl Editor {
                     );
                 }
                 self.lab = None;
+                if let Some(spec) = request.get("selectSpec")
+                    && let Some(buffer) = self.files.get_mut(path)
+                {
+                    self.status = buffer
+                        .select_kernel(spec)
+                        .map(|()| "Kernel selected".to_owned())
+                        .unwrap_or_else(|e| e);
+                }
             }
             "move" | "trash" => {
                 if let Some(target) = value["target"].as_str() {
@@ -344,6 +368,9 @@ fn save(s: &mut Workspace, path: &str) {
     s.editor.request_action(path, recovery::Action::Save);
 }
 fn kernel(s: &mut Workspace, path: &str, op: &str, cell: Option<usize>) {
+    if s.editor.busy(path, "shutdown") {
+        return;
+    }
     if let Some(buf) = s.editor.files.get(path) {
         if op == "lab" && buf.dirty {
             s.editor.status = "Save your notebook before opening it in JupyterLab.".into();
