@@ -683,7 +683,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                     s.editor.files.get_mut(&changed).unwrap().update_cell(i)
                 })
                 .on_key_preview(move |s: &mut Workspace, ev, tx| {
-                    super::notebook_completion::key(s, &completion_path, i, ev, tx)
+                    super::notebook::keyboard(s, &completion_path, i, ev, tx)
                 });
             if cell["cell_type"] == "code" {
                 let lang = cell["metadata"]["vscode"]["languageId"]

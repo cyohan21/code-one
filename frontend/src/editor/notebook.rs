@@ -314,3 +314,74 @@ pub(super) fn more_actions(e: &Editor, path: &str, b: &Buffer, state: &str) -> E
     }
     commands
 }
+
+/// Modified Enter runs code or renders Markdown, optionally moving to the next cell.
+pub(super) fn keyboard(
+    s: &mut Workspace,
+    path: &str,
+    i: usize,
+    ev: &rune::KeyEvent,
+    tx: &mut rune::Tx,
+) -> bool {
+    if ev.key != rune::Key::Enter || !(ev.mods.ctrl || ev.mods.cmd || ev.mods.shift || ev.mods.alt)
+    {
+        return super::notebook_completion::key(s, path, i, ev, tx);
+    }
+    let Some(b) = s.editor.files.get_mut(path) else {
+        return false;
+    };
+    let Some(book) = b.book.as_mut() else {
+        return false;
+    };
+    if book.cells.get(i).is_none_or(|f| f.is_composing()) {
+        return false;
+    }
+    book.completions = None;
+    let advance = (ev.mods.shift || ev.mods.alt).then_some(ev.mods.alt);
+    if book.doc["cells"][i]["cell_type"] == "code" {
+        if !s.editor.busy(path, "run") && !s.editor.busy(path, "shutdown") {
+            super::kernel_request(s, path, "run", Some(i), advance);
+        }
+    } else if let Some(insert) = advance {
+        advance_cell(b, i, insert, tx);
+    } else if book.editing_markdown == Some(i) {
+        book.editing_markdown = None;
+        tx.focus_when_shown(format!("markdown-cell/{i}"), false);
+    }
+    true
+}
+
+fn advance_cell(b: &mut Buffer, origin: usize, insert: bool, tx: &mut rune::Tx) {
+    let Some(book) = b.book.as_mut() else { return };
+    if book.selected != Some(origin) || origin >= book.cells.len() {
+        return;
+    }
+    let next = origin + 1;
+    if insert || next == book.cells.len() {
+        if !book.change(CellEdit::Add("code")) {
+            return;
+        }
+        b.sync();
+    } else {
+        book.selected = Some(next);
+        book.editing_markdown =
+            (book.doc["cells"][next]["cell_type"] == "markdown").then_some(next);
+    }
+    let key = format!("cell/{next}");
+    tx.focus_when_shown(&key, false);
+    tx.scroll_into_view(key);
+}
+
+impl Editor {
+    pub(super) fn advance_after_kernel(&mut self, tx: &mut rune::Tx) {
+        let Some((path, origin, insert)) = self.notebook_advance.take() else {
+            return;
+        };
+        if self.active.as_ref() == Some(&path)
+            && tx.focused() == Some(format!("cell/{origin}").as_str())
+            && let Some(b) = self.files.get_mut(&path).filter(|b| b.preview)
+        {
+            advance_cell(b, origin, insert, tx);
+        }
+    }
+}

@@ -53,6 +53,7 @@ pub struct Editor {
     selection_file: Option<String>,
     lab: Option<String>,
     kernel_states: HashMap<String, String>,
+    notebook_advance: Option<(String, usize, bool)>,
     export_menu: bool,
 }
 
@@ -278,6 +279,12 @@ impl Editor {
                     } else if let Err(e) = buf.apply_results(value) {
                         self.status = e;
                     } else {
+                        if let (Some(origin), Some(insert)) =
+                            (request["cell"].as_u64(), request["insertBelow"].as_bool())
+                        {
+                            self.notebook_advance =
+                                Some((path.to_owned(), origin as usize, insert));
+                        }
                         self.status = "Execution finished".into();
                     }
                 }
@@ -490,6 +497,15 @@ fn save(s: &mut Workspace, path: &str) {
     s.editor.request_action(path, recovery::Action::Save);
 }
 fn kernel(s: &mut Workspace, path: &str, op: &str, cell: Option<usize>) {
+    kernel_request(s, path, op, cell, None);
+}
+fn kernel_request(
+    s: &mut Workspace,
+    path: &str,
+    op: &str,
+    cell: Option<usize>,
+    insert_below: Option<bool>,
+) {
     if s.editor.busy(path, "shutdown") {
         return;
     }
@@ -508,6 +524,9 @@ fn kernel(s: &mut Workspace, path: &str, op: &str, cell: Option<usize>) {
             _ => (op, None),
         };
         let mut req = json!({"op":operation,"path":path,"kernel":name,"cell":cell});
+        if let Some(insert) = insert_below {
+            req["insertBelow"] = json!(insert);
+        }
         if let Some(range) = range {
             req["cell"] = json!({"range":range,"index":cell});
         }

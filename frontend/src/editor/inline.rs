@@ -92,6 +92,7 @@ impl Editor {
         out
     }
     pub fn tick(&mut self, tx: &mut Tx) -> Option<Value> {
+        self.advance_after_kernel(tx);
         self.close_poll(tx);
         if let Some(rx) = &self.copy_result
             && let Ok(result) = rx.try_recv()
