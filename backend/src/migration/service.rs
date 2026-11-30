@@ -1,6 +1,7 @@
 use super::*;
 use crate::projects;
 use serde_json::json;
+use std::collections::HashSet;
 
 pub(super) fn copy(c: &mut Copy<'_>) -> Result<()> {
     c.report.database = "OpenCode service (session_v2)".into();
@@ -64,6 +65,7 @@ pub(super) fn copy(c: &mut Copy<'_>) -> Result<()> {
     } else {
         "time_created"
     };
+    let mut previous_sessions = HashSet::new();
     let mut qs=c.src.prepare(&format!("SELECT id,project_id,COALESCE(title,''),time_archived IS NOT NULL,{timestamp} FROM session_v2 ORDER BY time_created,id")).map_err(e)?;
     for r in qs
         .query_map([], |r| {
@@ -79,7 +81,11 @@ pub(super) fn copy(c: &mut Copy<'_>) -> Result<()> {
     {
         let (id, p, title, archived, updated_ms) = r.map_err(e)?;
         let local = c.id("session", &id);
-        if c.add("session", &id, &json!([p, title, archived]))? && c.apply {
+        let new = c.add("session", &id, &json!([p, title, archived]))?;
+        if !new {
+            previous_sessions.insert(id.clone());
+        }
+        if new && c.apply {
             c.dst
                 .execute(
                     "INSERT INTO task(id,title,archived)VALUES(?1,?2,?3)",
@@ -107,7 +113,7 @@ pub(super) fn copy(c: &mut Copy<'_>) -> Result<()> {
             c.dst.execute("UPDATE task SET updated_ms=?2 WHERE id=?1 AND (updated_ms IS NULL OR updated_ms<?2)", params![local, at]).map_err(e)?;
         }
     }
-    messages(c)?;
+    messages(c, &previous_sessions)?;
     if has(c.src, "automation")? {
         let has_count=c.src.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('automation') WHERE name='run_count')",[],|r|r.get::<_,bool>(0)).map_err(e)?;
         let mut qa=c.src.prepare("SELECT id,project_id,session_id,directory,name,trigger,tz,action,status,next_due_at,last_run_at,last_outcome,last_output FROM automation ORDER BY time_created,id").map_err(e)?;
@@ -160,7 +166,7 @@ fn project_exists(db: &Connection, id: &str) -> Result<bool> {
     )
     .map_err(e)
 }
-fn messages(c: &mut Copy<'_>) -> Result<()> {
+fn messages(c: &mut Copy<'_>, previous_sessions: &HashSet<String>) -> Result<()> {
     let mut msgs=c.src.prepare("SELECT id,session_id,type,data,seq,time_created FROM session_message ORDER BY session_id,seq,time_created,id").map_err(e)?;
     let has_parts = has(c.src, "session_part")?;
     let mut parts = if has_parts {
@@ -182,6 +188,7 @@ fn messages(c: &mut Copy<'_>) -> Result<()> {
             deleted.insert(item.map_err(e)?);
         }
     }
+    let has_targets = has(c.dst, "legacy_message_target")?;
     let mut boundary: Option<(String, Option<Position>)> = None;
     for item in msgs
         .query_map([], |r| {
@@ -262,37 +269,42 @@ fn messages(c: &mut Copy<'_>) -> Result<()> {
         } else {
             &[]
         };
-        let photos = super::pictures::collect(c, &key, files);
-        let prior = !photos.is_empty() && payload_exists(c, &key)?;
-        let linked = prior && has(c.dst,"legacy_message_target")? && c.dst.query_row(
-            "SELECT EXISTS(SELECT 1 FROM legacy_message_target WHERE source=? AND original=?)",
-            params![c.source,key], |r| r.get::<_,bool>(0)).map_err(e)?;
-        let mut archive_only = false;
-        if prior && !linked {
-            // Older imports recorded the source ID but not which local message it became.
-            // Matching role/body cannot distinguish repeated prompts or native edits.
-            c.skip("unlinked-historical-image-turn");
-            archive_only = true;
-        } else if !photos.is_empty() && !prior {
-            if boundary.as_ref().is_none_or(|(s, _)| s != &sid) {
-                boundary = Some((sid.clone(), last_imported_position(c, &sid)?));
-            }
-            if boundary
-                .as_ref()
-                .and_then(|(_, p)| p.as_ref())
-                .is_some_and(|p| p > &(seq, time, id.clone()))
-            {
-                c.skip("historical-image-turn-before-imported-history");
-                archive_only = true;
-            }
-        }
-        c.archive(
+        let receipt = c.archive_record(
             "message-payload",
             &key,
             json!({"session":sid,"role":role,"data":raw,"parts":archives}),
         )?;
-        if archive_only {
+        let prior = receipt != Receipt::New;
+        let linked=prior && !files.is_empty() && has_targets && c.dst.query_row(
+            "SELECT EXISTS(SELECT 1 FROM legacy_message_target WHERE source=? AND original=?)",
+            params![c.source,key], |r|r.get::<_,bool>(0)).map_err(e)?;
+        if linked && receipt == Receipt::Unchanged {
+            // The archived file list and original parts are byte-identical to the first import.
+            // The stored row identity also survives native edits. No raster decode is needed.
+            inc(&mut c.report.existing, "transcript-message");
             continue;
+        }
+        let photos = super::pictures::collect(c, &key, files);
+        if !photos.is_empty() {
+            if prior && !linked {
+                // Older imports recorded the source ID but not which local message it became.
+                // Matching role/body cannot distinguish repeated prompts or native edits.
+                c.skip("unlinked-historical-image-turn");
+                continue;
+            }
+            if !prior && previous_sessions.contains(&sid) {
+                if boundary.as_ref().is_none_or(|(s, _)| s != &sid) {
+                    boundary = Some((sid.clone(), last_imported_position(c, &sid)?));
+                }
+                if boundary
+                    .as_ref()
+                    .and_then(|(_, p)| p.as_ref())
+                    .is_some_and(|p| p > &(seq, time, id.clone()))
+                {
+                    c.skip("historical-image-turn-before-imported-history");
+                    continue;
+                }
+            }
         }
         let ids = photos.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
         let body = code_one_protocol::images::wire(&body, &ids);

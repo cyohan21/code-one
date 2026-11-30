@@ -30,7 +30,10 @@ pub(super) fn collect(c: &mut Copy<'_>, key: &str, files: &[Value]) -> Vec<Photo
     let mut photos = Vec::new();
     for (n, file) in files.iter().enumerate() {
         if photos.len() == MAX_IMAGES {
-            c.skip("user-files-beyond-image-limit");
+            *c.report
+                .skipped
+                .entry("user-files-beyond-image-limit".into())
+                .or_default() += files.len() - n;
             break;
         }
         match parse(c.source, key, n, file) {
@@ -125,4 +128,30 @@ fn parse(
         mime,
         bytes,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn decodes_each_accepted_raster_and_preserves_original_bytes() {
+        for (mime, format) in [
+            ("image/png", ImageFormat::Png),
+            ("image/jpeg", ImageFormat::Jpeg),
+            ("image/gif", ImageFormat::Gif),
+            ("image/webp", ImageFormat::WebP),
+        ] {
+            let mut file = Cursor::new(Vec::new());
+            image::DynamicImage::new_rgb8(3, 2)
+                .write_to(&mut file, format)
+                .unwrap();
+            let expected = file.into_inner();
+            let data = STANDARD_NO_PAD.encode(&expected);
+            let saved = parse("fixture", "message", 0, &json!({"mime":mime,"data":data})).unwrap();
+            assert_eq!(saved.bytes, expected);
+            assert_eq!(saved.mime, mime);
+        }
+    }
 }

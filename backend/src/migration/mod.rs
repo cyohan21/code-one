@@ -78,12 +78,22 @@ fn has(db: &Connection, table: &str) -> Result<bool> {
     )
     .map_err(e)
 }
+#[derive(PartialEq, Eq)]
+enum Receipt {
+    New,
+    Unchanged,
+    Changed,
+}
+
 impl Copy<'_> {
     fn id(&self, kind: &str, id: &str) -> String {
         let bytes = serde_json::to_vec(&(self.source, kind, id)).expect("strings serialize");
         format!("legacy-{:x}", Sha256::digest(bytes))
     }
     fn add(&mut self, kind: &str, id: &str, payload: &Value) -> Result<bool> {
+        Ok(self.record(kind, id, payload)? == Receipt::New)
+    }
+    fn record(&mut self, kind: &str, id: &str, payload: &Value) -> Result<Receipt> {
         let data = serde_json::to_vec(payload).map_err(e)?;
         let fp = format!("{:x}", Sha256::digest(data));
         let old: Option<String> = if self.has_receipts {
@@ -92,21 +102,26 @@ impl Copy<'_> {
             None
         };
         if let Some(old) = old {
-            if old == fp {
-                inc(&mut self.report.existing, kind)
+            return if old == fp {
+                inc(&mut self.report.existing, kind);
+                Ok(Receipt::Unchanged)
             } else {
-                inc(&mut self.report.changed_kept, kind)
-            }
-            return Ok(false);
+                inc(&mut self.report.changed_kept, kind);
+                Ok(Receipt::Changed)
+            };
         }
         inc(&mut self.report.added, kind);
         if self.apply {
             self.dst.execute("INSERT INTO legacy_import(source,kind,original,local_id,fingerprint)VALUES(?1,?2,?3,?4,?5)",params![self.source,kind,id,self.id(kind,id),fp]).map_err(e)?;
         }
-        Ok(true)
+        Ok(Receipt::New)
     }
     fn archive(&mut self, kind: &str, id: &str, payload: Value) -> Result<()> {
-        if self.add(kind, id, &payload)? && self.apply {
+        self.archive_record(kind, id, payload).map(|_| ())
+    }
+    fn archive_record(&mut self, kind: &str, id: &str, payload: Value) -> Result<Receipt> {
+        let receipt = self.record(kind, id, &payload)?;
+        if receipt == Receipt::New && self.apply {
             self.dst
                 .execute(
                     "INSERT INTO legacy_archive(source,kind,original,payload)VALUES(?1,?2,?3,?4)",
@@ -114,7 +129,7 @@ impl Copy<'_> {
                 )
                 .map_err(e)?;
         }
-        Ok(())
+        Ok(receipt)
     }
     fn note(&mut self, text: &str) {
         self.report.notes.push(text.to_owned());
