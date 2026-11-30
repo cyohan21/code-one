@@ -43,7 +43,7 @@ pub struct Workspace {
     tasks: Vec<Task>,
     new_drafts: new_drafts::NewDrafts,
     inbox_offset: usize,
-    session_menu: Option<(String, rune::PointerPress)>,
+    session_menu: Option<(String, Option<rune::PointerPress>)>,
     rename_session: Option<String>,
     session_name: TextEdit,
     settings_filter: TextEdit,

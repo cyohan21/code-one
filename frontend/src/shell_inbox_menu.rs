@@ -1,7 +1,7 @@
 use crate::{Workspace, appearance::kit};
 use code_one_protocol::tasks::{Command, InboxEdit};
 use rune::{El, TextEdit, Tx, col, el, row, text_input, tok};
-use rune_kit::{Dialog, MenuItem, context_menu};
+use rune_kit::{Dialog, Menu, MenuItem, context_menu};
 
 pub(super) fn layer(s: &Workspace, root: El) -> El {
     let mut overlays = Vec::new();
@@ -17,62 +17,77 @@ pub(super) fn layer(s: &Workspace, root: El) -> El {
         let archive = id.clone();
         let pinned = task.pinned;
         let unread = task.unread;
-        context_menu("session-menu", el(), Some(*point))
-            .item(
-                MenuItem::new(if pinned { "Unpin" } else { "Pin" }).on_select(
-                    move |s: &mut Workspace| {
-                        edit(s, &pin, InboxEdit::Pin(!pinned));
-                    },
-                ),
-            )
-            .item(
-                MenuItem::new("Rename…").on_select_tx(move |s: &mut Workspace, tx: &mut Tx| {
-                    s.session_menu = None;
-                    s.rename_session = Some(target.id.clone());
-                    s.session_name = TextEdit::new(&target.title);
-                    s.session_name.set_selection(0, target.title.len());
-                    tx.focus_when_shown("rename-field", true);
-                    tx.select_all_text("rename-field");
-                }),
-            )
-            .item(
-                MenuItem::new(if unread {
-                    "Mark as read"
-                } else {
-                    "Mark as unread"
-                })
-                .on_select(move |s: &mut Workspace| {
-                    edit(s, &read, InboxEdit::Unread(!unread));
-                }),
-            )
-            .item(MenuItem::new("Copy session ID").on_select_tx(
+        let menu = if let Some(point) = point {
+            context_menu("session-menu", el(), Some(*point))
+        } else {
+            Menu::new("session-menu").open(true)
+        };
+        let menu = if let Some(project) = &task.project {
+            let project = project.clone();
+            menu.item(MenuItem::new("Copy project ID").on_select_tx(
                 move |s: &mut Workspace, tx: &mut Tx| {
-                    tx.copy(&copy);
+                    tx.copy(&project);
                     s.session_menu = None;
                 },
             ))
-            .item(MenuItem::new("Copy title").on_select_tx(
-                move |s: &mut Workspace, tx: &mut Tx| {
-                    if let Some(task) = s.tasks.iter().find(|task| task.id == copy_title) {
-                        tx.copy(&task.title);
-                    }
-                    s.session_menu = None;
+        } else {
+            menu
+        };
+        menu.item(
+            MenuItem::new(if pinned { "Unpin" } else { "Pin" }).on_select(
+                move |s: &mut Workspace| {
+                    edit(s, &pin, InboxEdit::Pin(!pinned));
                 },
-            ))
-            .item(MenuItem::new("Export…").disabled(s.exporting).on_select_tx(
-                move |s: &mut Workspace, tx: &mut Tx| {
-                    s.session_menu = None;
-                    crate::session_export::start(s, tx, export.clone());
-                },
-            ))
-            .item(
-                MenuItem::new("Archive").on_select(move |s: &mut Workspace| {
-                    s.session_menu = None;
-                    s.archive(archive.clone());
-                }),
-            )
-            .on_close(|s: &mut Workspace| s.session_menu = None)
-            .build(kit(), &mut overlays);
+            ),
+        )
+        .item(
+            MenuItem::new("Rename…").on_select_tx(move |s: &mut Workspace, tx: &mut Tx| {
+                s.session_menu = None;
+                s.rename_session = Some(target.id.clone());
+                s.session_name = TextEdit::new(&target.title);
+                s.session_name.set_selection(0, target.title.len());
+                tx.focus_when_shown("rename-field", true);
+                tx.select_all_text("rename-field");
+            }),
+        )
+        .item(
+            MenuItem::new(if unread {
+                "Mark as read"
+            } else {
+                "Mark as unread"
+            })
+            .on_select(move |s: &mut Workspace| {
+                edit(s, &read, InboxEdit::Unread(!unread));
+            }),
+        )
+        .item(MenuItem::new("Copy session ID").on_select_tx(
+            move |s: &mut Workspace, tx: &mut Tx| {
+                tx.copy(&copy);
+                s.session_menu = None;
+            },
+        ))
+        .item(
+            MenuItem::new("Copy title").on_select_tx(move |s: &mut Workspace, tx: &mut Tx| {
+                if let Some(task) = s.tasks.iter().find(|task| task.id == copy_title) {
+                    tx.copy(&task.title);
+                }
+                s.session_menu = None;
+            }),
+        )
+        .item(MenuItem::new("Export…").disabled(s.exporting).on_select_tx(
+            move |s: &mut Workspace, tx: &mut Tx| {
+                s.session_menu = None;
+                crate::session_export::start(s, tx, export.clone());
+            },
+        ))
+        .item(
+            MenuItem::new("Archive").on_select(move |s: &mut Workspace| {
+                s.session_menu = None;
+                s.archive(archive.clone());
+            }),
+        )
+        .on_close(|s: &mut Workspace| s.session_menu = None)
+        .build(kit(), &mut overlays);
     }
     if s.rename_session.is_some() {
         let field = text_input(&s.session_name, tok::type_::BODY)
