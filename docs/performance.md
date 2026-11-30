@@ -27,3 +27,9 @@ On November 30, 2026, the Apple silicon Mac ran 31 alternating pairs of native r
 The warm input p95 improved by 14.3%. The proposed 20% gate remains open. Two earlier benchmark attempts stopped when a launch did not produce a complete trace within the harness deadline. Neither contributed samples to this pair. The benchmark frontend now emits partial traces for diagnosis.
 
 A separate debug-backend fixture loaded 4,800 sessions and 10,001 messages in one conversation. Opening the latest 60 messages took 1.15 ms at p95 for 30 warm authenticated loopback requests. The test paged backward and forward and matched the records exactly. This measures backend response time. UI frame timing is a separate measurement.
+
+## Editing and browser delivery
+
+A release frontend with Rune's input-replay tooling opened a 1,048,576-byte Rust file with 28,340 lines, moved to the end, typed nine bytes, and saved. Independent disk reads confirmed all 1,048,585 bytes. The colored text remained visible at the bottom. The 306 post-first frames took 2.06 ms median, 4.12 ms p95 and 8.54 ms p99 of frame CPU. The slowest was 12.91 ms. Physical keystroke-to-display latency and the comparative 20% edit gate still require a paired presentation measurement.
+
+A release browser build produced a 10,861,094-byte WASM module, 4,303,096 bytes with gzip. The loopback service can deliver the compressed asset. The earlier 117,687,934-byte reference measurement was a development build.
