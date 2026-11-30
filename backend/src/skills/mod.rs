@@ -1,0 +1,208 @@
+//! Explicit skill references and project defaults share the same durable registry.
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashSet,
+    io,
+    path::{Path, PathBuf},
+};
+use thiserror::Error;
+
+mod files;
+
+#[derive(Debug, Error)]
+pub enum Error {
+    #[error("{0}")]
+    Invalid(String),
+    #[error("Unknown skill: {0}")]
+    Missing(String),
+    #[error("Skill name or file is already registered with another binding")]
+    Conflict,
+    #[error(transparent)]
+    File(#[from] io::Error),
+    #[error(transparent)]
+    Database(#[from] rusqlite::Error),
+}
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Skill {
+    pub name: String,
+    pub path: PathBuf,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ResolvedSkill {
+    pub name: String,
+    pub path: PathBuf,
+    pub markdown: String,
+}
+
+pub fn init(db: &Connection) -> Result<()> {
+    db.execute_batch(
+        "
+        CREATE TABLE IF NOT EXISTS skills (
+            name TEXT PRIMARY KEY NOT NULL, path TEXT NOT NULL UNIQUE
+        );
+        CREATE TABLE IF NOT EXISTS project_skills (
+            project TEXT NOT NULL, name TEXT NOT NULL REFERENCES skills(name),
+            position INTEGER NOT NULL, PRIMARY KEY(project, name)
+        );",
+    )?;
+    Ok(())
+}
+
+fn valid_name(name: &str) -> Result<()> {
+    if name.is_empty()
+        || name.len() > 100
+        || !name.starts_with(char::is_alphanumeric)
+        || !name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err(Error::Invalid("A skill name must start with a letter or digit and use letters, digits, dots, underscores or hyphens".into()));
+    }
+    Ok(())
+}
+
+fn lookup(db: &Connection, name: &str) -> Result<Skill> {
+    db.query_row("SELECT path FROM skills WHERE name=?1", [name], |row| {
+        Ok(Skill {
+            name: name.to_owned(),
+            path: PathBuf::from(row.get::<_, String>(0)?),
+        })
+    })
+    .optional()?
+    .ok_or_else(|| Error::Missing(name.to_owned()))
+}
+
+fn bind(db: &Connection, name: &str, path: &Path) -> Result<Skill> {
+    let value = path
+        .to_str()
+        .ok_or_else(|| Error::Invalid("Skill file path must be UTF-8".into()))?;
+    db.execute(
+        "INSERT INTO skills(name,path) VALUES(?1,?2) ON CONFLICT DO NOTHING",
+        params![name, value],
+    )?;
+    match lookup(db, name) {
+        Ok(s) if s.path == path => Ok(s),
+        Ok(_) | Err(Error::Missing(_)) => Err(Error::Conflict),
+        Err(e) => Err(e),
+    }
+}
+
+/// Register the exact selected SKILL.md. After registration, symlink replacements are rejected.
+pub fn register(db: &mut Connection, name: &str, path: &Path) -> Result<Skill> {
+    valid_name(name)?;
+    if !path.is_absolute() || path.file_name() != Some("SKILL.md".as_ref()) {
+        return Err(Error::Invalid(
+            "Select an absolute path ending in SKILL.md".into(),
+        ));
+    }
+    let parent = path.parent().unwrap().canonicalize()?;
+    let path = parent.join("SKILL.md");
+    files::read(&path)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let skill = bind(&tx, name, &path)?;
+    tx.commit()?;
+    Ok(skill)
+}
+
+pub fn list(db: &Connection) -> Result<Vec<Skill>> {
+    let mut q = db.prepare("SELECT name,path FROM skills ORDER BY name")?;
+    let rows = q.query_map([], |r| {
+        Ok(Skill {
+            name: r.get(0)?,
+            path: PathBuf::from(r.get::<_, String>(1)?),
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn project_skills(db: &Connection, project: &str) -> Result<Vec<String>> {
+    let mut q = db.prepare("SELECT name FROM project_skills WHERE project=?1 ORDER BY position")?;
+    Ok(q.query_map([project], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn set_project_skills(db: &mut Connection, project: &str, names: &[String]) -> Result<()> {
+    if project.trim().is_empty() {
+        return Err(Error::Invalid("Select a project".into()));
+    }
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute("DELETE FROM project_skills WHERE project=?1", [project])?;
+    for (pos, name) in names.iter().enumerate() {
+        lookup(&tx, name)?;
+        tx.execute("INSERT INTO project_skills(project,name,position) VALUES(?1,?2,?3) ON CONFLICT(project,name) DO NOTHING", params![project,name,pos])?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Loads project defaults followed by explicit references, once each. A missing or unreadable
+/// explicitly named skill is an error so a caller can retain the draft and explain the failure.
+pub fn resolve(db: &Connection, project: Option<&str>, text: &str) -> Result<Vec<ResolvedSkill>> {
+    let mut names = match project {
+        Some(p) => project_skills(db, p)?,
+        None => Vec::new(),
+    };
+    for (start, _) in text.match_indices("${") {
+        if text[..start]
+            .chars()
+            .rev()
+            .take_while(|c| *c == '\\')
+            .count()
+            % 2
+            == 1
+        {
+            continue;
+        }
+        let Some((name, _)) = text[start + 2..].split_once('}') else {
+            continue;
+        };
+        if valid_name(name).is_ok() {
+            names.push(name.to_owned());
+        }
+    }
+    let mut used = HashSet::new();
+    let mut bytes = 0usize;
+    let mut out = Vec::new();
+    for name in names {
+        if !used.insert(name.clone()) {
+            continue;
+        }
+        let skill = lookup(db, &name)?;
+        let markdown = files::read(&skill.path)?;
+        bytes += markdown.len();
+        if bytes > 512 * 1024 {
+            return Err(Error::Invalid("Attached skills exceed 512 KiB".into()));
+        }
+        out.push(ResolvedSkill {
+            name,
+            path: skill.path,
+            markdown,
+        });
+    }
+    Ok(out)
+}
+
+/// The host supplies a trusted existing skills directory. The agent supplies only a name and
+/// Markdown. Repeating an identical save succeeds. Existing different content is never replaced.
+pub fn save_requested(
+    db: &mut Connection,
+    skills_root: &Path,
+    name: &str,
+    markdown: &str,
+) -> Result<Skill> {
+    valid_name(name)?;
+    files::check(markdown)?;
+    if !skills_root.is_absolute() {
+        return Err(Error::Invalid("Select an absolute skills directory".into()));
+    }
+    let root = skills_root.canonicalize()?;
+    let path = root.join(name).join("SKILL.md");
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let skill = bind(&tx, name, &path)?;
+    files::save(&root, name, markdown)?;
+    tx.commit()?;
+    Ok(skill)
+}
