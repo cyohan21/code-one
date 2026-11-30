@@ -638,10 +638,6 @@ fn setup(s: &mut Workspace, wake: Waker) {
 }
 
 fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
-    // The customized Rune app uses CoreText's unsmoothed outlines on macOS, including its browsers.
-    if rune::FontSmoothing::default() == rune::FontSmoothing::On {
-        tx.set_font_smoothing(rune::FontSmoothing::Off);
-    }
     s.now = now;
     let mut changed = false;
     while let Some(event) = s.inbox.as_ref().and_then(|rx| rx.try_recv().ok()) {
@@ -736,6 +732,15 @@ pub fn app() -> AppSpec<Workspace> {
     }
 }
 
+pub fn rune_app() -> rune::App<Workspace> {
+    let smoothing = match rune::FontSmoothing::default() {
+        // Match the reference's CoreText weight from the first frame on a Mac or its browser.
+        rune::FontSmoothing::On => rune::FontSmoothing::Off,
+        mode => mode,
+    };
+    rune::App::new(app()).font_smoothing(smoothing)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_desktop() {
     fn defer(s: &mut Workspace, quit: bool) -> bool {
@@ -764,7 +769,7 @@ pub fn run_desktop() {
     if std::env::args_os().len() == 1 {
         native::prefetch();
     }
-    rune::App::new(app())
+    rune_app()
         .titlebar(rune::Titlebar::new(44.))
         .chrome(rune::Chrome {
             full_size_content: true,

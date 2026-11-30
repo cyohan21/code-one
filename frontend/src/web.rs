@@ -46,7 +46,7 @@ pub async fn connect() -> Result<(), String> {
 
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
-    rune::run(super::app());
+    super::rune_app().run();
 }
 
 pub async fn command(
