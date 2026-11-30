@@ -113,6 +113,10 @@ def main():
                                              ("editor", "switch-task-layout", "layout")]:
                 a = render(reference, ["--code-one-preview"], env, args.output / "reference", screen, "dark", old_key)
                 b = render(rebuild, [], env, args.output / "rebuild", screen, "dark", new_key)
+                if screen == "settings":
+                    compare(a, b, [("settings-back", "back"), ("settings-search", "settings-search-row"),
+                                   ("settings-search-input", "settings-search"), ("settings-nav-general", "Preferences")])
+                    print("Settings back, search field and selected Preferences entry matched.", flush=True)
                 if screen == "editor":
                     compare(a, b, EDITOR)
                     print("Editor panels, divider, folder picker and agent composer matched.", flush=True)

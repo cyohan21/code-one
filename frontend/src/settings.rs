@@ -80,8 +80,12 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
 
     let current = PAGES.iter().find(|(_, p, _)| *p == page).unwrap().0;
     let back = nav_button("Back to app", "back", &glyph::ARROW_LEFT, false)
+        .self_start()
+        .pr(6.)
         .on_press(|s: &mut Workspace| s.settings = None);
     let search = row()
+        .key("settings-search-row")
+        .on_press_tx(|_: &mut Workspace, tx| tx.focus("settings-search", false))
         .w_full()
         .h(28.)
         .center_y()
@@ -89,7 +93,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .px(8.)
         .child(icon(&glyph::MAGNIFYING_GLASS, 14.).color(kit().c.icon_faint))
         .child(
-            text_input(&s.settings_filter, tok::type_::BODY)
+            text_input(&s.settings_filter, TextStyle::new(13., 440.).lh(16.))
                 .key("settings-search")
                 .label("Search settings")
                 .placeholder("Search", kit().c.text_faint)
@@ -143,9 +147,9 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .color(p.text_secondary),
         );
     }
-    let nav = |list, search| {
+    let nav = |list: El, search| {
         col()
-            .w(216.)
+            .w(232.)
             .gap(16.)
             .pt(50.)
             .pl(24.)
@@ -153,7 +157,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .child(back)
             .child(el().h(12.))
             .child(search)
-            .child(list)
+            .child(list.pr(16.))
             .scroll(ScrollSpec::default())
     };
     let mut overlays = Vec::new();
@@ -278,7 +282,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .w_full()
             .h_full()
             .px(16.)
-            .gap(36.)
+            .gap(20.)
             .justify_center()
             .child(nav(list, search))
             .child(
