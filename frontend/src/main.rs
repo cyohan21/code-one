@@ -5,10 +5,11 @@ fn trace_launch(start: rune::time::Instant) {
     };
     std::thread::spawn(move || {
         // Only the benchmark process requests tracing. The interactive app never polls marks.
-        for _ in 0..400 {
+        for attempt in 0..400 {
             let marks = rune::marks::marks();
-            if marks.iter().any(|(name, _)| *name == "input.ready")
-                && marks.iter().any(|(name, _)| *name == "workspace.connected")
+            if (marks.iter().any(|(name, _)| *name == "input.ready")
+                && marks.iter().any(|(name, _)| *name == "workspace.connected"))
+                || attempt == 399
             {
                 let times = marks
                     .into_iter()
