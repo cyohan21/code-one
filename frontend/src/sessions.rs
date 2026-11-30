@@ -43,7 +43,7 @@ impl Workspace {
         self.finish_navigation();
     }
     pub(super) fn finish_navigation(&mut self) {
-        if self.busy {
+        if self.busy || crate::pictures::uploading(self) {
             return;
         }
         if let Some(id) = self.pending_archive.as_ref() {

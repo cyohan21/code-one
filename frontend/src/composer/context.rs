@@ -30,7 +30,8 @@ enum Picked {
 }
 impl PickedText {
     pub(crate) fn apply(self, s: &mut Workspace) {
-        if self.destination != Destination::current(s) || s.navigation.is_some() {
+        s.pictures.reading = s.pictures.reading.saturating_sub(1);
+        if self.destination != Destination::current(s) {
             return;
         }
         match self.content {
@@ -90,17 +91,13 @@ pub(super) fn pick(s: &mut Workspace, tx: &mut Tx) {
                     return;
                 }
             };
-            let (Some(sender), Some(wake)) = (s.sender.clone(), s.wake.clone()) else {
+            if destination != Destination::current(s) {
+                return;
+            }
+            let Some(finish) = callback(s, destination) else {
                 return;
             };
             tx.focus("composer", false);
-            let finish = move |content| {
-                let _ = sender.send(Event::FileContext(PickedText {
-                    destination,
-                    content,
-                }));
-                wake();
-            };
             #[cfg(not(target_arch = "wasm32"))]
             std::thread::spawn(move || finish(read(&file)));
             #[cfg(target_arch = "wasm32")]
@@ -178,4 +175,75 @@ fn from_bytes(name: &str, bytes: Vec<u8>) -> Result<Picked, String> {
     let text = std::str::from_utf8(&bytes)
         .map_err(|_| "Choose a UTF-8 text, PNG, JPEG, GIF or WebP file.")?;
     block(name, text).map(Picked::Text)
+}
+
+fn callback(
+    s: &mut Workspace,
+    destination: Destination,
+) -> Option<impl FnOnce(Result<Picked, String>) + Send + 'static> {
+    let sender = s.sender.clone()?;
+    let wake = s.wake.clone()?;
+    s.pictures.reading += 1;
+    Some(move |content| {
+        let _ = sender.send(Event::FileContext(PickedText {
+            destination,
+            content,
+        }));
+        wake();
+    })
+}
+pub(crate) fn paste_files(s: &mut Workspace, c: &rune::ClipboardContent) -> bool {
+    if c.files().len().max(c.web_files().len()) > code_one_protocol::images::MAX_IMAGES {
+        s.status = "Paste up to eight files at a time.".into();
+        return true;
+    }
+    let mut handled = false;
+    #[cfg(not(target_arch = "wasm32"))]
+    for file in c.files().iter().filter(|p| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| limit(n) > MAX_DRAFT)
+    }) {
+        use std::io::Read;
+        let destination = Destination::current(s);
+        let Some(finish) = callback(s, destination) else {
+            break;
+        };
+        let path = file.clone();
+        std::thread::spawn(move || {
+            finish((|| {
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .ok_or("Invalid file name")?;
+                if !path.is_file() {
+                    return Err("Choose a regular image file.".into());
+                }
+                let mut bytes = Vec::new();
+                std::fs::File::open(&path)
+                    .and_then(|f| f.take(limit(name) as u64 + 1).read_to_end(&mut bytes))
+                    .map_err(|e| e.to_string())?;
+                from_bytes(name, bytes)
+            })())
+        });
+        handled = true;
+    }
+    #[cfg(target_arch = "wasm32")]
+    for file in c.web_files().iter().filter(|f| limit(f.name()) > MAX_DRAFT) {
+        let destination = Destination::current(s);
+        let Some(finish) = callback(s, destination) else {
+            break;
+        };
+        let file = file.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let out = file
+                .read(code_one_protocol::images::MAX_IMAGE)
+                .await
+                .ok_or_else(|| "Could not read the pasted image (4 MiB limit).".to_string())
+                .and_then(|b| from_bytes(file.name(), b));
+            finish(out);
+        });
+        handled = true;
+    }
+    handled
 }

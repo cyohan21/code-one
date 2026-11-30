@@ -13,6 +13,7 @@ use std::{
 #[derive(Default)]
 pub(super) struct Pictures {
     pub draft: Vec<String>,
+    pub reading: usize,
     pending: HashSet<String>,
     uploading: HashSet<(String, String)>,
     loaded: HashMap<String, Result<(Image, String), String>>,
@@ -56,11 +57,19 @@ pub(super) fn upload(s: &mut Workspace, name: &str, bytes: &[u8]) {
     s.send_command(Command::PutPicture { task, picture }, false);
 }
 pub(super) fn paste(s: &mut Workspace, c: &rune::ClipboardContent, _: &mut Tx) -> bool {
-    let Some(img) = c.image() else { return false };
+    if crate::composer::paste_files(s, c) {
+        return true;
+    }
+    let Some(img) = c.image() else {
+        return false;
+    };
     upload(s, "Pasted image.png", img.png());
     true
 }
 pub(super) fn uploading(s: &mut Workspace) -> bool {
+    if s.pictures.reading > 0 {
+        return true;
+    }
     if s.pictures.uploading.is_empty() {
         return false;
     }
@@ -73,7 +82,7 @@ pub(super) fn receive(s: &mut Workspace, cmd: &Command, r: Result<Reply, String>
             s.pictures
                 .uploading
                 .remove(&(task.clone(), picture.id.clone()));
-            if &s.compose_id() != task || s.navigation.is_some() {
+            if &s.compose_id() != task {
                 return;
             }
             match r {
