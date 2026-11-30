@@ -313,9 +313,12 @@ fn images_are_preserved_across_recalled_prompts_then_deleted_with_the_final_refe
     let owner = create(&store);
     let other = create(&store);
     let id = Uuid::new_v4().to_string();
-    let pic=Picture{id:id.clone(),name:"fixture.png".into(),mime:String::new(),data:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+i1ioAAAAASUVORK5CYII=".into()};
+    let pic=Picture{id:id.clone(),name:"fixture.png".into(),mime:String::new(),data:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPo7+8HAANeAa7uNixnAAAAAElFTkSuQmCC".into()};
+    let mut truncated = pic.clone();
+    truncated.data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1Pe".into();
+    assert!(code_one_backend::images::put(&store.0, &owner, &truncated).is_err());
+    code_one_backend::images::put(&store.0, &owner, &pic).unwrap();
     let db = store.0.lock().unwrap();
-    code_one_backend::images::put(&db, &owner, &pic).unwrap();
     let typed = wire("Review", std::slice::from_ref(&id));
     db.execute(
         "UPDATE task SET draft=?2 WHERE id=?1",
@@ -579,7 +582,7 @@ fn imported_sessions_can_attach_and_reopen_new_images() {
     let upload = || {
         Command::PutPicture { task: task.clone(), picture: Picture {
         id: id.clone(), name: "pixel.png".into(), mime: String::new(),
-        data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aFe4AAAAASUVORK5CYII=".into(),
+        data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPo7+8HAANeAa7uNixnAAAAAElFTkSuQmCC".into(),
     }}
     };
     assert!(store.run_from(upload(), false).is_err());

@@ -16,7 +16,52 @@ pub fn init(db: &Connection) -> rusqlite::Result<()> {
         AND NOT EXISTS(SELECT 1 FROM message WHERE role='user' AND instr(body,'[[image:'||chat_image.id||']]'));
     END;")
 }
-pub fn put(db: &Connection, task: &str, p: &Picture) -> Result<(), String> {
+pub(crate) fn validate_raster(bytes: &[u8]) -> Result<&'static str, &'static str> {
+    use image::{ImageFormat, ImageReader};
+    use std::io::Cursor;
+    if bytes.len() > MAX_IMAGE {
+        return Err("Image exceeds 4 MiB.");
+    }
+    let fmt = image::guess_format(bytes).map_err(|_| "Choose a PNG, JPEG, GIF or WebP image.")?;
+    let mime = match fmt {
+        ImageFormat::Png => "image/png",
+        ImageFormat::Jpeg => "image/jpeg",
+        ImageFormat::Gif => "image/gif",
+        ImageFormat::WebP => "image/webp",
+        _ => return Err("Choose a PNG, JPEG, GIF or WebP image."),
+    };
+    let reader = || ImageReader::with_format(Cursor::new(bytes), fmt);
+    let (w, h) = reader()
+        .into_dimensions()
+        .map_err(|_| "The image could not be decoded.")?;
+    if w == 0 || h == 0 || w.max(h) > 8192 || u64::from(w) * u64::from(h) > 16_000_000 {
+        return Err("Image exceeds 8192 px per side or 16 megapixels.");
+    }
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    let mut decoder = reader();
+    decoder.limits(limits);
+    decoder
+        .decode()
+        .map_err(|_| "The image could not be decoded.")?;
+    Ok(mime)
+}
+pub fn put(store: &std::sync::Mutex<Connection>, task: &str, p: &Picture) -> Result<(), String> {
+    if uuid::Uuid::parse_str(&p.id).is_err()
+        || p.name.trim().is_empty()
+        || p.name.len() > 255
+        || p.name.chars().any(char::is_control)
+        || p.data.len() > MAX_IMAGE.div_ceil(3) * 4
+    {
+        return Err("Choose a PNG, JPEG, GIF or WebP image up to 4 MiB.".into());
+    }
+    let data = STANDARD
+        .decode(&p.data)
+        .map_err(|_| "Invalid image encoding")?;
+    let mime = validate_raster(&data)?;
+    let db = store.lock().map_err(|_| "Storage unavailable")?;
     // New drafts receive a UUID before their first save. Imported sessions retain
     // their stable migration IDs and can receive attachments once they exist.
     if uuid::Uuid::parse_str(task).is_err()
@@ -29,37 +74,6 @@ pub fn put(db: &Connection, task: &str, p: &Picture) -> Result<(), String> {
             .map_err(|e| e.to_string())?
     {
         return Err("Open a session to attach an image.".into());
-    }
-    if uuid::Uuid::parse_str(&p.id).is_err()
-        || p.name.trim().is_empty()
-        || p.name.len() > 255
-        || p.name.chars().any(char::is_control)
-        || p.data.len() > MAX_IMAGE.div_ceil(3) * 4
-    {
-        return Err("Choose a PNG, JPEG, GIF or WebP image up to 4 MiB.".into());
-    }
-    let data = STANDARD
-        .decode(&p.data)
-        .map_err(|_| "Invalid image encoding")?;
-    if data.len() > MAX_IMAGE {
-        return Err("Image exceeds 4 MiB.".into());
-    }
-    let kind =
-        imagesize::image_type(&data).map_err(|_| "Choose a PNG, JPEG, GIF or WebP image.")?;
-    let mime = match kind {
-        imagesize::ImageType::Png => "image/png",
-        imagesize::ImageType::Jpeg => "image/jpeg",
-        imagesize::ImageType::Gif => "image/gif",
-        imagesize::ImageType::Webp => "image/webp",
-        _ => return Err("Choose a PNG, JPEG, GIF or WebP image.".into()),
-    };
-    let dims = imagesize::blob_size(&data).map_err(|_| "Invalid image dimensions")?;
-    if dims.width == 0
-        || dims.height == 0
-        || dims.width.max(dims.height) > 8192
-        || dims.width.saturating_mul(dims.height) > 16_000_000
-    {
-        return Err("Image exceeds 8192 px per side or 16 megapixels.".into());
     }
     let rows=db.execute("INSERT INTO chat_image(id,owner,name,mime,data) VALUES(?1,?2,?3,?4,?5)
         ON CONFLICT(id) DO UPDATE SET name=excluded.name WHERE owner=excluded.owner AND data=excluded.data",params![p.id,task,p.name,mime,data]).map_err(|e|e.to_string())?;

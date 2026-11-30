@@ -5,8 +5,6 @@ use base64::{
     engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
 };
 use code_one_protocol::images::{MAX_IMAGE, MAX_IMAGES};
-use image::{ImageFormat, ImageReader};
-use std::io::Cursor;
 
 pub(super) struct Photo {
     pub id: String,
@@ -79,11 +77,11 @@ fn parse(
             file["data"].as_str().ok_or(unsupported)?,
         )
     };
-    let (mime, fmt, extension) = match mime {
-        "image/png" => ("image/png", ImageFormat::Png, "png"),
-        "image/jpeg" => ("image/jpeg", ImageFormat::Jpeg, "jpg"),
-        "image/gif" => ("image/gif", ImageFormat::Gif, "gif"),
-        "image/webp" => ("image/webp", ImageFormat::WebP, "webp"),
+    let (mime, extension) = match mime {
+        "image/png" => ("image/png", "png"),
+        "image/jpeg" => ("image/jpeg", "jpg"),
+        "image/gif" => ("image/gif", "gif"),
+        "image/webp" => ("image/webp", "webp"),
         _ => return Err(unsupported),
     };
     if data.len() > MAX_IMAGE.div_ceil(3) * 4 {
@@ -95,21 +93,9 @@ fn parse(
         STANDARD_NO_PAD
     };
     let bytes = codec.decode(data).map_err(|_| invalid)?;
-    if bytes.len() > MAX_IMAGE || image::guess_format(&bytes).ok() != Some(fmt) {
+    if crate::images::validate_raster(&bytes).ok() != Some(mime) {
         return Err(invalid);
     }
-    let reader = || ImageReader::with_format(Cursor::new(&bytes), fmt);
-    let (w, h) = reader().into_dimensions().map_err(|_| invalid)?;
-    if w == 0 || h == 0 || w.max(h) > 8192 || u64::from(w) * u64::from(h) > 16_000_000 {
-        return Err(invalid);
-    }
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(128 * 1024 * 1024);
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    let mut decoder = reader();
-    decoder.limits(limits);
-    decoder.decode().map_err(|_| invalid)?;
     let name = file["name"]
         .as_str()
         .and_then(|n| n.rsplit(['/', '\\']).next())
@@ -133,7 +119,9 @@ fn parse(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::ImageFormat;
     use serde_json::json;
+    use std::io::Cursor;
 
     #[test]
     fn decodes_each_accepted_raster_and_preserves_original_bytes() {

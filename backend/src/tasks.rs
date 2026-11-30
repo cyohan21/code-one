@@ -129,6 +129,10 @@ impl Store {
             )
             .map(Reply::TextMatch);
         }
+        if let Command::PutPicture { task, picture } = &command {
+            code_one_backend::images::put(&self.0, task, picture).map_err(|e| invalid(&e))?;
+            return Ok(Reply::PictureSaved);
+        }
         if let Command::ExportSession { id } = &command {
             return export_session(&self.4.with_file_name("code-one.sqlite"), id);
         }
@@ -190,10 +194,6 @@ impl Store {
                 crate::activity::sync(&db, &self.4, &id).map_err(|e| invalid(&e))?;
                 Ok(result)
             }
-            Command::PutPicture { task, picture } => {
-                code_one_backend::images::put(&db, &task, &picture).map_err(|e| invalid(&e))?;
-                Ok(Reply::PictureSaved)
-            }
             Command::GetPicture { id } => code_one_backend::images::get(&db, &id)
                 .map(Reply::Picture)
                 .map_err(|e| invalid(&e)),
@@ -230,7 +230,9 @@ impl Store {
                 }
                 Ok(Reply::Activity { id, text, details })
             }
-            Command::ExportSession { .. } | Command::FindText { .. } => unreachable!(),
+            Command::ExportSession { .. }
+            | Command::FindText { .. }
+            | Command::PutPicture { .. } => unreachable!(),
             Command::Home => {
                 let skills = code_one_backend::skills::list(&db)
                     .map_err(|e| invalid(&e.to_string()))?
