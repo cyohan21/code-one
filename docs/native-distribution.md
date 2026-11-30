@@ -19,7 +19,7 @@ The release bundle and Finder smoke test were verified on Apple silicon. Run the
 python3 scripts/smoke-macos.py "target/package/Code One.app"
 ```
 
-The smoke test launches a private copy through LaunchServices, confirms that it owns a native window, checks the authenticated backend handshake and verifies an empty inbox. It closes the processes it started and removes the test profile. Its Codex adapter is disabled for the run.
+The smoke test launches a private copy through LaunchServices, confirms that it owns a native window, checks the authenticated backend handshake and verifies an empty inbox. When built preview assets are present, it also fetches the packaged index and WebAssembly through that backend and compares them with the bundled files. It closes the processes it started and removes the test profile. Its Codex adapter is disabled for the run.
 
 ## Linux
 
