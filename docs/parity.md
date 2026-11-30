@@ -8,7 +8,7 @@ The acceptance reference is the **customized Code: One desktop and web app** in 
 
 On November 30, the updated desktop and the frozen release reference rendered at 1200 × 800 in both dark and light appearance. The titlebar, Settings control, compact logo, main panel, animated display wordmark and composer matched to within one point. The titlebar and composer fills matched exactly in both appearances. In the dark comparison the panel bounds were (248, 44, 944, 748), the wordmark was (605, 322.5, 230, 35) and the composer was (360, 381.5, 720, 88). Settings and Editor captures are available for inspection. Fixture accounts, folders and inbox contents differ. These checks cover shell geometry and colors; whole-screen and workflow comparisons below remain required for replacement.
 
-Reproduce the captures from the workspace root with `python3 scripts/compare-reference.py "/path/to/opencode-desktop-release" target/debug/code-one-frontend` after building both local binaries. The tool uses disposable profiles and writes the paired PNGs and semantic trees under `target/parity/`.
+Reproduce the captures from the workspace root with `python3 scripts/compare-reference.py "/path/to/opencode-desktop-release" target/debug/code-one-frontend --fixture ../opencode-rune/apps/desktop/assets/fixture.json` after building both local binaries. The tool uses disposable profiles and writes the paired PNGs and semantic trees under `target/parity/`.
 
 At the packaged baseline there was no matched-image sign-off for any complete screen. Earlier native and browser captures show the pixel wordmark, dark surfaces and a two-pane editor in the reference. Some earlier captures also show session tabs removed during customization. Use the final customized reference for geometry and interactions.
 
@@ -83,6 +83,14 @@ Preserve the chosen behavior when comparing with upstream controls or older scre
 ## Additional verified session behavior
 
 The restored inbox supports pinning, renaming, marking a session read or unread, copying its ID or title, exporting JSON and archiving. A native right-click journey renamed a disposable session and exported all 171 stored messages in order across multiple history pages. Merely fetching the export preserved its unread mark; opening the session cleared it. Parked new-session drafts survive navigation and restart independently, keep their selected project and mode, and can be discarded from the inbox. Two real browser tabs sent the same parked draft concurrently and a counting provider received one request and returned one answer. Remaining reference actions include copying a project ID and deleting an active session directly from its context menu.
+
+## Further workflow checks through `8cfacbf`
+
+- The dark desktop Editor matched the reference folder picker, both panel bounds, divider and composer at 1200 × 800. Its agent pane opens by default in a wide editor and closes by default on narrow screens. Resizing, keyboard adjustment and persistent appearance preferences were exercised. Native, Chromium, Firefox and WebKit retained the selected color scheme and reduced-motion preference.
+- A running session stayed in place. A pending approval moved its session to Needs attention. The full activity viewer exported 221 ordered records including Unicode, and the native editor kept the open file alongside the log.
+- File mentions searched granted roots, disambiguated colliding names, applied inclusive line ranges and used unsaved buffer contents. Native and three browser engines exercised this. Stored prompt recall preserved the draft when navigating history, isolated projects, and worked across sessions and clients.
+- Thirteen local slash commands and a keyboard command palette were available. Native keyboard replay covered project file search, preserving an unsent draft and exporting all 171 messages. The reference dynamic plugin catalog and its argument handling remain open.
+- A fixed-interval automation ran twice on schedule with a controlled provider, paused, resumed and saved replies. A copied legacy interval schedule could be reviewed and handed off. General cron/event triggers and alternate automation targets and actions still require comparison.
 
 ## Closing a row
 
