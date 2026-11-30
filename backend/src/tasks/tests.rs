@@ -5,6 +5,7 @@ use uuid::Uuid;
 fn create(store: &Store) -> String {
     let id = Uuid::new_v4().to_string();
     let cmd = Command::Create {
+        scope: None,
         id: id.clone(),
         prompt: "A private sample".into(),
         mode: None,

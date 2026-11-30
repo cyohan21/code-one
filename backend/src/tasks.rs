@@ -1,3 +1,4 @@
+mod changes;
 mod review;
 #[cfg(test)]
 mod tests;
@@ -51,6 +52,7 @@ impl Store {
     pub fn open(root: &Path) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let db = Self::open_database(root)?;
         crate::runs::init(&db)?;
+        changes::init(&db)?;
         let ms = chrono::Utc::now().timestamp_millis();
         code_one_backend::automations::recover_interrupted(&db, i64::MAX, ms)?;
         code_one_backend::tools::recover(&db)?;
@@ -295,6 +297,20 @@ impl Store {
                 pane,
             } => {
                 let tx = db.transaction().map_err(db_error)?;
+                if let Some(id) = selected.as_ref()
+                    && !tx
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM task WHERE id=?1 AND archived=0)",
+                            [id],
+                            |r| r.get::<_, bool>(0),
+                        )
+                        .map_err(db_error)?
+                {
+                    return Err((
+                        StatusCode::CONFLICT,
+                        "The selected task closed in another client".into(),
+                    ));
+                }
                 tx.execute("INSERT INTO app_view(slot,selected,editor) VALUES(1,?1,?2) ON CONFLICT(slot) DO UPDATE SET selected=excluded.selected, editor=excluded.editor",params![selected,editor]).map_err(db_error)?;
                 if let Some(pane) = pane {
                     tx.execute("INSERT INTO app_panel VALUES(1,?1,?2) ON CONFLICT(slot) DO UPDATE SET open=excluded.open,width=excluded.width",params![pane.open,pane.width.clamp(220,700)]).map_err(db_error)?;
@@ -319,7 +335,15 @@ impl Store {
                     rows.collect::<rusqlite::Result<_>>().map_err(db_error)?,
                 ))
             }
-            Command::Create { id, prompt, mode } => {
+            Command::Changes { since, current } => {
+                changes::read(&db, since, current.as_deref()).map_err(db_error)
+            }
+            Command::Create {
+                id,
+                prompt,
+                mode,
+                scope,
+            } => {
                 let mode = code_one_backend::tools::Mode::parse(mode.as_deref().unwrap_or("build"))
                     .map_err(|e| invalid(&e))?;
                 if mode == code_one_backend::tools::Mode::BuildUnrestricted {
@@ -355,8 +379,12 @@ impl Store {
                         params![id, serde_json::to_value(mode).unwrap().as_str()],
                     )
                     .map_err(db_error)?;
-                    let project =
-                        code_one_backend::projects::selected(&tx).map_err(|e| invalid(&e))?;
+                    let project = match &scope {
+                        Some(scope) => scope.project.clone(),
+                        None => {
+                            code_one_backend::projects::selected(&tx).map_err(|e| invalid(&e))?
+                        }
+                    };
                     code_one_backend::projects::bind_task(&tx, &id, project.as_deref())
                         .map_err(|e| invalid(&e))?;
                     tx.execute(
@@ -372,7 +400,15 @@ impl Store {
                             |r| r.get(0),
                         )
                         .map_err(db_error)?;
-                    if original != prompt {
+                    let same_scope = match &scope {
+                        Some(s) => {
+                            code_one_backend::projects::bound_project(&tx, &id)
+                                .map_err(|e| invalid(&e))?
+                                == s.project
+                        }
+                        None => true,
+                    };
+                    if original != prompt || !same_scope {
                         return Err((
                             StatusCode::CONFLICT,
                             "Task ID already belongs to another message".into(),
@@ -383,7 +419,7 @@ impl Store {
                 crate::activity::sync(&db, &self.4, &id).map_err(|e| invalid(&e))?;
                 conversation(&db, &id, None)
             }
-            Command::Open { id } => conversation(&db, &id, None),
+            Command::Open { id } | Command::RefreshTask { id } => conversation(&db, &id, None),
             Command::History { id, anchor, older } => conversation(&db, &id, Some((anchor, older))),
             Command::Draft { id, previous, text } => {
                 if text.len() > 256 * 1024 {
@@ -391,12 +427,25 @@ impl Store {
                 }
                 if db
                     .execute(
-                        "UPDATE task SET draft=?3 WHERE id=?1 AND draft=?2",
+                        "UPDATE task SET draft=?3 WHERE id=?1 AND archived=0 AND draft IN (?2,?3)",
                         params![id, previous, text],
                     )
                     .map_err(db_error)?
                     == 0
                 {
+                    if !db
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM task WHERE id=?1 AND archived=0)",
+                            [&id],
+                            |r| r.get::<_, bool>(0),
+                        )
+                        .map_err(db_error)?
+                    {
+                        return Err((
+                            StatusCode::CONFLICT,
+                            "The task closed in another client".into(),
+                        ));
+                    }
                     return Err((
                         StatusCode::CONFLICT,
                         "The draft changed on another client".into(),
@@ -454,7 +503,15 @@ fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<
         .optional()
         .map_err(db_error)?;
     let project = code_one_backend::projects::bound_project(db, id).map_err(|e| invalid(&e))?;
+    let last_user = db
+        .query_row(
+            "SELECT max(sequence) FROM message WHERE task_id=?1 AND role='user'",
+            [id],
+            |r| r.get(0),
+        )
+        .map_err(db_error)?;
     Ok(Reply::Conversation(Conversation {
+        last_user,
         latest_run,
         project: project.clone(),
         task: Task {

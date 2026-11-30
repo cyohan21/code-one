@@ -143,6 +143,7 @@ impl Jobs {
             model,
             provider: which,
             host,
+            observed,
         } = request;
         let which = which.as_deref().unwrap_or("codex");
         if !matches!(
@@ -184,6 +185,20 @@ impl Jobs {
                 return Err("Run ID already used for a different request".into());
             }
             return Ok(existing);
+        }
+        if let (Some(observed), Some(text)) = (observed, message) {
+            let matches: bool = tx
+                .query_row(
+                    "SELECT (draft=?2 OR draft=?3) AND
+                (SELECT max(sequence) FROM message WHERE task_id=?1 AND role='user') IS ?4
+                FROM task WHERE id=?1",
+                    params![task, observed.draft, text, observed.last_user],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            if !matches {
+                return Err(code_one_protocol::tasks::STALE_SEND.into());
+            }
         }
         if tx
             .query_row("SELECT archived FROM task WHERE id=?1", [task], |r| {
