@@ -510,7 +510,7 @@ fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<
             |r| r.get(0),
         )
         .map_err(db_error)?;
-    Ok(Reply::Conversation(Conversation {
+    Ok(Reply::Conversation(Box::new(Conversation {
         last_user,
         latest_run,
         project: project.clone(),
@@ -523,7 +523,7 @@ fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<
         messages,
         older,
         newer,
-    }))
+    })))
 }
 pub async fn command(
     State(store): State<Store>,

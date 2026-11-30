@@ -160,7 +160,7 @@ mod tests {
         };
         s.handle(Event::Reply(
             Box::new(Command::Open { id: "one".into() }),
-            Ok(Reply::Conversation(task)),
+            Ok(Reply::Conversation(Box::new(task))),
             true,
         ));
         s.queue.clear();
@@ -175,7 +175,7 @@ mod tests {
         for _ in 0..2 {
             s.handle(Event::Reply(
                 Box::new(Command::RefreshTask { id: "one".into() }),
-                Ok(Reply::Conversation(other.clone())),
+                Ok(Reply::Conversation(Box::new(other.clone()))),
                 true,
             ));
             s.save_draft();
@@ -206,7 +206,7 @@ mod tests {
         s.composer = TextEdit::new("new work");
         s.handle(Event::Reply(
             Box::new(Command::RefreshTask { id: "one".into() }),
-            Ok(Reply::Conversation(old)),
+            Ok(Reply::Conversation(Box::new(old))),
             true,
         ));
         assert!(s.current.is_none());

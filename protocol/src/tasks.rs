@@ -193,7 +193,7 @@ pub enum Reply {
         current: Option<TaskChange>,
     },
     Tasks(Vec<Task>),
-    Conversation(Conversation),
+    Conversation(Box<Conversation>),
     Saved,
 }
 

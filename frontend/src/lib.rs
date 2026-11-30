@@ -372,7 +372,8 @@ impl Workspace {
                             self.request(Command::Open { id });
                         }
                     }
-                    Ok(Reply::Conversation(mut conversation)) => {
+                    Ok(Reply::Conversation(conversation)) => {
+                        let mut conversation = *conversation;
                         if matches!(cmd.as_ref(), Command::Create { .. })
                             && !self.tasks.iter().any(|t| t.id == conversation.task.id)
                         {

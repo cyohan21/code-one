@@ -18,7 +18,7 @@ fn create(store: &Store) -> String {
 }
 fn open(store: &Store, cmd: Command) -> Conversation {
     match store.run_from(cmd, false).unwrap() {
-        Reply::Conversation(value) => value,
+        Reply::Conversation(value) => *value,
         _ => panic!("expected a conversation"),
     }
 }
