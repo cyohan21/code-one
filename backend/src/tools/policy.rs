@@ -49,6 +49,11 @@ pub enum Proposal {
         expected_revision: String,
         content: String,
     },
+    SaveSkill {
+        root: usize,
+        name: String,
+        content: String,
+    },
     RunCommand {
         root: usize,
         args: Vec<String>,
@@ -59,6 +64,7 @@ impl Proposal {
         match self {
             Self::ReadFile { root, .. }
             | Self::EditFile { root, .. }
+            | Self::SaveSkill { root, .. }
             | Self::RunCommand { root, .. } => *root,
         }
     }
@@ -67,6 +73,7 @@ impl Proposal {
             Self::ReadFile { .. } => "read_file",
             Self::EditFile { .. } => "edit_file",
             Self::RunCommand { .. } => "run_command",
+            Self::SaveSkill { .. } => "save_skill",
         }
     }
     pub(super) fn validate(&self, mode: Mode) -> Result<()> {
@@ -92,6 +99,25 @@ impl Proposal {
                 }
                 if content.len() > MAX_CONTENT || content.contains('\0') {
                     return Err("Edit exceeds the text limit".into());
+                }
+                Ok(())
+            }
+            Self::SaveSkill {
+                root,
+                name,
+                content,
+            } => {
+                if mode == Mode::Plan || *root != 0 {
+                    return Err(
+                        "Saving a skill requires Build mode and the approved primary folder".into(),
+                    );
+                }
+                crate::skills::valid_name(name).map_err(e)?;
+                if content.len() > MAX_CONTENT
+                    || content.trim().is_empty()
+                    || content.contains('\0')
+                {
+                    return Err("Supply valid skill instructions up to 64 KiB".into());
                 }
                 Ok(())
             }
@@ -143,6 +169,7 @@ pub(super) struct Grant {
     pub path: PathBuf,
     pub identity: String,
     pub workspace: Workspace,
+    pub handle: std::fs::File,
 }
 pub(super) fn grant(db: &Connection, project: &str, index: usize) -> Result<Grant> {
     let paths = projects::scope(db, project)?;
@@ -178,10 +205,11 @@ pub(super) fn grant(db: &Connection, project: &str, index: usize) -> Result<Gran
     if actual != identity {
         return Err("Folder grant changed. Choose the folder again.".into());
     }
-    let workspace = Workspace::open_handles(vec![f]).map_err(e)?;
+    let workspace = Workspace::open_handles(vec![f.try_clone().map_err(e)?]).map_err(e)?;
     Ok(Grant {
         path,
         identity,
         workspace,
+        handle: f,
     })
 }

@@ -1,0 +1,141 @@
+use super::*;
+use code_one_backend::tools::{self, Mode};
+use serde_json::Value;
+
+impl Store {
+    pub(super) fn review(&self, r: Value, native: bool) -> Result<Reply, Failure> {
+        let task = r["task"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .ok_or_else(|| invalid("Select a task"))?;
+        let action = r["action"].as_str().unwrap_or_default();
+        let snapshot = || {
+            let db = self.0.lock().map_err(|_| invalid("Storage unavailable"))?;
+            self.5
+                .snapshot(&db, task)
+                .map(Reply::Permissions)
+                .map_err(|e| invalid(&e))
+        };
+        match action {
+            "tools.list" => return snapshot(),
+            "tools.set_mode" | "tools.arm" => {
+                if action == "tools.arm" && !native {
+                    return Err(invalid("Use the native app to enable unrestricted mode"));
+                }
+                if action == "tools.arm"
+                    && !confirm(
+                        "Allow unrestricted agent proposals for this task? Each command requires individual approval and can access this computer with your OS account.",
+                    )?
+                {
+                    return snapshot();
+                }
+                let mut db = self.0.lock().map_err(|_| invalid("Storage unavailable"))?;
+                if action == "tools.arm" {
+                    self.5.enable_after_native_confirmation(&mut db, task)
+                } else {
+                    self.5.set_mode(
+                        &mut db,
+                        task,
+                        Mode::from_str(r["mode"].as_str().unwrap_or(""))
+                            .map_err(|e| invalid(&e))?,
+                    )
+                }
+                .map_err(|e| invalid(&e))?;
+                resolve_expired(&db, task).map_err(|e| invalid(&e))?;
+                crate::activity::sync(&db, &self.4, task).map_err(|e| invalid(&e))?;
+            }
+            "tools.approve" | "tools.refuse" => {
+                let id = r["id"]
+                    .as_str()
+                    .ok_or_else(|| invalid("Missing proposal ID"))?;
+                let approve = action == "tools.approve";
+                let selection = {
+                    let db = self.0.lock().map_err(|_| invalid("Storage unavailable"))?;
+                    if approve
+                        && db
+                            .query_row("SELECT archived FROM task WHERE id=?1", [task], |r| {
+                                r.get::<_, bool>(0)
+                            })
+                            .map_err(db_error)?
+                    {
+                        return Err(invalid("Restore this task before approving an action"));
+                    }
+
+                    db.query_row("SELECT mode,proposal,root FROM tool_review WHERE id=?1 AND task=?2 AND state='pending'",params![id,task],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).optional().map_err(db_error)?.ok_or_else(||invalid("No pending review"))?
+                };
+                if approve && selection.0 == "build_unrestricted" {
+                    if !native {
+                        return Err(invalid(
+                            "Use the native app to approve an unrestricted action",
+                        ));
+                    }
+                    if !confirm(&format!(
+                        "Approve this unrestricted action with your OS account?\nFolder: {}\n{}",
+                        selection.2, selection.1
+                    ))? {
+                        return snapshot();
+                    }
+                }
+                let execution = {
+                    let mut db = self.0.lock().map_err(|_| invalid("Storage unavailable"))?;
+                    let exec = self
+                        .5
+                        .begin(&mut db, task, id, approve, native)
+                        .map_err(|e| invalid(&e))?;
+                    let _ = crate::activity::sync(&db, &self.4, task);
+                    exec
+                };
+                if let Some(exec) = execution {
+                    let result = exec.execute_with_db(&self.0);
+                    let db = self.0.lock().map_err(|_| invalid("Storage unavailable"))?;
+                    tools::finish(&db, &result).map_err(|e| invalid(&e))?;
+                    let _ = crate::activity::sync(&db, &self.4, task);
+                }
+                self.2
+                    .after_tool(&self.0, &self.4, &self.5, task, id)
+                    .map_err(|e| invalid(&e))?;
+            }
+            _ => return Err(invalid("Unknown permission action")),
+        }
+        snapshot()
+    }
+}
+pub(super) fn resolve_expired(db: &Connection, task: &str) -> Result<(), String> {
+    db.execute("UPDATE tool_review SET state='expired',updated=unixepoch() WHERE task=?1 AND state='pending' AND created<=unixepoch()-900",[task]).map_err(|e|e.to_string())?;
+    db.execute("UPDATE agent_run SET state='interrupted',error='The tool approval expired' WHERE task_id=?1 AND state='awaiting_approval' AND EXISTS(SELECT 1 FROM tool_review WHERE run=agent_run.id AND state IN ('expired','interrupted') AND rowid=(SELECT max(rowid) FROM tool_review WHERE run=agent_run.id))",[task]).map_err(|e|e.to_string())?;
+    Ok(())
+}
+fn confirm(detail: &str) -> Result<bool, Failure> {
+    #[cfg(target_os = "macos")]
+    {
+        let script = "on run argv\ntry\nset a to display dialog (item 1 of argv) with title \"Code: One permissions\" buttons {\"Cancel\", \"Allow\"} default button \"Cancel\" cancel button \"Cancel\" giving up after 60\nreturn (button returned of a is \"Allow\" and not gave up of a)\non error number -128\nreturn false\nend try\nend run";
+        let r = std::process::Command::new("/usr/bin/osascript")
+            .args(["-e", script, "--", detail])
+            .output()
+            .map_err(|e| invalid(&e.to_string()))?;
+        return Ok(r.status.success() && r.stdout.strip_suffix(b"\n") == Some(b"true"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let r = std::process::Command::new("/usr/bin/zenity")
+            .args([
+                "--question",
+                "--default-cancel",
+                "--timeout=60",
+                "--title=Code: One permissions",
+                "--no-markup",
+                "--text",
+                detail,
+            ])
+            .status()
+            .map_err(|e| invalid(&e.to_string()))?;
+        return Ok(r.success());
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = detail;
+        Err(invalid(
+            "Native unrestricted approval is unavailable on this host",
+        ))
+    }
+}

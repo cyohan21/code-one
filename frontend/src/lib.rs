@@ -3,10 +3,12 @@ mod editor;
 mod management;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
+mod permissions;
 mod projects;
 mod providers;
 mod settings;
 mod shell;
+mod terminal;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -33,6 +35,7 @@ pub struct Workspace {
     archived: Vec<Task>,
     settings: Option<settings::Page>,
     providers: providers::Providers,
+    permissions: permissions::Permissions,
     run: Option<code_one_protocol::tasks::Run>,
     now: f64,
     next_run_check: f64,
@@ -42,6 +45,8 @@ pub struct Workspace {
     composer: TextEdit,
     editor_layout: bool,
     editor: editor::Editor,
+    terminal: terminal::Terminal,
+    terminal_panel: bool,
     projects: projects::Projects,
     skill_names: Vec<String>,
     activity: Option<(String, String)>,
@@ -56,12 +61,16 @@ pub struct Workspace {
     navigation: Option<Option<String>>,
 }
 impl Workspace {
+    fn permissions_request(&mut self, request: serde_json::Value) {
+        self.request(Command::Permissions { request });
+    }
     fn providers_request(&mut self, request: serde_json::Value) {
         self.send_command(Command::Providers { request }, false);
     }
     fn running(&self) -> bool {
         self.run.as_ref().is_some_and(|r| {
-            r.state == "running" && self.current.as_ref().is_some_and(|c| c.task.id == r.task)
+            matches!(r.state.as_str(), "running" | "awaiting_approval")
+                && self.current.as_ref().is_some_and(|c| c.task.id == r.task)
         })
     }
     fn start_run(&mut self, task: String, message: Option<String>) {
@@ -78,6 +87,9 @@ impl Workspace {
             host: self.providers.selection_host().map(String::from),
         };
         self.request(Command::StartRun { request });
+    }
+    fn terminal_request(&mut self, action: serde_json::Value) {
+        self.editor_request(serde_json::json!({"op":"terminal","action":action}));
     }
     fn editor_request(&mut self, request: serde_json::Value) {
         self.send_command(Command::Editor { request }, false);
@@ -131,6 +143,7 @@ impl Workspace {
             return;
         }
         self.request(Command::Create {
+            mode: Some(self.permissions.draft_mode().into()),
             id: uuid::Uuid::new_v4().to_string(),
             prompt: self.composer.text.clone(),
         });
@@ -173,6 +186,7 @@ impl Workspace {
         match self.navigation.take().flatten() {
             Some(id) => self.request(Command::Open { id }),
             None => {
+                self.permissions.new_task();
                 self.current = None;
                 self.composer.clear();
                 self.remember();
@@ -204,11 +218,23 @@ impl Workspace {
                         self.management.receive(value);
                         self.request(Command::Home);
                     }
+                    Ok(Reply::Permissions(value)) => {
+                        let changed = matches!(cmd.as_ref(),Command::Permissions{request} if matches!(request["action"].as_str(),Some("tools.approve"|"tools.refuse"|"tools.set_mode"|"tools.arm")));
+                        self.permissions.receive(value);
+                        if changed && let Some(c) = &self.current {
+                            self.request(Command::Open {
+                                id: c.task.id.clone(),
+                            });
+                        }
+                    }
                     Ok(Reply::Activity { id, text }) => self.activity = Some((id, text)),
                     Ok(Reply::Projects(value)) => self.projects.receive(value),
                     Ok(Reply::Home { skills, unread }) => {
                         self.skill_names = skills;
                         self.unread = unread;
+                    }
+                    Ok(Reply::Editor(value)) if value["domain"] == "terminal" => {
+                        self.terminal.receive(value)
                     }
                     Ok(Reply::Editor(value)) => self.editor.receive(value),
                     Ok(Reply::Providers(value)) => self.providers.receive(value),
@@ -227,11 +253,25 @@ impl Workspace {
                                     });
                                 }
                             }
-                            let reload = run.state != "running"
+                            if run.state == "awaiting_approval"
                                 && self
                                     .run
                                     .as_ref()
-                                    .is_some_and(|r| r.id == run.id && r.state == "running");
+                                    .is_none_or(|r| r.id != run.id || r.state != run.state)
+                            {
+                                self.permissions_request(
+                                    serde_json::json!({"action":"tools.list","task":run.task}),
+                                );
+                            }
+                            let reload =
+                                !matches!(run.state.as_str(), "running" | "awaiting_approval")
+                                    && self.run.as_ref().is_some_and(|r| {
+                                        r.id == run.id
+                                            && matches!(
+                                                r.state.as_str(),
+                                                "running" | "awaiting_approval"
+                                            )
+                                    });
                             let task = run.task.clone();
                             self.run = Some(run);
                             self.next_run_check = self.now + 0.35;
@@ -258,7 +298,7 @@ impl Workspace {
                             && !self.tasks.iter().any(|t| t.id == conversation.task.id)
                         {
                             self.tasks.insert(0, conversation.task.clone());
-                            self.inbox_offset=0;
+                            self.inbox_offset = 0;
                         }
                         let same = self
                             .current
@@ -272,6 +312,10 @@ impl Workspace {
                         let latest = conversation.latest_run.clone();
                         let task = conversation.task.id.clone();
                         self.current = Some(conversation);
+                        if !same {
+                            let q = self.permissions.open(&task);
+                            self.permissions_request(q);
+                        }
                         self.remember();
                         if created {
                             self.start_run(task, None);
@@ -286,6 +330,7 @@ impl Workspace {
                             Command::Archive { id } => {
                                 if self.current.as_ref().is_some_and(|c| c.task.id == *id) {
                                     self.current = None;
+                                    self.permissions.new_task();
                                     self.composer.clear();
                                 }
                                 self.request(Command::List { archived: false });
@@ -305,11 +350,26 @@ impl Workspace {
                         }
                     }
                     Err(e) => {
+                        if let Command::Permissions { request } = cmd.as_ref() {
+                            self.permissions.receive(
+                                serde_json::json!({"task":request["task"],"error":e.clone()}),
+                            );
+                        }
                         if matches!(cmd.as_ref(), Command::Projects { .. }) {
                             self.projects.receive(serde_json::json!({"error":e}));
                         }
-                        if matches!(cmd.as_ref(), Command::Editor { .. }) {
-                            self.editor.receive(serde_json::json!({"error":e}));
+                        if let Command::Editor { request } = cmd.as_ref() {
+                            let mut failure = if request["op"] == "terminal" {
+                                request["action"].clone()
+                            } else {
+                                request.clone()
+                            };
+                            failure["error"] = serde_json::json!(e);
+                            if request["op"] == "terminal" {
+                                self.terminal.receive(failure);
+                            } else {
+                                self.editor.receive(failure);
+                            }
                         }
                         if matches!(cmd.as_ref(), Command::Providers { .. }) {
                             self.providers.failed();
@@ -333,6 +393,7 @@ fn setup(s: &mut Workspace, wake: Waker) {
     s.inbox = Some(rx);
     s.sender = Some(tx.clone());
     s.wake = Some(wake.clone());
+    s.editor.set_waker(wake.clone());
     s.status = "Connecting…".into();
     #[cfg(not(target_arch = "wasm32"))]
     std::thread::spawn(move || {
@@ -370,6 +431,19 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     }
     if s.current.is_none() {
         tx.wake_after(Duration::from_secs(12));
+    }
+    if s.connected
+        && let Some(request) = s.editor.tick(tx)
+    {
+        s.editor_request(request);
+    }
+    if s.connected
+        && s.terminal_panel
+        && s.editor_layout
+        && s.settings.is_none()
+        && let Some(request) = s.terminal.tick(tx)
+    {
+        s.terminal_request(request);
     }
     if let Some(request) = s.providers.monitor_if_due() {
         s.providers_request(request);

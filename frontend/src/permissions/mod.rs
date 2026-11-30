@@ -118,6 +118,7 @@ impl Permissions {
                 Some("read_file") => "Read file",
                 Some("edit_file") => "Replace file contents",
                 Some("run_command") => "Run command",
+                Some("save_skill") => "Save project skill",
                 _ => "Agent action",
             };
             let mut card = col()
@@ -137,6 +138,9 @@ impl Permissions {
                 continue;
             }
             let op = &r["proposal"];
+            if let Some(name) = op["name"].as_str() {
+                card = card.child(note(format!(".opencode/skills/{name}/SKILL.md")));
+            }
             if let Some(path) = op["path"].as_str() {
                 card = card.child(note(path));
             }
@@ -152,11 +156,10 @@ impl Permissions {
                 }
             }
             if let Some(content) = op["content"].as_str() {
+                if let Some(rev) = op["expected_revision"].as_str() {
+                    card = card.child(note(format!("Expected revision {rev}")));
+                }
                 card = card
-                    .child(note(format!(
-                        "Expected revision {}",
-                        op["expected_revision"].as_str().unwrap_or_default()
-                    )))
                     .child(note(format!("New file contents • {} bytes", content.len())))
                     .child(
                         col()

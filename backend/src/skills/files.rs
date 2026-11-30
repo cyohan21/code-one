@@ -83,7 +83,14 @@ pub(super) fn ensure_project_library(root: &Path) -> Result<()> {
 }
 
 pub(super) fn save(root: &Path, name: &str, markdown: &str) -> Result<()> {
-    let dir = child_directory(&directory(root)?, name)?;
+    save_in_dir(&directory(root)?, name, markdown)
+}
+pub(super) fn save_project_handle(handle: std::fs::File, name: &str, markdown: &str) -> Result<()> {
+    let config = child_directory(&Dir::from_std_file(handle), ".opencode")?;
+    save_in_dir(&child_directory(&config, "skills")?, name, markdown)
+}
+fn save_in_dir(root: &Dir, name: &str, markdown: &str) -> Result<()> {
+    let dir = child_directory(root, name)?;
     match read_in(&dir) {
         Ok(old) if old == markdown => return Ok(()),
         Ok(_) => return Err(Error::Conflict),

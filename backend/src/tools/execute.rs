@@ -17,6 +17,33 @@ pub struct Completed {
     pub output: Value,
 }
 impl Execution {
+    pub fn execute_with_db(self, db: &std::sync::Mutex<rusqlite::Connection>) -> Completed {
+        if let Proposal::SaveSkill { name, content, .. } = &self.proposal {
+            let result = db.lock().map_err(e).and_then(|mut db| {
+                crate::skills::save_at_handle(
+                    &mut db,
+                    &self.grant.path,
+                    self.grant.handle,
+                    name,
+                    content,
+                )
+                .map_err(e)
+            });
+            return match result {
+                Ok(skill) => Completed {
+                    id: self.id,
+                    ok: true,
+                    output: json!(skill),
+                },
+                Err(error) => Completed {
+                    id: self.id,
+                    ok: false,
+                    output: json!({"error":error}),
+                },
+            };
+        }
+        self.execute()
+    }
     pub fn execute(self) -> Completed {
         let result = self.perform();
         let (ok, output) = match result {
@@ -32,6 +59,9 @@ impl Execution {
     fn perform(&self) -> Result<Value> {
         let ws = &self.grant.workspace;
         match &self.proposal {
+            Proposal::SaveSkill { .. } => {
+                Err("Skill registration requires an authenticated store".into())
+            }
             Proposal::ReadFile { path, .. } => Ok(json!(
                 ws.read_bounded(0, path, MAX_CONTENT as u64).map_err(e)?
             )),

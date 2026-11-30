@@ -52,6 +52,17 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     if s.editor_layout {
         bar = bar.child(
             button(
+                if s.terminal_panel {
+                    "Hide terminal"
+                } else {
+                    "Terminal"
+                },
+                "toggle-terminal",
+            )
+            .on_press(|s: &mut Workspace| s.terminal_panel = !s.terminal_panel),
+        );
+        bar = bar.child(
+            button(
                 if s.agent_panel {
                     "Hide agent"
                 } else {
@@ -170,11 +181,22 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     if let Some(popup) = crate::composer::popup(s) {
         compose = compose.child(popup);
     }
-    let compose = compose.child(s.providers.chat_picker()).child(
-        button("Send", "send")
-            .disabled(!s.connected || s.busy || s.composer.text.trim().is_empty() || s.running())
-            .on_press(Workspace::create),
-    );
+    let compose = compose
+        .child(s.permissions.review_view(_cx))
+        .child(
+            row()
+                .center_y()
+                .gap(6.)
+                .child(s.permissions.mode_view(_cx))
+                .child(s.providers.chat_picker()),
+        )
+        .child(
+            button("Send", "send")
+                .disabled(
+                    !s.connected || s.busy || s.composer.text.trim().is_empty() || s.running(),
+                )
+                .on_press(Workspace::create),
+        );
     let mut body = col().grow(1.).h_full().padding(18.).gap(12.).fill(p.bg);
     if s.editor_layout {
         body = body.child(
@@ -260,7 +282,9 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             let id = run.id.clone();
             body = body
                 .child(
-                    text(if run.text.is_empty() {
+                    text(if run.state == "awaiting_approval" {
+                        "Waiting for your approval…".into()
+                    } else if run.text.is_empty() {
                         "Working…".into()
                     } else {
                         run.text.clone()
@@ -287,11 +311,18 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         );
     }
     let surface = if s.editor_layout {
-        let mut content = row()
-            .grow(1.)
-            .shrink()
-            .w_full()
-            .child(col().grow(1.).shrink().h_full().child(s.editor.view(_cx)));
+        let mut primary = col().grow(1.).shrink().h_full().child(
+            col()
+                .grow(1.)
+                .shrink()
+                .min_h(0.)
+                .w_full()
+                .child(s.editor.view(_cx)),
+        );
+        if s.terminal_panel {
+            primary = primary.child(col().h(224.).w_full().child(s.terminal.view(_cx)));
+        }
+        let mut content = row().grow(1.).shrink().w_full().child(primary);
         if s.agent_panel {
             let width = if s.panel_width > 0. {
                 s.panel_width

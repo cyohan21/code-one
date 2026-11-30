@@ -51,7 +51,7 @@ pub fn init(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn valid_name(name: &str) -> Result<()> {
+pub(crate) fn valid_name(name: &str) -> Result<()> {
     if name.is_empty()
         || name.len() > 100
         || !name.starts_with(char::is_alphanumeric)
@@ -217,6 +217,26 @@ pub fn save_in_project(
     save_to(db, &root.join(".opencode").join("skills"), name, markdown)
 }
 
+/// Use the same directory handle whose identity was verified at human approval.
+pub(crate) fn save_at_handle(
+    db: &mut Connection,
+    root: &Path,
+    handle: std::fs::File,
+    name: &str,
+    markdown: &str,
+) -> Result<Skill> {
+    valid_name(name)?;
+    files::check(markdown)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let skill = bind(
+        &tx,
+        name,
+        &root.join(".opencode/skills").join(name).join("SKILL.md"),
+    )?;
+    files::save_project_handle(handle, name, markdown)?;
+    tx.commit()?;
+    Ok(skill)
+}
 fn save_to(db: &mut Connection, root: &Path, name: &str, markdown: &str) -> Result<Skill> {
     let path = root.join(name).join("SKILL.md");
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;

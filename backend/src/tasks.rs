@@ -1,3 +1,4 @@
+mod review;
 use axum::{Json, extract::State, http::StatusCode};
 use code_one_protocol::tasks::{Command, Conversation, Message, Reply, Task};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -13,6 +14,7 @@ pub struct Store(
     crate::runs::Jobs,
     Arc<std::sync::OnceLock<std::sync::mpsc::SyncSender<()>>>,
     Arc<std::path::PathBuf>,
+    Arc<code_one_backend::tools::Host>,
 );
 type Failure = (StatusCode, String);
 fn db_error(e: rusqlite::Error) -> Failure {
@@ -41,6 +43,7 @@ impl Store {
         code_one_backend::migration::init(&db)?;
         let ms = chrono::Utc::now().timestamp_millis();
         code_one_backend::automations::recover_interrupted(&db, i64::MAX, ms)?;
+        code_one_backend::tools::init(&db)?;
         let logs = root.join("activity");
         crate::activity::init(&db, &logs)?;
         Ok(Self(
@@ -49,6 +52,7 @@ impl Store {
             Default::default(),
             Arc::default(),
             Arc::new(logs),
+            Arc::default(),
         ))
     }
 
@@ -69,7 +73,10 @@ impl Store {
         self.3
             .get_or_init(|| crate::scheduler::start(self.0.clone()));
     }
-    pub fn run(&self, command: Command) -> Result<Reply, Failure> {
+    fn run_from(&self, command: Command, native: bool) -> Result<Reply, Failure> {
+        if let Command::Permissions { request } = command {
+            return self.review(request, native);
+        }
         if let Command::Editor { request } = command {
             return self
                 .1
@@ -85,7 +92,7 @@ impl Store {
         if let Command::StartRun { request } = command {
             return self
                 .2
-                .start(&self.0, &self.4, &request)
+                .start(&self.0, &self.4, &self.5, &request)
                 .map(Reply::Run)
                 .map_err(|e| invalid(&e));
         }
@@ -103,6 +110,7 @@ impl Store {
             )
         })?;
         match command {
+            Command::Permissions { .. } => unreachable!(),
             Command::Activity { id } => {
                 let text = crate::activity::read(&db, &id).map_err(|e| invalid(&e))?;
                 Ok(Reply::Activity { id, text })
@@ -145,11 +153,20 @@ impl Store {
                 };
                 result.map(Reply::Projects).map_err(|e| invalid(&e))
             }
-            Command::ReadRun { id } => crate::runs::snapshot(&db, &id)
-                .map(Reply::Run)
-                .map_err(|e| invalid(&e)),
+            Command::ReadRun { id } => {
+                let run = crate::runs::snapshot(&db, &id).map_err(|e| invalid(&e))?;
+                if run.state == "awaiting_approval" {
+                    review::resolve_expired(&db, &run.task).map_err(|e| invalid(&e))?;
+                    return crate::runs::snapshot(&db, &id)
+                        .map(Reply::Run)
+                        .map_err(|e| invalid(&e));
+                }
+                Ok(Reply::Run(run))
+            }
             Command::CancelRun { id } => {
                 self.2.cancel(&id);
+                code_one_backend::tools::cancel_run(&db, &id).map_err(|e| invalid(&e))?;
+                db.execute("UPDATE agent_run SET state='cancelled' WHERE id=?1 AND state='awaiting_approval' AND NOT EXISTS(SELECT 1 FROM tool_review WHERE run=?1 AND state='executing')",[&id]).map_err(db_error)?;
                 crate::runs::snapshot(&db, &id)
                     .map(Reply::Run)
                     .map_err(|e| invalid(&e))
@@ -244,7 +261,15 @@ impl Store {
                     rows.collect::<rusqlite::Result<_>>().map_err(db_error)?,
                 ))
             }
-            Command::Create { id, prompt } => {
+            Command::Create { id, prompt, mode } => {
+                let mode =
+                    code_one_backend::tools::Mode::from_str(mode.as_deref().unwrap_or("build"))
+                        .map_err(|e| invalid(&e))?;
+                if mode == code_one_backend::tools::Mode::BuildUnrestricted {
+                    return Err(invalid(
+                        "Choose unrestricted mode in the native app after creating a task",
+                    ));
+                }
                 if uuid::Uuid::parse_str(&id).is_err()
                     || prompt.trim().is_empty()
                     || prompt.len() > 256 * 1024
@@ -268,6 +293,11 @@ impl Store {
                     .map_err(db_error)?
                     == 1
                 {
+                    tx.execute(
+                        "INSERT INTO task_tool_mode(task,mode) VALUES(?1,?2)",
+                        params![id, serde_json::to_value(mode).unwrap().as_str()],
+                    )
+                    .map_err(db_error)?;
                     let project =
                         code_one_backend::projects::selected(&tx).map_err(|e| invalid(&e))?;
                     code_one_backend::projects::bind_task(&tx, &id, project.as_deref())
@@ -391,7 +421,8 @@ pub async fn command(
     {
         return Err((StatusCode::FORBIDDEN, "Use the host folder picker".into()));
     }
-    tokio::task::spawn_blocking(move || store.run(cmd))
+    let native = !headers.contains_key("origin") && !headers.contains_key("sec-fetch-site");
+    tokio::task::spawn_blocking(move || store.run_from(cmd, native))
         .await
         .map_err(|_| {
             (

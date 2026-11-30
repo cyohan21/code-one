@@ -6,6 +6,9 @@ pub mod projects;
 pub mod provider;
 pub mod providers_api;
 pub mod skills;
+pub mod terminal;
 pub mod workspace;
 
 pub mod migration;
+
+pub mod tools;

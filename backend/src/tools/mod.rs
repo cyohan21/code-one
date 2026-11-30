@@ -59,7 +59,7 @@ fn task_exists(db: &Connection, task: &str) -> Result<()> {
         Err("Task does not exist".into())
     }
 }
-fn mode(db: &Connection, task: &str) -> Result<Mode> {
+pub fn mode_for_task(db: &Connection, task: &str) -> Result<Mode> {
     task_exists(db, task)?;
     db.query_row(
         "SELECT mode FROM task_tool_mode WHERE task=?1",
@@ -126,7 +126,7 @@ impl Host {
         }
     }
     fn authorized_mode(&self, db: &Connection, task: &str) -> Result<Mode> {
-        let mode = mode(db, task)?;
+        let mode = mode_for_task(db, task)?;
         if mode == Mode::BuildUnrestricted && !self.armed.lock().map_err(e)?.contains(task) {
             return Err("Unrestricted permission expired".into());
         }
@@ -167,7 +167,7 @@ impl Host {
             serde_json::to_string(&roots).map_err(e)?
         );
         if mode != Mode::Plan {
-            instructions.push_str("To edit an existing text file, use tool edit_file with root, path, expected_revision from a read, and content containing the entire new text. ");
+            instructions.push_str("When the user asks to save a skill, request tool save_skill with root 0, name and content (the complete SKILL.md). To edit an existing text file, use tool edit_file with root, path, expected_revision from a read, and content containing the entire new text. ");
         }
         if mode == Mode::BuildUnrestricted {
             instructions.push_str("For run_command provide root and args, an array beginning with an absolute executable followed by arguments. Commands can affect files outside the project after local approval.");
@@ -212,6 +212,11 @@ impl Host {
         let project =
             projects::bound_project(&tx, task)?.ok_or("Select a project for tool requests")?;
         let g = policy::grant(&tx, &project, p.root())?;
+        if matches!(p, Proposal::SaveSkill { .. })
+            && projects::primary_root(&tx, &project)?.as_ref() != Some(&g.path)
+        {
+            return Err("Choose the project primary folder to save a skill".into());
+        }
         let root = g.path.to_str().ok_or("Invalid grant")?.to_owned();
         expire(&tx)?;
         let id = uuid::Uuid::new_v4().to_string();
@@ -228,7 +233,7 @@ impl Host {
         }))
     }
     pub fn snapshot(&self, db: &Connection, task: &str) -> Result<Value> {
-        let mode = mode(db, task)?;
+        let mode = mode_for_task(db, task)?;
         expire(db)?;
         let mut q=db.prepare("SELECT id,mode,root,proposal,state,updated,output FROM tool_review WHERE task=?1 ORDER BY rowid DESC LIMIT 20").map_err(e)?;
         let rows = q
@@ -300,6 +305,11 @@ impl Host {
             }
             p.validate(m)?;
             let g = policy::grant(&tx, &project, p.root())?;
+            if matches!(p, Proposal::SaveSkill { .. })
+                && projects::primary_root(&tx, &project)?.as_ref() != Some(&g.path)
+            {
+                return Err("Choose the project primary folder to save a skill".into());
+            }
             if g.path.to_str() != Some(&root) || g.identity != identity {
                 return Err("The folder grant changed".into());
             }
