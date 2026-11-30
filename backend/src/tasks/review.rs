@@ -36,8 +36,7 @@ impl Store {
                     self.5.set_mode(
                         &mut db,
                         task,
-                        Mode::parse(r["mode"].as_str().unwrap_or(""))
-                            .map_err(|e| invalid(&e))?,
+                        Mode::parse(r["mode"].as_str().unwrap_or("")).map_err(|e| invalid(&e))?,
                     )
                 }
                 .map_err(|e| invalid(&e))?;
@@ -113,7 +112,7 @@ fn confirm(detail: &str) -> Result<bool, Failure> {
             .args(["-e", script, "--", detail])
             .output()
             .map_err(|e| invalid(&e.to_string()))?;
-        return Ok(r.status.success() && r.stdout.strip_suffix(b"\n") == Some(b"true"));
+        Ok(r.status.success() && r.stdout.strip_suffix(b"\n") == Some(b"true"))
     }
     #[cfg(target_os = "linux")]
     {
@@ -129,7 +128,7 @@ fn confirm(detail: &str) -> Result<bool, Failure> {
             ])
             .status()
             .map_err(|e| invalid(&e.to_string()))?;
-        return Ok(r.success());
+        Ok(r.success())
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {

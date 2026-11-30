@@ -306,9 +306,21 @@ impl Jobs {
     ) -> Result<(), String> {
         let mut db = store.lock().map_err(|_| "Storage unavailable")?;
         let tx = db.transaction().map_err(|e| e.to_string())?;
-        let (run,mode,request,state,output,mut prompt,which,host,model):(String,String,String,String,Option<String>,String,String,Option<String>,Option<String>)=tx.query_row(
-         "SELECT a.id,v.mode,v.proposal,v.state,v.output,p.prompt,c.provider,c.host,a.model FROM tool_review v JOIN agent_run a ON a.id=v.run JOIN tool_prompt p ON p.run=a.id JOIN run_connection c ON c.id=a.id WHERE v.id=?1 AND v.task=?2 AND a.state='awaiting_approval'",
-         params![review,task],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?))).map_err(|e|e.to_string())?;
+        let (turn, mode, request, state, output) = tx.query_row(
+            "SELECT a.id,v.mode,v.proposal,v.state,v.output,p.prompt,c.provider,c.host,a.model
+             FROM tool_review v JOIN agent_run a ON a.id=v.run JOIN tool_prompt p ON p.run=a.id
+             JOIN run_connection c ON c.id=a.id WHERE v.id=?1 AND v.task=?2 AND a.state='awaiting_approval'",
+            params![review,task],|r| Ok((Turn{id:r.get(0)?,task:task.into(),prompt:r.get(5)?,which:r.get(6)?,host:r.get(7)?,model:r.get(8)?},
+                r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,Option<String>>(4)?)))
+            .map_err(|e|e.to_string())?;
+        let Turn {
+            id: run,
+            mut prompt,
+            which,
+            host,
+            model,
+            ..
+        } = turn;
         if !matches!(state.as_str(), "refused" | "succeeded" | "failed") {
             return Err("The action has no result yet".into());
         }
