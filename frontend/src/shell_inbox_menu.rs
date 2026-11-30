@@ -14,6 +14,7 @@ pub(super) fn layer(s: &Workspace, root: El) -> El {
         let copy = id.clone();
         let copy_title = id.clone();
         let export = id.clone();
+        let fork = id.clone();
         let archive = id.clone();
         let pinned = task.pinned;
         let unread = task.unread;
@@ -68,6 +69,16 @@ pub(super) fn layer(s: &Workspace, root: El) -> El {
                 }
                 s.session_menu = None;
             }),
+        )
+        .item(
+            MenuItem::new("Fork from message…")
+                .disabled(
+                    task.parked
+                        || s.current
+                            .as_ref()
+                            .is_some_and(|c| c.task.id == *id && c.last_user.is_none()),
+                )
+                .on_select_tx(move |s: &mut Workspace, tx| crate::fork::open(s, fork.clone(), tx)),
         )
         .item(MenuItem::new("Export…").disabled(s.exporting).on_select_tx(
             move |s: &mut Workspace, tx: &mut Tx| {
