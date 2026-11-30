@@ -24,11 +24,26 @@ pub fn init(db: &Connection) -> Result<()> {
  CREATE TABLE IF NOT EXISTS legacy_handoff(source TEXT NOT NULL,original TEXT NOT NULL,destination TEXT NOT NULL,review TEXT NOT NULL,PRIMARY KEY(source,original));
  CREATE INDEX IF NOT EXISTS import_local ON legacy_import(local_id,kind);
  CREATE TABLE IF NOT EXISTS deleted_import_session(source TEXT NOT NULL, original TEXT NOT NULL, PRIMARY KEY(source,original));
+ CREATE TABLE IF NOT EXISTS legacy_preview_session(source TEXT NOT NULL,original TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(source,original));
+ CREATE TRIGGER IF NOT EXISTS forget_preview_metadata BEFORE DELETE ON task BEGIN
+   DELETE FROM legacy_preview_session WHERE (source,original) IN
+    (SELECT source,original FROM legacy_thread_target WHERE task=OLD.id AND kind='session' AND json_extract(record,'$[0]')='preview');
+ END;
  CREATE TRIGGER IF NOT EXISTS forget_imported_session AFTER DELETE ON task BEGIN
    INSERT OR IGNORE INTO deleted_import_session SELECT source,original FROM legacy_import WHERE local_id=OLD.id AND kind='session';
    DELETE FROM legacy_archive WHERE kind='message-payload' AND (source,json_extract(original,'$[0]')) IN
      (SELECT source,original FROM legacy_import WHERE local_id=OLD.id AND kind='session');
- END;").map_err(e)
+ END;
+ -- Split preview indexes from older imports by session so permanent deletion removes its metadata.
+ INSERT OR IGNORE INTO legacy_preview_session SELECT a.source,i.key,i.value FROM legacy_archive a,json_each(a.payload) i
+ WHERE a.kind='manual-session-state' AND a.original='[\"code-one-preview-manual-sessions\",\"sessions\"]'
+ AND json_type(a.payload)='object' AND i.type='object' AND json_extract(i.value,'$.id')=i.key;
+ DELETE FROM legacy_archive WHERE kind='manual-session-state' AND original='[\"code-one-preview-manual-sessions\",\"sessions\"]' AND json_type(payload)='object';
+ DELETE FROM legacy_preview_session AS p WHERE EXISTS (
+    SELECT 1 FROM legacy_import i WHERE i.source=p.source AND i.kind='manual-task'
+    AND json_extract(i.original,'$[0]')='preview' AND json_extract(i.original,'$[2]')='session'
+    AND json_extract(i.original,'$[3]')=p.original AND NOT EXISTS
+     (SELECT 1 FROM legacy_thread_target t WHERE t.source=i.source AND t.record=i.original));").map_err(e)
 }
 #[derive(Default, Serialize)]
 pub struct Report {

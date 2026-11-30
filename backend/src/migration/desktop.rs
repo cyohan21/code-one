@@ -30,11 +30,26 @@ pub(super) fn copy(c: &mut Copy<'_>) -> Result<()> {
             continue;
         }
         if namespace != "opencode.global.dat" {
-            c.archive(
-                "manual-session-state",
-                &json!([namespace, key]).to_string(),
-                parsed,
-            )?;
+            if key != "sessions" || !parsed.is_object() {
+                c.skip("unrecognized-preview-index");
+                continue;
+            }
+            for (id, record) in parsed.as_object().expect("validated object") {
+                if record["id"].as_str() != Some(id) {
+                    c.skip("unrecognized-preview-record");
+                    continue;
+                }
+                let deleted = c.has_receipts && super::has(c.dst,"legacy_thread_target")? &&
+                    c.dst.query_row("SELECT EXISTS(SELECT 1 FROM legacy_import i WHERE i.source=?1 AND i.kind='manual-task'
+                    AND json_extract(i.original,'$[0]')='preview' AND json_extract(i.original,'$[2]')='session'
+                    AND json_extract(i.original,'$[3]')=?2 AND NOT EXISTS(SELECT 1 FROM legacy_thread_target t WHERE t.source=i.source AND t.record=i.original))",
+                    params![c.source,id],|r|r.get::<_,bool>(0)).map_err(e)?;
+                if deleted {
+                    c.skip("deleted-preview-session");
+                } else if c.add("preview-session-metadata", id, record)? && c.apply {
+                    c.dst.execute("INSERT OR IGNORE INTO legacy_preview_session(source,original,payload) VALUES(?1,?2,?3)",params![c.source,id,record.to_string()]).map_err(e)?;
+                }
+            }
             continue;
         }
         let tags = key
