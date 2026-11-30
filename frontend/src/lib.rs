@@ -39,6 +39,7 @@ pub struct Workspace {
     run: Option<code_one_protocol::tasks::Run>,
     now: f64,
     next_run_check: f64,
+    watching: Option<(String, i64)>,
     management: management::Management,
     confirm_delete: Option<Option<String>>,
     current: Option<Conversation>,
@@ -210,6 +211,14 @@ impl Workspace {
             }
             Event::Connected(Err(e)) => self.status = e,
             Event::Reply(cmd, reply, serial) => {
+                if let Command::WatchRun { id, revision } = cmd.as_ref()
+                    && self
+                        .watching
+                        .as_ref()
+                        .is_some_and(|(key, n)| key == id && n == revision)
+                {
+                    self.watching = None;
+                }
                 if serial {
                     self.busy = false;
                 }
@@ -247,7 +256,14 @@ impl Workspace {
                     Ok(Reply::Editor(value)) => self.editor.receive(value),
                     Ok(Reply::Providers(value)) => self.providers.receive(value),
                     Ok(Reply::Run(run)) => {
-                        if self.current.as_ref().is_some_and(|c| c.task.id == run.task) {
+                        let obsolete_watch = matches!(cmd.as_ref(),Command::WatchRun{id,..} if self.run.as_ref().is_none_or(|active|active.id!=*id));
+                        if !obsolete_watch
+                            && self.current.as_ref().is_some_and(|c| c.task.id == run.task)
+                            && !self
+                                .run
+                                .as_ref()
+                                .is_some_and(|r| r.id == run.id && r.revision > run.revision)
+                        {
                             if let Command::StartRun { request } = cmd.as_ref()
                                 && let Some(sent) = &request.message
                                 && self.composer.text == *sent
@@ -285,7 +301,7 @@ impl Workspace {
                                     });
                             let task = run.task.clone();
                             self.run = Some(run);
-                            self.next_run_check = self.now + 0.35;
+                            self.next_run_check = self.now;
                             if reload {
                                 self.request(Command::Open { id: task });
                             }
@@ -361,6 +377,9 @@ impl Workspace {
                         }
                     }
                     Err(e) => {
+                        if matches!(cmd.as_ref(), Command::WatchRun { .. }) {
+                            self.next_run_check = self.now + 2.;
+                        }
                         if let Command::Permissions { request } = cmd.as_ref() {
                             self.permissions.receive(
                                 serde_json::json!({"task":request["task"],"error":e.clone()}),
@@ -460,16 +479,24 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
         s.providers_request(request);
     }
     tx.wake_after(Duration::from_secs(60));
-    if s.running() {
-        if !s.busy
-            && now >= s.next_run_check
-            && let Some(run) = &s.run
-        {
-            let id = run.id.clone();
-            s.next_run_check = now + 0.35;
-            s.request(Command::ReadRun { id });
+    if s.running()
+        && let Some(run) = &s.run
+    {
+        let key = (run.id.clone(), run.revision);
+        if s.watching.as_ref() != Some(&key) {
+            if now >= s.next_run_check {
+                s.watching = Some(key.clone());
+                s.send_command(
+                    Command::WatchRun {
+                        id: key.0,
+                        revision: key.1,
+                    },
+                    false,
+                );
+            } else {
+                tx.wake_after(Duration::from_secs(2));
+            }
         }
-        tx.wake_after(Duration::from_millis(350));
     }
     changed
 }

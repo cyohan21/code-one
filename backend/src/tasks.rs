@@ -154,6 +154,7 @@ impl Store {
                 };
                 result.map(Reply::Projects).map_err(|e| invalid(&e))
             }
+            Command::WatchRun { .. } => unreachable!(),
             Command::ReadRun { id } => {
                 let run = crate::runs::snapshot(&db, &id).map_err(|e| invalid(&e))?;
                 if run.state == "awaiting_approval" {
@@ -264,9 +265,8 @@ impl Store {
                 ))
             }
             Command::Create { id, prompt, mode } => {
-                let mode =
-                    code_one_backend::tools::Mode::parse(mode.as_deref().unwrap_or("build"))
-                        .map_err(|e| invalid(&e))?;
+                let mode = code_one_backend::tools::Mode::parse(mode.as_deref().unwrap_or("build"))
+                    .map_err(|e| invalid(&e))?;
                 if mode == code_one_backend::tools::Mode::BuildUnrestricted {
                     return Err(invalid(
                         "Choose unrestricted mode in the native app after creating a task",
@@ -424,8 +424,34 @@ pub async fn command(
     {
         return Err((StatusCode::FORBIDDEN, "Use the host folder picker".into()));
     }
+    if let Command::WatchRun { id, revision } = cmd {
+        // Register before reading SQLite so an intervening commit cannot be missed.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let change = store.2.1.notified();
+            tokio::pin!(change);
+            change.as_mut().enable();
+            let reader = store.clone();
+            let key = id.clone();
+            let reply = tokio::task::spawn_blocking(move || {
+                reader.run_from(Command::ReadRun { id: key }, false)
+            })
+            .await
+            .map_err(|_| invalid("Run observer stopped"))??;
+            if !matches!(&reply,Reply::Run(r) if r.revision==revision && matches!(r.state.as_str(),"running"|"awaiting_approval"))
+                || tokio::time::timeout_at(deadline, change).await.is_err()
+            {
+                return Ok(Json(reply));
+            }
+        }
+    }
+    let notify = matches!(
+        cmd,
+        Command::Permissions { .. } | Command::CancelRun { .. } | Command::DeleteArchived { .. }
+    )
+    .then(|| store.2.1.clone());
     let native = !headers.contains_key("origin") && !headers.contains_key("sec-fetch-site");
-    tokio::task::spawn_blocking(move || store.run_from(cmd, native))
+    let reply = tokio::task::spawn_blocking(move || store.run_from(cmd, native))
         .await
         .map_err(|_| {
             (
@@ -433,5 +459,9 @@ pub async fn command(
                 "Storage worker stopped".into(),
             )
         })?
-        .map(Json)
+        .map(Json);
+    if let Some(notify) = notify {
+        notify.notify_waiters();
+    }
+    reply
 }

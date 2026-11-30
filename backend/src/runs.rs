@@ -12,7 +12,10 @@ use std::{
 
 pub(crate) type Db = Arc<Mutex<Connection>>;
 #[derive(Clone, Default)]
-pub struct Jobs(Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>);
+pub struct Jobs(
+    Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    pub(crate) Arc<tokio::sync::Notify>,
+);
 pub fn init(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS agent_run(
         id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
@@ -22,12 +25,19 @@ pub fn init(db: &Connection) -> rusqlite::Result<()> {
         CREATE TABLE IF NOT EXISTS run_connection(id TEXT PRIMARY KEY REFERENCES agent_run(id) ON DELETE CASCADE,provider TEXT NOT NULL,host TEXT);
         CREATE TABLE IF NOT EXISTS tool_prompt(run TEXT PRIMARY KEY REFERENCES agent_run(id) ON DELETE CASCADE,prompt TEXT NOT NULL);
         CREATE TRIGGER IF NOT EXISTS drop_finished_prompt AFTER UPDATE OF state ON agent_run WHEN NEW.state NOT IN ('running','awaiting_approval') BEGIN DELETE FROM tool_prompt WHERE run=NEW.id; END;
-        UPDATE agent_run SET state='interrupted',error='The backend restarted' WHERE state IN ('running','awaiting_approval');")
+        UPDATE agent_run SET state='interrupted',error='The backend restarted' WHERE state IN ('running','awaiting_approval');")?;
+    if !db.column_exists(None, "agent_run", "revision")? {
+        db.execute_batch("ALTER TABLE agent_run ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")?;
+    }
+    db.execute_batch(
+        "CREATE TRIGGER IF NOT EXISTS run_revision AFTER UPDATE OF state,body,error ON agent_run
+        BEGIN UPDATE agent_run SET revision=revision+1 WHERE id=NEW.id; END;",
+    )
 }
 
 pub fn snapshot(db: &Connection, id: &str) -> Result<Run, String> {
     db.query_row(
-        "SELECT id,task_id,state,body,error FROM agent_run WHERE id=?1",
+        "SELECT id,task_id,state,body,error,revision FROM agent_run WHERE id=?1",
         [id],
         |r| {
             Ok(Run {
@@ -46,6 +56,7 @@ pub fn snapshot(db: &Connection, id: &str) -> Result<Run, String> {
                     }
                 },
                 error: r.get(4)?,
+                revision: r.get(5)?,
             })
         },
     )
@@ -241,6 +252,7 @@ impl Jobs {
                         "UPDATE agent_run SET body=body||?2 WHERE id=?1 AND state='running'",
                         params![id, part],
                     );
+                    jobs.1.notify_waiters();
                 }
             };
             let result = match which.as_str() {
@@ -283,6 +295,7 @@ impl Jobs {
                 }
                 let _ = crate::activity::sync(&db, &logs, &task);
             }
+            jobs.1.notify_waiters();
             if let Ok(mut jobs) = jobs.0.lock()
                 && jobs.get(&id).is_some_and(|c| Arc::ptr_eq(c, &cancel))
             {

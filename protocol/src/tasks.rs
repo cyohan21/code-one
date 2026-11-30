@@ -39,6 +39,10 @@ pub enum Command {
         #[serde(flatten)]
         request: RunRequest,
     },
+    WatchRun {
+        id: String,
+        revision: i64,
+    },
     ReadRun {
         id: String,
     },
@@ -97,6 +101,7 @@ pub struct Message {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Run {
+    pub revision: i64,
     pub id: String,
     pub task: String,
     pub state: String,
