@@ -487,36 +487,42 @@ fn inbox(s: &Workspace) -> El {
                     )
                     .color(c.text_faint)
                     .group_opacity(1., 0.)
-            }))
-            .child(
-                tool(
-                    &glyph::ARCHIVE,
-                    &format!("Archive {}", item.title),
-                    &format!("archive-{archive}"),
-                )
-                .size(24., 24.)
-                .press_on_return()
-                .pin(None, Some(-4.), Some(0.), None)
-                .group_opacity(0., 1.)
-                .focus_ring(1., -1., c.border_focus)
-                .on_press(move |s: &mut Workspace| s.archive(archive.clone())),
-            );
+            }));
+        // Keep the row and Archive as sibling buttons in both accessibility trees.
+        let archive_button = tool(
+            &glyph::ARCHIVE,
+            &format!("Archive {}", item.title),
+            &format!("archive-{archive}"),
+        )
+        .size(24., 24.)
+        .press_on_return()
+        .pin(None, Some(26.), Some(8.), None)
+        .group_opacity(0., 1.)
+        .focus_ring(1., -1., c.border_focus)
+        .on_press(move |s: &mut Workspace| s.archive(archive.clone()));
+        let row_key = format!("inbox-row-{id}");
+        let card = inbox_card(
+            &item.title,
+            project,
+            &format!("task-{id}"),
+            active,
+            Some(end),
+        )
+        .on_press(move |s: &mut Workspace| {
+            s.inbox_drawer = false;
+            s.navigate(Some(id.clone()));
+        });
         items = items.child(
-            inbox_card(
-                &item.title,
-                project,
-                &format!("task-{id}"),
-                active,
-                Some(end),
-            )
-            .hover_group_focus()
-            .on_secondary_press(move |s: &mut Workspace, point, _| {
-                s.session_menu = Some((menu_id.clone(), Some(point)))
-            })
-            .on_press(move |s: &mut Workspace| {
-                s.inbox_drawer = false;
-                s.navigate(Some(id.clone()));
-            }),
+            el().key(row_key)
+                .w_full()
+                .radius(6.)
+                .hover(c.hover)
+                .hover_group_focus()
+                .on_secondary_press(move |s: &mut Workspace, point, _| {
+                    s.session_menu = Some((menu_id.clone(), Some(point)))
+                })
+                .child(card)
+                .child(archive_button),
         );
     }
     inbox = inbox.child(items);
