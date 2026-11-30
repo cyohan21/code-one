@@ -1,4 +1,5 @@
 mod runs;
+mod scheduler;
 mod tasks;
 use axum::{
     Json, Router,
@@ -90,6 +91,20 @@ async fn main() -> io::Result<()> {
         ));
     }
     let _lock = lock_profile(&root)?;
+    if let Some(action @ ("--import" | "--dry-run-import")) = std::env::args().nth(1).as_deref() {
+        let source = std::env::args_os()
+            .nth(2)
+            .ok_or_else(|| io::Error::other("Supply the path to a legacy SQLite file"))?;
+        let key = std::env::args()
+            .nth(3)
+            .ok_or_else(|| io::Error::other("Supply a stable source profile identifier"))?;
+        let store = tasks::Store::open(&root).map_err(io::Error::other)?;
+        let report = store
+            .migration(Path::new(&source), &key, action == "--import")
+            .map_err(io::Error::other)?;
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let connection = Connection {
         port: listener.local_addr()?.port(),
@@ -100,6 +115,7 @@ async fn main() -> io::Result<()> {
     file.flush()?;
     file.persist(root.join("connection.json"))?;
     let store = tasks::Store::open(&root).map_err(io::Error::other)?;
+    store.start_scheduler();
     let task_api = Router::new()
         .route(
             code_one_protocol::tasks::COMMAND,

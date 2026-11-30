@@ -1,3 +1,4 @@
+mod editor;
 mod management;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
@@ -17,7 +18,7 @@ use std::{
 
 enum Event {
     Connected(Result<(), String>),
-    Reply(Box<Command>, Result<Reply, String>),
+    Reply(Box<Command>, Result<Reply, String>, bool),
 }
 #[derive(Default)]
 pub struct Workspace {
@@ -37,6 +38,10 @@ pub struct Workspace {
     current: Option<Conversation>,
     composer: TextEdit,
     editor_layout: bool,
+    editor: editor::Editor,
+    agent_panel: bool,
+    panel_width: f32,
+    resize_start: f32,
     queue: VecDeque<Command>,
     busy: bool,
     connected: bool,
@@ -44,7 +49,7 @@ pub struct Workspace {
 }
 impl Workspace {
     fn providers_request(&mut self, request: serde_json::Value) {
-        self.request(Command::Providers { request });
+        self.send_command(Command::Providers { request }, false);
     }
     fn running(&self) -> bool {
         self.run.as_ref().is_some_and(|r| {
@@ -59,6 +64,9 @@ impl Workspace {
             model: None,
         });
     }
+    fn editor_request(&mut self, request: serde_json::Value) {
+        self.send_command(Command::Editor { request }, false);
+    }
     fn management_request(&mut self, request: serde_json::Value) {
         self.request(Command::Management { request });
     }
@@ -70,23 +78,26 @@ impl Workspace {
         if self.busy || !self.connected {
             return;
         }
-        let (Some(tx), Some(wake)) = (self.sender.clone(), self.wake.clone()) else {
-            return;
-        };
         let Some(cmd) = self.queue.pop_front() else {
             return;
         };
         self.busy = true;
+        self.send_command(cmd, true);
+    }
+    fn send_command(&self, cmd: Command, serial: bool) {
+        let (Some(tx), Some(wake)) = (self.sender.clone(), self.wake.clone()) else {
+            return;
+        };
         #[cfg(not(target_arch = "wasm32"))]
         std::thread::spawn(move || {
             let reply = native::command(&cmd).map_err(|e| e.to_string());
-            let _ = tx.send(Event::Reply(Box::new(cmd), reply));
+            let _ = tx.send(Event::Reply(Box::new(cmd), reply, serial));
             wake();
         });
         #[cfg(target_arch = "wasm32")]
         wasm_bindgen_futures::spawn_local(async move {
             let reply = web::command(&cmd).await;
-            let _ = tx.send(Event::Reply(Box::new(cmd), reply));
+            let _ = tx.send(Event::Reply(Box::new(cmd), reply, serial));
             wake();
         });
     }
@@ -154,13 +165,18 @@ impl Workspace {
                 self.status.clear();
                 self.request(Command::List { archived: false });
                 self.request(Command::Restore);
+                let request = self.providers.refresh();
+                self.providers_request(request);
             }
             Event::Connected(Err(e)) => self.status = e,
-            Event::Reply(cmd, reply) => {
-                self.busy = false;
+            Event::Reply(cmd, reply, serial) => {
+                if serial {
+                    self.busy = false;
+                }
                 match reply {
                     Ok(Reply::Management(value)) => self.management.receive(value),
-                    Ok(Reply::Projects(_) | Reply::Editor(_)) => {}
+                    Ok(Reply::Projects(_)) => {}
+                    Ok(Reply::Editor(value)) => self.editor.receive(value),
                     Ok(Reply::Providers(value)) => self.providers.receive(value),
                     Ok(Reply::Run(run)) => {
                         if self.current.as_ref().is_some_and(|c| c.task.id == run.task) {
@@ -256,6 +272,9 @@ impl Workspace {
                         }
                     }
                     Err(e) => {
+                        if matches!(cmd.as_ref(), Command::Editor { .. }) {
+                            self.editor.receive(serde_json::json!({"error":e}));
+                        }
                         if matches!(cmd.as_ref(), Command::Providers { .. }) {
                             self.providers.failed();
                         }
@@ -309,6 +328,10 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
             tx.wake_after(Duration::from_millis(250));
         }
     }
+    if let Some(request) = s.providers.monitor_if_due() {
+        s.providers_request(request);
+    }
+    tx.wake_after(Duration::from_secs(60));
     if s.running() {
         if !s.busy
             && now >= s.next_run_check

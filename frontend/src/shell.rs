@@ -26,12 +26,13 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     } else {
         "Switch to Editor"
     };
-    let bar = row()
+    let mut bar = row()
         .child(
             button("⚙", "settings")
                 .label("Settings")
                 .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::General)),
         )
+        .child(usage_ring(s))
         .w_full()
         .center_y()
         .gap(8.)
@@ -46,6 +47,19 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             s.editor_layout = !s.editor_layout;
             s.remember();
         }));
+    if s.editor_layout {
+        bar = bar.child(
+            button(
+                if s.agent_panel {
+                    "Hide agent"
+                } else {
+                    "Show agent"
+                },
+                "toggle-agent",
+            )
+            .on_press(|s: &mut Workspace| s.agent_panel = !s.agent_panel),
+        );
+    }
     let mut inbox = col()
         .w(216.)
         .h_full()
@@ -163,10 +177,78 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 .color(p.text_secondary),
         );
     }
-    col()
-        .w_full()
-        .h_full()
-        .fill(p.bg)
-        .child(bar)
-        .child(row().w_full().grow(1.).shrink().child(inbox).child(body))
+    let surface = if s.editor_layout {
+        let mut content = row()
+            .grow(1.)
+            .shrink()
+            .w_full()
+            .child(col().grow(1.).shrink().h_full().child(s.editor.view(_cx)));
+        if s.agent_panel {
+            let width = if s.panel_width > 0. {
+                s.panel_width
+            } else {
+                350.
+            };
+            let separator = el()
+                .key("agent-divider")
+                .role("separator")
+                .label("Resize agent panel")
+                .w(6.)
+                .h_full()
+                .fill(p.control_off)
+                .on_drag(move |s: &mut Workspace, drag, _| match drag.phase {
+                    rune::Phase::Down => s.resize_start = width,
+                    rune::Phase::Move => {
+                        s.panel_width = (s.resize_start - drag.dx).clamp(220., 700.)
+                    }
+                    rune::Phase::Up => {}
+                });
+            content = content
+                .child(separator)
+                .child(col().w(width).h_full().child(body));
+        }
+        content
+    } else {
+        row().w_full().grow(1.).shrink().child(inbox).child(body)
+    };
+    col().w_full().h_full().fill(p.bg).child(bar).child(surface)
+}
+
+fn usage_ring(s: &Workspace) -> El {
+    use rune::{LineCap, Shape, canvas};
+    let p = tok::theme(true);
+    let left = s.providers.remaining();
+    let path = |fraction: f32| {
+        (0..=48)
+            .map(|step| {
+                let angle = std::f32::consts::TAU * fraction * step as f32 / 48.;
+                [10. + 8. * angle.sin(), 10. - 8. * angle.cos()]
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut ring = Shape::new().stroke_with(path(1.), true, 2., LineCap::Round, p.control_off);
+    if let Some(n) = left.filter(|&v| v > 0) {
+        ring = ring.stroke_with(
+            path(n as f32 / 100.),
+            false,
+            2.,
+            LineCap::Round,
+            if n <= 10 {
+                rune::Color::p3(0.9, 0.27, 0.27)
+            } else {
+                p.text
+            },
+        );
+    }
+    let label = left
+        .map(|v| format!("Usage: {v}% remaining"))
+        .unwrap_or_else(|| "Usage: limits unavailable".into());
+    el().key("usage")
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .size(30., 30.)
+        .center()
+        .child(canvas(ring).size(20., 20.))
+        .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::Usage))
 }

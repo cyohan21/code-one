@@ -11,6 +11,7 @@ pub struct Store(
     Arc<Mutex<Connection>>,
     Arc<code_one_backend::editor_api::EditorApi>,
     crate::runs::Jobs,
+    Arc<std::sync::OnceLock<std::sync::mpsc::SyncSender<()>>>,
 );
 type Failure = (StatusCode, String);
 fn db_error(e: rusqlite::Error) -> Failure {
@@ -36,13 +37,34 @@ impl Store {
         code_one_backend::automations::init(&db)?;
         crate::runs::init(&db)?;
         code_one_backend::projects::init(&db)?;
+        code_one_backend::migration::init(&db)?;
+        let ms = chrono::Utc::now().timestamp_millis();
+        code_one_backend::automations::recover_interrupted(&db, i64::MAX, ms)?;
         Ok(Self(
             Arc::new(Mutex::new(db)),
             Arc::default(),
             Default::default(),
+            Arc::default(),
         ))
     }
 
+    pub fn migration(
+        &self,
+        path: &Path,
+        key: &str,
+        copy: bool,
+    ) -> Result<code_one_backend::migration::Report, String> {
+        let mut db = self.0.lock().map_err(|_| "Storage unavailable")?;
+        if copy {
+            code_one_backend::migration::import(&mut db, path, key)
+        } else {
+            code_one_backend::migration::dry_run(&db, path, key)
+        }
+    }
+    pub fn start_scheduler(&self) {
+        self.3
+            .get_or_init(|| crate::scheduler::start(self.0.clone()));
+    }
     pub fn run(&self, command: Command) -> Result<Reply, Failure> {
         if let Command::Editor { request } = command {
             return self
@@ -140,9 +162,13 @@ impl Store {
             }
             Command::Editor { .. } => unreachable!(),
             Command::Management { request } => {
-                code_one_backend::management_api::dispatch(&mut db, request)
+                let result = code_one_backend::management_api::dispatch(&mut db, request)
                     .map(Reply::Management)
-                    .map_err(|e| invalid(&e))
+                    .map_err(|e| invalid(&e));
+                if let Some(wake) = self.3.get() {
+                    let _ = wake.try_send(());
+                }
+                result
             }
             Command::Restore => {
                 let (selected, editor) = db

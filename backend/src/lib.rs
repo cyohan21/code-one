@@ -7,3 +7,5 @@ pub mod provider;
 pub mod providers_api;
 pub mod skills;
 pub mod workspace;
+
+pub mod migration;
