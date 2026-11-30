@@ -51,6 +51,36 @@ impl Store {
             )
         })?;
         match command {
+            Command::Archive { id } => {
+                let tx = db.transaction().map_err(db_error)?;
+                if tx
+                    .execute("UPDATE task SET archived=1 WHERE id=?1", [&id])
+                    .map_err(db_error)?
+                    == 0
+                {
+                    return Err(missing());
+                }
+                tx.execute("UPDATE app_view SET selected=NULL WHERE selected=?1", [&id])
+                    .map_err(db_error)?;
+                tx.commit().map_err(db_error)?;
+                Ok(Reply::Saved)
+            }
+            Command::RestoreArchive { id } => {
+                db.execute(
+                    "UPDATE task SET archived=0 WHERE archived=1 AND (?1 IS NULL OR id=?1)",
+                    [&id],
+                )
+                .map_err(db_error)?;
+                Ok(Reply::Saved)
+            }
+            Command::DeleteArchived { id } => {
+                db.execute(
+                    "DELETE FROM task WHERE archived=1 AND (?1 IS NULL OR id=?1)",
+                    [&id],
+                )
+                .map_err(db_error)?;
+                Ok(Reply::Saved)
+            }
             Command::Editor { .. } => unreachable!(),
             Command::Management { request } => {
                 code_one_backend::management_api::dispatch(&mut db, request)

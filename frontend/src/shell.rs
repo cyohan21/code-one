@@ -2,7 +2,7 @@ use super::Workspace;
 
 use rune::{Cx, El, ScrollSpec, col, el, row, text, text_input, tok};
 
-fn button(label: &str, key: &str) -> El {
+pub(super) fn button(label: &str, key: &str) -> El {
     let p = tok::theme(true);
     el().key(key)
         .role("button")
@@ -18,12 +18,20 @@ fn button(label: &str, key: &str) -> El {
 
 pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     let p = tok::theme(true);
+    if s.settings.is_some() {
+        return crate::settings::view(s, _cx);
+    }
     let switch = if s.editor_layout {
         "Switch to Agent"
     } else {
         "Switch to Editor"
     };
     let bar = row()
+        .child(
+            button("⚙", "settings")
+                .label("Settings")
+                .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::General)),
+        )
         .w_full()
         .center_y()
         .gap(8.)
@@ -47,11 +55,26 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         .child(button("New task", "new").on_press(|s: &mut Workspace| s.navigate(None)));
     for item in &s.tasks {
         let id = item.id.clone();
-        inbox = inbox.child(button(&item.title, &format!("task-{}", item.id)).on_press(
-            move |s: &mut Workspace| {
-                s.navigate(Some(id.clone()));
-            },
-        ));
+        let archive = id.clone();
+        inbox = inbox.child(
+            row()
+                .w_full()
+                .gap(4.)
+                .child(
+                    button(&item.title, &format!("task-{}", item.id))
+                        .grow(1.)
+                        .on_press(move |s: &mut Workspace| s.navigate(Some(id.clone()))),
+                )
+                .child(
+                    button("⌑", &format!("archive-{}", item.id))
+                        .label("Archive task")
+                        .on_press(move |s: &mut Workspace| {
+                            s.request(code_one_protocol::tasks::Command::Archive {
+                                id: archive.clone(),
+                            })
+                        }),
+                ),
+        );
     }
     let field = text_input(&s.composer, tok::type_::BODY)
         .key("composer")

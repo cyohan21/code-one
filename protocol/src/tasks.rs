@@ -12,6 +12,15 @@ pub enum Command {
         request: serde_json::Value,
     },
     Restore,
+    Archive {
+        id: String,
+    },
+    RestoreArchive {
+        id: Option<String>,
+    },
+    DeleteArchived {
+        id: Option<String>,
+    },
     Remember {
         selected: Option<String>,
         editor: bool,

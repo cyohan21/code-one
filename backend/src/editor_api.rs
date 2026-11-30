@@ -125,7 +125,7 @@ impl EditorApi {
                 }
                 Ok(result)
             }
-            "notebook" => Ok(json!(Notebook::open(&workspace, root, path)?)),
+            "notebook" => Ok(json!(Notebook::open(workspace, root, path)?)),
             "run" | "complete" | "interrupt" | "restart" | "lab" => {
                 let name = r["kernel"].as_str().unwrap_or("python3");
                 let key = (root, path.to_string());
@@ -147,7 +147,7 @@ impl EditorApi {
                         if matches!(op, "interrupt" | "restart" | "complete") {
                             return Err(bad("Run a notebook cell to start the kernel"));
                         }
-                        *guard = Some(Kernel::launch(&workspace, root, path, name)?);
+                        *guard = Some(Kernel::launch(workspace, root, path, name)?);
                     }
                     guard.as_ref().unwrap().clone()
                 };

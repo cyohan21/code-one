@@ -1,5 +1,7 @@
+mod management;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
+mod settings;
 mod shell;
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -23,6 +25,10 @@ pub struct Workspace {
     inbox: Option<Receiver<Event>>,
     wake: Option<Waker>,
     tasks: Vec<Task>,
+    archived: Vec<Task>,
+    settings: Option<settings::Page>,
+    management: management::Management,
+    confirm_delete: Option<Option<String>>,
     current: Option<Conversation>,
     composer: TextEdit,
     editor_layout: bool,
@@ -32,6 +38,9 @@ pub struct Workspace {
     navigation: Option<Option<String>>,
 }
 impl Workspace {
+    fn management_request(&mut self, request: serde_json::Value) {
+        self.request(Command::Management { request });
+    }
     fn request(&mut self, cmd: Command) {
         self.queue.push_back(cmd);
         self.dispatch();
@@ -129,8 +138,15 @@ impl Workspace {
             Event::Reply(cmd, reply) => {
                 self.busy = false;
                 match reply {
-                    Ok(Reply::Management(_) | Reply::Editor(_)) => {}
-                    Ok(Reply::Tasks(list)) => self.tasks = list,
+                    Ok(Reply::Management(value)) => self.management.receive(value),
+                    Ok(Reply::Editor(_)) => {}
+                    Ok(Reply::Tasks(list)) => {
+                        if matches!(cmd.as_ref(), Command::List { archived: true }) {
+                            self.archived = list;
+                        } else {
+                            self.tasks = list;
+                        }
+                    }
                     Ok(Reply::View { selected, editor }) => {
                         self.editor_layout = editor;
                         if let Some(id) = selected {
@@ -148,6 +164,21 @@ impl Workspace {
                         self.remember();
                     }
                     Ok(Reply::Saved) => {
+                        match cmd.as_ref() {
+                            Command::Archive { id } => {
+                                if self.current.as_ref().is_some_and(|c| c.task.id == *id) {
+                                    self.current = None;
+                                    self.composer.clear();
+                                }
+                                self.request(Command::List { archived: false });
+                            }
+                            Command::RestoreArchive { .. } | Command::DeleteArchived { .. } => {
+                                self.confirm_delete = None;
+                                self.request(Command::List { archived: true });
+                                self.request(Command::List { archived: false });
+                            }
+                            _ => {}
+                        }
                         if let Command::Draft { id, text, .. } = *cmd
                             && let Some(task) = self.current.as_mut()
                             && task.task.id == id
@@ -156,6 +187,9 @@ impl Workspace {
                         }
                     }
                     Err(e) => {
+                        if matches!(cmd.as_ref(), Command::Management { .. }) {
+                            self.management.receive(serde_json::json!({"error":e}));
+                        }
                         self.status = e;
                         self.navigation = None;
                     }
