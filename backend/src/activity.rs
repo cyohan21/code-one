@@ -9,7 +9,8 @@ pub fn init(db: &Connection, root: &Path) -> Result<Vec<String>, String> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS activity(sequence INTEGER PRIMARY KEY,task_id TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE, at TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now')),detail TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS activity_task ON activity(task_id,sequence);
         CREATE TRIGGER IF NOT EXISTS activity_create AFTER INSERT ON task BEGIN INSERT INTO activity(task_id,detail) VALUES(NEW.id,'Task created'); END;
-        CREATE TRIGGER IF NOT EXISTS activity_archive AFTER UPDATE OF archived ON task WHEN NEW.archived!=OLD.archived BEGIN INSERT INTO activity(task_id,detail) VALUES(NEW.id,CASE NEW.archived WHEN 1 THEN 'Task archived' ELSE 'Task restored' END); END;
+        DROP TRIGGER IF EXISTS activity_archive;
+        CREATE TRIGGER activity_archive AFTER UPDATE OF archived ON task WHEN NEW.archived!=OLD.archived AND NEW.archived<>2 AND OLD.archived<>2 BEGIN INSERT INTO activity(task_id,detail) VALUES(NEW.id,CASE NEW.archived WHEN 1 THEN 'Task archived' ELSE 'Task restored' END); END;
         CREATE TRIGGER IF NOT EXISTS activity_run AFTER INSERT ON agent_run BEGIN INSERT INTO activity(task_id,detail) VALUES(NEW.task_id,'Agent started · '||COALESCE(NEW.model,'default model')); END;
         CREATE TRIGGER IF NOT EXISTS activity_end AFTER UPDATE OF state ON agent_run WHEN NEW.state!=OLD.state BEGIN INSERT INTO activity(task_id,detail) VALUES(NEW.task_id,'Agent '||NEW.state); END;").map_err(|e|e.to_string())?;
     // Keep crash recovery proportional to the number of unfinished exports.

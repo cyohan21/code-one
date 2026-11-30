@@ -119,7 +119,7 @@ pub(super) fn read(db: &Connection, since: i64, current: Option<&str>) -> rusqli
             .query_row(
                 "SELECT t.archived,CASE WHEN coalesce(c.draft,1)>?2 THEN t.draft END,
             coalesce(c.history,1)>?2,coalesce(c.permissions,1)>?2
-            FROM task t LEFT JOIN task_changed c ON c.task=t.id WHERE t.id=?1",
+            FROM task t LEFT JOIN task_changed c ON c.task=t.id WHERE t.id=?1 AND t.archived<>2",
                 rusqlite::params![id, since],
                 |r| {
                     Ok((

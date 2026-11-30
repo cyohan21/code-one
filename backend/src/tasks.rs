@@ -1,4 +1,5 @@
 mod changes;
+mod deletion;
 mod find;
 mod fork;
 mod parked;
@@ -22,6 +23,7 @@ pub struct Store(
     Arc<std::sync::OnceLock<std::sync::mpsc::SyncSender<()>>>,
     Arc<std::path::PathBuf>,
     Arc<code_one_backend::tools::Host>,
+    std::sync::mpsc::SyncSender<()>,
 );
 type Failure = (StatusCode, String);
 fn db_error(e: rusqlite::Error) -> Failure {
@@ -57,6 +59,7 @@ impl Store {
         parked::init(&db)?;
         fork::init(&db)?;
         time::schema(&mut db)?;
+        deletion::init(&db)?;
         Ok(db)
     }
     pub fn open(root: &Path) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
@@ -82,13 +85,17 @@ impl Store {
                 }
             });
         }
+        let jobs = crate::runs::Jobs::default();
+        let logs = Arc::new(logs);
+        let deletion = deletion::worker(db.clone(), jobs.clone(), logs.clone());
         Ok(Self(
             db,
             Arc::default(),
-            Default::default(),
+            jobs,
             Arc::default(),
-            Arc::new(logs),
+            logs,
             Arc::default(),
+            deletion,
         ))
     }
 
@@ -329,10 +336,19 @@ impl Store {
                 tx.commit().map_err(db_error)?;
                 Ok(Reply::Saved)
             }
+            Command::DeleteSession { id, token } => {
+                let reply = deletion::stage(&mut db, &id, &token)?;
+                let _ = self.6.try_send(());
+                Ok(reply)
+            }
+            Command::UndoDeleteSession { id, token } => deletion::undo(&mut db, &id, &token),
             Command::Archive { id } => {
                 let tx = db.transaction().map_err(db_error)?;
                 if tx
-                    .execute("UPDATE task SET archived=1 WHERE id=?1", [&id])
+                    .execute(
+                        "UPDATE task SET archived=1 WHERE id=?1 AND archived IN (0,1)",
+                        [&id],
+                    )
                     .map_err(db_error)?
                     == 0
                 {
@@ -682,7 +698,7 @@ fn history_page(
 }
 fn conversation(db: &Connection, id: &str, page: Option<(i64, bool)>) -> Result<Reply, Failure> {
     let (title, draft, pinned, unread, parked, needs_attention, updated_ms, running_since_ms) = db
-        .query_row("SELECT t.title,t.draft,coalesce(i.pinned,0),coalesce(i.unread,0),EXISTS(SELECT 1 FROM new_draft d WHERE d.task=t.id),EXISTS(SELECT 1 FROM agent_run a WHERE a.task_id=t.id AND a.state='awaiting_approval'),t.updated_ms,r.created*1000 FROM task t LEFT JOIN agent_run r ON r.task_id=t.id AND r.state='running' LEFT JOIN task_inbox i ON i.task=t.id WHERE t.id=?1", [id], |r| {
+        .query_row("SELECT t.title,t.draft,coalesce(i.pinned,0),coalesce(i.unread,0),EXISTS(SELECT 1 FROM new_draft d WHERE d.task=t.id),EXISTS(SELECT 1 FROM agent_run a WHERE a.task_id=t.id AND a.state='awaiting_approval'),t.updated_ms,r.created*1000 FROM task t LEFT JOIN agent_run r ON r.task_id=t.id AND r.state='running' LEFT JOIN task_inbox i ON i.task=t.id WHERE t.id=?1 AND t.archived<>2", [id], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
         })
         .optional()

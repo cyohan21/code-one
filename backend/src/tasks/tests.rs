@@ -421,3 +421,127 @@ fn session_fork_copies_the_committed_prefix_without_replaying_actions_or_grants(
         .unwrap();
     assert!(store.run_from(fork_command(), false).is_err());
 }
+
+#[test]
+fn active_delete_undo_is_single_use_and_restart_cleans_only_its_target() {
+    let home = tempfile::tempdir().unwrap();
+    let store = Store::open(home.path()).unwrap();
+    let id = create(&store);
+    let other = create(&store);
+    let stage = |id: &str, token: &str| Command::DeleteSession {
+        id: id.into(),
+        token: token.into(),
+    };
+    let undo = |id: &str, token: &str| Command::UndoDeleteSession {
+        id: id.into(),
+        token: token.into(),
+    };
+    let token = Uuid::new_v4().to_string();
+    let another = Uuid::new_v4().to_string();
+    assert!(store.run_from(stage("", &token), false).is_err());
+    assert!(store.run_from(stage(&id, ""), false).is_err());
+    store.run_from(stage(&id, &token), false).unwrap();
+    assert!(
+        matches!(store.run_from(stage(&id,&token),false),Ok(Reply::DeleteWindow{remaining_ms}) if (1..=8000).contains(&remaining_ms))
+    );
+    assert!(store.run_from(stage(&id, &another), false).is_err());
+    assert!(store.run_from(undo(&id, &another), false).is_err());
+    assert!(store.run_from(undo(&other, &token), false).is_err());
+    assert!(
+        store
+            .run_from(Command::Archive { id: id.clone() }, false)
+            .is_err()
+    );
+    store
+        .run_from(Command::DeleteArchived { id: None }, false)
+        .unwrap();
+    store
+        .run_from(Command::RestoreArchive { id: None }, false)
+        .unwrap();
+    assert!(
+        store
+            .run_from(Command::Open { id: id.clone() }, false)
+            .is_err()
+    );
+    store.run_from(undo(&id, &token), false).unwrap();
+    assert!(store.run_from(stage(&id, &token), false).is_err());
+    let task = open(&store, Command::Open { id: id.clone() });
+    assert_eq!(task.messages.len(), 1);
+    store
+        .run_from(Command::Archive { id: other.clone() }, false)
+        .unwrap();
+    assert!(store.run_from(stage(&other, &another), false).is_err());
+    let parked = Uuid::new_v4().to_string();
+    {
+        let db = store.0.lock().unwrap();
+        db.execute("INSERT INTO task(id,title) VALUES(?,'Unsent')", [&parked])
+            .unwrap();
+        db.execute("INSERT INTO new_draft VALUES(?)", [&parked])
+            .unwrap();
+        db.execute(
+            "INSERT INTO agent_run(id,task_id,state) VALUES('pending',?,'awaiting_approval')",
+            [&id],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO tool_prompt VALUES('pending','private prompt')",
+            [],
+        )
+        .unwrap();
+        db.execute("INSERT INTO chat_image(id,owner,name,mime,data) VALUES('pic',?,'one.png','image/png',X'00')",[&id]).unwrap();
+    }
+    assert!(store.run_from(stage(&parked, &another), false).is_err());
+    store.run_from(stage(&id, &another), false).unwrap();
+    drop(store);
+    let log = home.path().join("activity").join(format!("{id}.log"));
+    assert!(log.is_file());
+    let db = Store::open_database(home.path()).unwrap();
+    db.execute("UPDATE session_delete SET due=0 WHERE task=?", [&id])
+        .unwrap();
+    drop(db);
+    let store = Store::open(home.path()).unwrap();
+    for _ in 0..100 {
+        if !log.is_file() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!log.exists());
+    assert!(store.run_from(undo(&id, &another), false).is_err());
+    assert!(
+        store
+            .run_from(
+                Command::Create {
+                    id: id.clone(),
+                    prompt: "A private sample".into(),
+                    mode: None,
+                    scope: None
+                },
+                false
+            )
+            .is_err()
+    );
+    let db = store.0.lock().unwrap();
+    for table in ["agent_run", "tool_prompt", "chat_image", "session_delete"] {
+        assert_eq!(
+            db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+    for (task, state) in [(&other, 1), (&parked, 0)] {
+        assert_eq!(
+            db.query_row("SELECT archived FROM task WHERE id=?", [task], |r| r
+                .get::<_, i32>(0))
+                .unwrap(),
+            state
+        );
+    }
+    assert!(
+        db.query_row("PRAGMA foreign_key_check", [], |_| Ok(()))
+            .optional()
+            .unwrap()
+            .is_none()
+    );
+}

@@ -118,6 +118,14 @@ pub enum Command {
         id: String,
         edit: InboxEdit,
     },
+    DeleteSession {
+        id: String,
+        token: String,
+    },
+    UndoDeleteSession {
+        id: String,
+        token: String,
+    },
     Archive {
         id: String,
     },
@@ -248,6 +256,9 @@ pub struct ForkPoint {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Reply {
+    DeleteWindow {
+        remaining_ms: i64,
+    },
     TextMatch(Option<(crate::transcript::Match, crate::transcript::Page)>),
     ForkPoints {
         rows: Vec<ForkPoint>,
