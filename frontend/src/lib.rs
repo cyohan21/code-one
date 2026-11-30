@@ -31,6 +31,7 @@ use std::{
 };
 
 enum Event {
+    Redraw,
     FileContext(composer::PickedText),
     ExportResult(Result<(), String>),
     #[cfg(not(target_arch = "wasm32"))]
@@ -285,6 +286,7 @@ impl Workspace {
     }
     fn handle(&mut self, msg: Event) {
         match msg {
+            Event::Redraw => {}
             Event::FileContext(file) => {
                 file.apply(self);
                 self.finish_navigation();
@@ -727,7 +729,19 @@ fn setup(s: &mut Workspace, wake: Waker) {
     s.inbox = Some(rx);
     s.sender = Some(tx.clone());
     s.wake = Some(wake.clone());
-    s.editor.set_waker(wake.clone());
+    // An image decoder can finish without another command or input event.
+    // Tell poll that the view changed when a background editor surface wakes.
+    let redraw: Waker = std::sync::Arc::new({
+        let events = tx.clone();
+        let wake = wake.clone();
+        move || {
+            if events.send(Event::Redraw).is_ok() {
+                wake();
+            }
+        }
+    });
+    s.pictures.set_waker(redraw.clone());
+    s.editor.set_waker(redraw);
     s.status = "Connecting…".into();
     #[cfg(not(target_arch = "wasm32"))]
     native::attach(tx, wake);

@@ -5,10 +5,7 @@ use code_one_protocol::{
     tasks::{Command, Reply},
 };
 use rune::{El, Image, ImageCache, ImageLimits, SurfaceFit, TextEdit, Tx, col, el, row, text};
-use std::{
-    cell::OnceCell,
-    collections::{HashMap, HashSet},
-};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 pub(super) struct Pictures {
@@ -17,7 +14,12 @@ pub(super) struct Pictures {
     pending: HashSet<String>,
     uploading: HashSet<(String, String)>,
     loaded: HashMap<String, Result<(Image, String), String>>,
-    cache: OnceCell<ImageCache>,
+    cache: Option<ImageCache>,
+}
+impl Pictures {
+    pub(super) fn set_waker(&mut self, wake: rune::Waker) {
+        self.cache = Some(ImageCache::new(wake));
+    }
 }
 impl Workspace {
     pub(super) fn wire(&self) -> std::borrow::Cow<'_, str> {
@@ -103,11 +105,11 @@ pub(super) fn receive(s: &mut Workspace, cmd: &Command, r: Result<Reply, String>
                 let bytes = STANDARD
                     .decode(p.data)
                     .map_err(|_| "Failed to read image")?;
-                let wake = s.wake.clone().ok_or("Image renderer unavailable")?;
                 let img = s
                     .pictures
                     .cache
-                    .get_or_init(|| ImageCache::new(wake))
+                    .as_ref()
+                    .ok_or("Image renderer unavailable")?
                     .load_scaled_with_limits(
                         bytes,
                         240.,
