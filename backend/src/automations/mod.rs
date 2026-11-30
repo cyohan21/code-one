@@ -50,6 +50,7 @@ pub struct Schedule {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Outcome {
+    Observed { status: String, summary: String },
     Succeeded { output: String },
     Failed { error: String },
     Interrupted { reason: String },
@@ -310,7 +311,7 @@ pub fn recent_summaries(
 ) -> Result<Vec<serde_json::Value>> {
     let mut stmt = db.prepare(
         "SELECT rowid,id,json_extract(spec,'$.name'),started_ms,
-        json_extract(outcome,'$.type'),seen FROM automation_runs
+        coalesce(json_extract(outcome,'$.status'),json_extract(outcome,'$.type')),seen FROM automation_runs
         WHERE (?1 IS NULL OR rowid < ?1) ORDER BY rowid DESC LIMIT ?2",
     )?;
     Ok(stmt

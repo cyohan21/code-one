@@ -47,6 +47,17 @@ pub(super) struct Snapshot {
 impl Snapshot {
     pub fn open(source: &Path) -> Result<Self> {
         let source = source.canonicalize().map_err(|e| e.to_string())?;
+        if source.is_dir() || source.extension() == Some(std::ffi::OsStr::new("json")) {
+            let db = if source.is_dir() {
+                super::result_sources::directory(&source)?
+            } else {
+                super::result_sources::browser(&source)?
+            };
+            return Ok(Self {
+                db,
+                _temp: tempfile::tempdir().map_err(|e| e.to_string())?,
+            });
+        }
         let wal = sidecar(&source, "-wal");
         let journal = sidecar(&source, "-journal");
         let a = stamp(&source)?.ok_or("Source does not exist")?;

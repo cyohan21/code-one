@@ -237,7 +237,7 @@ impl Management {
         view = view.child(title("Run history"));
         if !self.result.is_null() {
             let outcome = &self.result["outcome"];
-            let body = ["output", "error", "reason"]
+            let body = ["output", "error", "reason", "summary"]
                 .into_iter()
                 .find_map(|k| outcome[k].as_str())
                 .unwrap_or("Running…");

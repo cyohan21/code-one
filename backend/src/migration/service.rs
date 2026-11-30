@@ -95,14 +95,46 @@ pub(super) fn copy(c: &mut Copy<'_>) -> Result<()> {
     }
     messages(c)?;
     if has(c.src, "automation")? {
+        let has_count=c.src.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('automation') WHERE name='run_count')",[],|r|r.get::<_,bool>(0)).map_err(e)?;
         let mut qa=c.src.prepare("SELECT id,project_id,session_id,directory,name,trigger,tz,action,status,next_due_at,last_run_at,last_outcome,last_output FROM automation ORDER BY time_created,id").map_err(e)?;
         let rows=qa.query_map([],|r|Ok((r.get::<_,String>(0)?,json!({"project":r.get::<_,String>(1)?,"session":r.get::<_,Option<String>>(2)?,"directory":r.get::<_,String>(3)?,"name":r.get::<_,String>(4)?,"trigger":r.get::<_,String>(5)?,"timezone":r.get::<_,String>(6)?,"action":r.get::<_,String>(7)?,"status":r.get::<_,String>(8)?,"next_due":r.get::<_,Option<i64>>(9)?,"last_run":r.get::<_,Option<i64>>(10)?,"last_outcome":r.get::<_,Option<String>>(11)?,"last_output":r.get::<_,Option<String>>(12)?})))).map_err(e)?;
         for r in rows {
             let (id, v) = r.map_err(e)?;
+            if has_count
+                && let (Some(at), Some(outcome)) =
+                    (v["last_run"].as_i64(), v["last_outcome"].as_str())
+            {
+                let number = c
+                    .src
+                    .query_row("SELECT run_count FROM automation WHERE id=?1", [&id], |r| {
+                        r.get::<_, i64>(0)
+                    })
+                    .map_err(e)?;
+                let action = v["action"]
+                    .as_str()
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok());
+                let label = match outcome {
+                    "fired" if action.is_some_and(|a| a["type"] == "shell") => "Completed",
+                    "fired" => "Triggered",
+                    "failed" => "Failed",
+                    "late" => "Late",
+                    "skipped" => "Skipped",
+                    "disabled" => "Disabled",
+                    "expired" => "Expired",
+                    other => other,
+                };
+                let key = json!([c.source, id, number]).to_string();
+                super::result_sources::run(
+                    c,
+                    &key,
+                    json!({"at":at,"name":v["name"],"outcome":label,"summary":v["last_output"].as_str().unwrap_or("The scheduler returned no output for this run.")}),
+                    false,
+                )?;
+            }
             c.archive("automation-definition", &id, v)?;
         }
     }
-    c.note("Automation definitions and their latest outcome are stored as inert records. Event replay, historical unread markers, retries, schedules and the source scheduler are never activated or moved.");
+    c.note("A latest-run snapshot creates one historical result for local review; service SQLite alone does not establish whether it was seen. Import the result archive or browser export with the same legacy server ID as the profile key to reconcile read markers. Prior missing executions are never fabricated.");
     c.note("Only rendered text enters the new transcript. Message payloads and ordered part JSON are retained in the migration archive; attachments, blobs, tool execution state, provider credentials, grants, events and worktree contents are not imported.");
     Ok(())
 }

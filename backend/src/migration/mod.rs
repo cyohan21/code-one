@@ -3,6 +3,7 @@
 //! Reuse the same source_key for subsequent snapshots from the same logical service/profile.
 mod desktop;
 mod personal;
+mod result_sources;
 mod service;
 mod source;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -150,6 +151,10 @@ fn run(dst: &Connection, src: &Connection, key: &str, apply: bool) -> Result<Rep
         service::copy(&mut c)?;
     } else if has(src, "state")? {
         desktop::copy(&mut c)?;
+        if has(src, "legacy_desktop_run")? {
+            c.report.database = "Selected legacy results or browser export".into();
+            result_sources::runs(&mut c)?;
+        }
     } else {
         return Err("Unrecognized source schema. Select an OpenCode v2 service or Rune desktop state SQLite snapshot.".into());
     }
