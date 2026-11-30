@@ -188,6 +188,9 @@ pub(super) fn grant(db: &Connection, project: &str, index: usize) -> Result<Gran
             |r| r.get(0),
         )
         .map_err(e)?;
+    open_verified(path, identity)
+}
+pub(super) fn open_verified(path: PathBuf, identity: String) -> Result<Grant> {
     #[cfg(unix)]
     let f = std::fs::File::open(&path).map_err(e)?;
     #[cfg(windows)]

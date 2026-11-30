@@ -98,7 +98,11 @@ impl Workspace {
     }
 
     pub fn list(&self, root: usize, path: &str) -> io::Result<Vec<Entry>> {
-        self.root(root)?.list(path)
+        let mut unlimited = usize::MAX;
+        self.list_limited(root, path, &mut unlimited)
+    }
+    fn list_limited(&self, root: usize, path: &str, budget: &mut usize) -> io::Result<Vec<Entry>> {
+        self.root(root)?.list(path, budget)
     }
 
     pub fn shell_directory(&self, root: usize, directory: &str) -> io::Result<(File, PathBuf)> {

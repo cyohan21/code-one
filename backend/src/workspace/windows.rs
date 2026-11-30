@@ -152,9 +152,19 @@ impl Workspace {
         Ok((self.dir(root, parent)?, name))
     }
     pub fn list(&self, root: usize, relative: &str) -> io::Result<Vec<Entry>> {
+        let mut unlimited = usize::MAX;
+        self.list_limited(root, relative, &mut unlimited)
+    }
+    pub(super) fn list_limited(
+        &self,
+        root: usize,
+        relative: &str,
+        budget: &mut usize,
+    ) -> io::Result<Vec<Entry>> {
         let dir = self.dir(root, relative)?;
         let mut rows = Vec::new();
-        for entry in dir.entries()? {
+        for entry in dir.entries()?.take(*budget) {
+            *budget -= 1;
             let entry = entry?;
             let Ok(name) = entry.file_name().into_string() else {
                 continue;

@@ -32,6 +32,12 @@ struct Project {
 }
 
 impl EditorApi {
+    pub(crate) fn mention_workspace(&self, id: &str) -> io::Result<Workspace> {
+        lock(&self.projects)?
+            .get(id)
+            .map(|p| p.workspace.clone())
+            .ok_or_else(|| bad("The editor folder is no longer open"))
+    }
     pub fn terminal_root(
         &self,
         id: &str,

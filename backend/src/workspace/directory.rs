@@ -52,10 +52,11 @@ impl Root {
         Ok((self.dir(parent)?, name))
     }
 
-    pub fn list(&self, path: &str) -> io::Result<Vec<Entry>> {
+    pub fn list(&self, path: &str, budget: &mut usize) -> io::Result<Vec<Entry>> {
         let dir = self.dir(path)?;
         let mut entries = Vec::new();
-        for item in Dir::read_from(&dir)? {
+        for item in Dir::read_from(&dir)?.take(*budget) {
+            *budget -= 1;
             let item = item?;
             let Ok(name) = item.file_name().to_str() else {
                 continue;

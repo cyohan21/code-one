@@ -185,7 +185,7 @@ pub(crate) fn import_folder_hint(db: &Connection, project: &str, path: &str) -> 
     .map_err(err)?;
     Ok(())
 }
-fn verified(path: String, saved: String) -> Result<PathBuf> {
+pub(crate) fn verified(path: String, saved: String) -> Result<PathBuf> {
     let p = PathBuf::from(path);
     if p.canonicalize().map_err(err)? != p || identity(&p)? != saved {
         return Err("A project folder changed. Choose it again before using it.".into());

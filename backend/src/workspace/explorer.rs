@@ -15,11 +15,19 @@ impl Workspace {
         if query.len() > 1024 {
             return Err(invalid("File filter exceeds 1024 bytes"));
         }
+        self.search_paths(root, &query, &mut 100_000, 250)
+    }
+    pub fn search_paths(
+        &self,
+        root: usize,
+        query: &str,
+        budget: &mut usize,
+        limit: usize,
+    ) -> io::Result<(Vec<String>, bool)> {
         let mut matches = Vec::new();
         let mut dirs = vec![String::new()];
-        let mut visited = 0;
         while let Some(dir) = dirs.pop() {
-            let entries = match self.list(root, &dir) {
+            let entries = match self.list_limited(root, &dir, budget) {
                 Ok(rows) => rows,
                 Err(e)
                     if !dir.is_empty()
@@ -32,17 +40,29 @@ impl Workspace {
                 }
                 Err(e) => return Err(e),
             };
+            let mut preferred = Vec::new();
             for item in entries {
-                visited += 1;
                 if item.kind == "directory" {
-                    dirs.push(item.path);
-                } else if item.kind == "file" && item.path.to_lowercase().contains(&query) {
+                    if query
+                        .strip_prefix(&item.path.to_lowercase())
+                        .is_some_and(|rest| rest.starts_with('/'))
+                    {
+                        preferred.push(item.path);
+                    } else {
+                        dirs.push(item.path);
+                    }
+                } else if item.kind == "file" && item.path.to_lowercase().contains(query) {
                     matches.push(item.path);
                 }
-                if visited >= 100_000 || matches.len() >= 250 {
+                if matches.len() >= limit {
                     matches.sort();
                     return Ok((matches, true));
                 }
+            }
+            dirs.extend(preferred);
+            if *budget == 0 {
+                matches.sort();
+                return Ok((matches, true));
             }
         }
         matches.sort();

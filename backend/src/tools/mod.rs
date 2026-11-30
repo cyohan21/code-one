@@ -390,3 +390,12 @@ pub fn cancel_run(db: &Connection, run: &str) -> Result<()> {
     db.execute("UPDATE tool_review SET state='expired',updated=unixepoch() WHERE run=?1 AND state='pending'",[run]).map_err(e)?;
     Ok(())
 }
+
+pub(crate) fn mention_workspace(
+    path: String,
+    identity: String,
+) -> Result<(std::path::PathBuf, crate::workspace::Workspace)> {
+    let path = crate::projects::verified(path, identity.clone())?;
+    let grant = policy::open_verified(path, identity)?;
+    Ok((grant.path, grant.workspace))
+}
