@@ -3,6 +3,9 @@ use crate::projects;
 use serde_json::json;
 pub(super) fn copy(c: &mut Copy<'_>) -> Result<()> {
     c.report.database = "Rune native desktop state".into();
+    super::personal::threads(c)?;
+    super::personal::drafts(c)?;
+    super::personal::preferences(c)?;
     let mut q = c
         .src
         .prepare(
@@ -23,6 +26,9 @@ pub(super) fn copy(c: &mut Copy<'_>) -> Result<()> {
     {
         let (namespace, key, raw) = row.map_err(e)?;
         let parsed: Value = serde_json::from_str(&raw).unwrap_or(Value::String(raw));
+        if namespace == "code-one-manual-tasks" {
+            continue;
+        }
         if namespace != "opencode.global.dat" {
             c.archive(
                 "manual-session-state",
@@ -93,7 +99,7 @@ pub(super) fn copy(c: &mut Copy<'_>) -> Result<()> {
         }
     }
     c.note("Desktop project names and folder hints are copied per source/server. Folder grants, skill registrations and automatic invocation require review and explicit selection in the new app.");
-    c.note("Manual coaching turns and preview session metadata are retained in the migration archive. Rehydrating a live Manual session requires equivalent mode enforcement and source-to-task mapping.");
-    c.note("Browser localStorage, IndexedDB, draft/editor buffers, preferences, tokens, private activity log files and unrelated desktop state are outside this SQLite import. Export the relevant browser profile/source separately.");
+    c.note("Coaching turns retain their order and Manual mode. Use the legacy server ID as the source profile key to attach them to previously imported matching service sessions. Unmatched threads become separate Manual tasks.");
+    c.note("Window draft text is restored; rich attachments, undo, browser IndexedDB and unsaved editor buffers require separate recovery. Existing destination layout takes precedence. Inline suggestions require selecting a provider and model.");
     Ok(())
 }
