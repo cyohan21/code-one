@@ -152,3 +152,33 @@ fn restarted_tool_reviews_preserve_each_result_once_without_replay() {
         }
     }
 }
+
+#[test]
+fn starting_in_a_secondary_folder_uses_that_folder_as_the_new_tasks_primary() {
+    use code_one_backend::projects;
+    let home = tempfile::tempdir().unwrap();
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let store = Store::open(home.path()).unwrap();
+    let mut db = store.0.lock().unwrap();
+    let initial = projects::start_in_folder(&mut db, first.path()).unwrap();
+    let original = initial["selected"].as_str().unwrap();
+    projects::grant_selected(&db, original, second.path()).unwrap();
+    let selected = projects::start_in_folder(&mut db, second.path()).unwrap();
+    let id = selected["selected"].as_str().unwrap();
+    assert_ne!(id, original);
+    assert_eq!(
+        projects::scope(&db, id).unwrap(),
+        vec![second.path().canonicalize().unwrap()]
+    );
+    assert_eq!(
+        projects::start_in_folder(&mut db, second.path()).unwrap()["selected"],
+        id
+    );
+    drop(db);
+    let task = create(&store);
+    assert_eq!(
+        open(&store, Command::Open { id: task }).project.as_deref(),
+        Some(id)
+    );
+}

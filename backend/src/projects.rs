@@ -124,7 +124,9 @@ pub fn start_in_folder(db: &mut Connection, picked: &Path) -> Result<Value> {
     let path = picked.canonicalize().map_err(err)?;
     let tx = db.transaction().map_err(err)?;
     let current = selected(&tx)?;
-    let prior=tx.query_row("SELECT project FROM project_folder WHERE path=?1 AND identity IS NOT NULL ORDER BY (project IS ?2) DESC,position,id LIMIT 1",
+    let prior=tx.query_row("SELECT f.project FROM project_folder f WHERE f.path=?1 AND f.identity IS NOT NULL
+         AND f.id=(SELECT id FROM project_folder WHERE project=f.project ORDER BY position,id LIMIT 1)
+         ORDER BY (f.project IS ?2) DESC,f.id LIMIT 1",
         params![path.to_str().ok_or("Choose a UTF-8 directory")?,current],|r|r.get::<_,String>(0)).optional().map_err(err)?;
     let id = match prior {
         Some(id) => id,
