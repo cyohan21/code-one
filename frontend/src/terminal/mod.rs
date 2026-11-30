@@ -91,11 +91,11 @@ impl Terminal {
                 .grow(1.)
                 .min_h(0.)
                 .padding(6.)
-                .fill(tok::theme(true).bg)
+                .fill(crate::appearance::palette().bg)
                 .child(
                     text(&self.screen)
                         .font(TextStyle::new(12., 400.).lh(16.).mono())
-                        .color(tok::theme(true).text),
+                        .color(crate::appearance::palette().text),
                 )
                 .on_layout_tx(|s: &mut Workspace, rect, _| {
                     // The terminal's font has fixed cell metrics. PTY resize also notifies fullscreen terminal applications.
@@ -115,7 +115,7 @@ impl Terminal {
             pane = pane.child(
                 text(&self.status)
                     .font(tok::type_::LABEL)
-                    .color(tok::theme(true).text_secondary),
+                    .color(crate::appearance::palette().text_secondary),
             );
         }
         pane
@@ -306,7 +306,7 @@ fn open(s: &mut Workspace, op: &str) {
     s.terminal_request(req);
 }
 fn control(label: &str, key: &str) -> El {
-    let p = tok::theme(true);
+    let p = crate::appearance::palette();
     el().key(key)
         .role("button")
         .label(label)

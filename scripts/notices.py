@@ -30,6 +30,9 @@ def write_notices(destination, target, *, web_fonts=False):
                 content = path.read_text(errors="replace").strip()
                 if content:
                     notices.setdefault(content, set()).add(label + " / " + path.name)
+    fonts = Path(__file__).resolve().parents[1] / "frontend/assets/fonts"
+    for family, name in (("Manrope", "Manrope-LICENSE.txt"), ("OpenMono", "OpenMono-OFL.txt")):
+        notices.setdefault((fonts / name).read_text().strip(), set()).add(family)
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     if web_fonts:

@@ -111,7 +111,7 @@ impl Providers {
             .map(|v| v as u8)
     }
     pub fn view(&self, _: &mut Cx<Workspace>) -> El {
-        let p = tok::theme(true);
+        let p = crate::appearance::palette();
         let refresh = button("Refresh", "refresh-usage")
             .disabled(self.loading)
             .on_press(|s: &mut Workspace| {
@@ -210,7 +210,7 @@ impl Providers {
     }
     fn reset_controls(&self) -> El {
         let enabled = self.state["controls"]["enabled"] == true;
-        let p = tok::theme(true);
+        let p = crate::appearance::palette();
         let mut switch = row()
             .key("toggle-auto-reset")
             .role("switch")
@@ -313,12 +313,12 @@ impl Providers {
 fn label(value: &str) -> El {
     text(value.to_owned())
         .font(tok::type_::LABEL)
-        .color(tok::theme(true).text_secondary)
+        .color(crate::appearance::palette().text_secondary)
 }
 fn heading(value: &str) -> El {
     text(value.to_owned())
         .font(tok::type_::TITLE)
-        .color(tok::theme(true).text)
+        .color(crate::appearance::palette().text)
 }
 fn button(title: &str, key: &str) -> El {
     el().key(key)
@@ -330,11 +330,11 @@ fn button(title: &str, key: &str) -> El {
         .px(12.)
         .center()
         .radius(6.)
-        .fill(tok::theme(true).control_off)
+        .fill(crate::appearance::palette().control_off)
         .child(heading(title))
 }
 fn limit(window: &Value) -> El {
-    let p = tok::theme(true);
+    let p = crate::appearance::palette();
     let name = match window["minutes"].as_u64() {
         Some(10080) => "Weekly limit".into(),
         Some(300) => "5-hour limit".into(),

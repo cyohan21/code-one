@@ -103,7 +103,7 @@ impl Management {
         self.snapshot = reply;
     }
     pub fn view(&self, _cx: &mut Cx<Workspace>) -> El {
-        let p = tok::theme(true);
+        let p = crate::appearance::palette();
         let title = match self.page {
             Page::Skills => "Skills",
             Page::Automations => "Automations",
@@ -148,7 +148,7 @@ fn send(s: &mut Workspace, req: Value) {
     }
 }
 fn button(label: &str, key: &str) -> El {
-    let p = tok::theme(true);
+    let p = crate::appearance::palette();
     el().key(key)
         .role("button")
         .label(label)
@@ -163,12 +163,12 @@ fn button(label: &str, key: &str) -> El {
 fn label(value: impl Into<String>) -> El {
     text(value.into())
         .font(tok::type_::LABEL)
-        .color(tok::theme(true).text_secondary)
+        .color(crate::appearance::palette().text_secondary)
 }
 fn title(value: impl Into<String>) -> El {
     text(value.into())
         .font(tok::type_::BODY)
-        .color(tok::theme(true).text)
+        .color(crate::appearance::palette().text)
 }
 fn card() -> El {
     col()
@@ -176,7 +176,7 @@ fn card() -> El {
         .padding(12.)
         .gap(7.)
         .radius(8.)
-        .fill(tok::theme(true).card)
+        .fill(crate::appearance::palette().card)
 }
 fn field(
     state: &TextEdit,
@@ -186,7 +186,7 @@ fn field(
     busy: bool,
     get: fn(&mut Management) -> &mut TextEdit,
 ) -> El {
-    let p = tok::theme(true);
+    let p = crate::appearance::palette();
     col().w_full().gap(3.).child(label(caption)).child(
         text_input(state, tok::type_::BODY)
             .key(key)

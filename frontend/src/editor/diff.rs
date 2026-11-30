@@ -2,7 +2,7 @@
 use super::view::{button, small};
 use crate::Workspace;
 use imara_diff::{Algorithm, Diff, InternedInput};
-use rune::{Color, El, ScrollSpec, TextStyle, col, row, text, tok};
+use rune::{Color, El, ScrollSpec, TextStyle, col, row, text};
 const BYTES: usize = 8 * 1024 * 1024;
 const LINES: usize = 200_000;
 const ROWS: usize = 2_048;
@@ -154,7 +154,7 @@ impl ChangeSet {
         page: usize,
         on_page: impl Fn(&mut Workspace, usize) + Clone + 'static,
     ) -> El {
-        let p = tok::theme(true);
+        let p = crate::appearance::palette();
         let mut pane = col()
             .min_w(0.)
             .grow(1.)

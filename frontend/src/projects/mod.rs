@@ -146,7 +146,7 @@ impl Projects {
     }
     pub fn view(&self, _cx: &mut Cx<Workspace>) -> El {
         let mut content=col().w_full().gap(12.)
-    .child(row().w_full().center_y().child(text("Projects").grow(1.).font(tok::type_::TITLE).color(tok::theme(true).text))
+    .child(row().w_full().center_y().child(text("Projects").grow(1.).font(tok::type_::TITLE).color(crate::appearance::palette().text))
       .child(button("Refresh","projects-refresh").disabled(self.busy).on_press(|s:&mut Workspace|send(s,json!({"action":"projects.list"})))))
     .child(card().child(label("New project")).child(input(&self.name,"project-name","Project name","Name",self.busy,|p|&mut p.name))
       .child(button("Create project","project-create").disabled(self.busy||self.name.text.trim().is_empty())
@@ -155,7 +155,7 @@ impl Projects {
             content = content.child(
                 text(self.error.clone())
                     .role("alert")
-                    .color(tok::theme(true).text),
+                    .color(crate::appearance::palette().text),
             );
         }
         if self.snapshot.is_null() && self.busy {
@@ -343,7 +343,7 @@ fn action(s: &Projects, caption: &str, key: String, q: Value) -> El {
         .on_press(move |s: &mut Workspace| send(s, q.clone()))
 }
 fn button(caption: &str, key: &str) -> El {
-    let p = tok::theme(true);
+    let p = crate::appearance::palette();
     el().key(key)
         .label(caption)
         .role("button")
@@ -362,12 +362,12 @@ fn button(caption: &str, key: &str) -> El {
 fn title(s: &str) -> El {
     text(s.to_owned())
         .font(tok::type_::BODY)
-        .color(tok::theme(true).text)
+        .color(crate::appearance::palette().text)
 }
 fn label(s: impl Into<String>) -> El {
     text(s.into())
         .font(tok::type_::LABEL)
-        .color(tok::theme(true).text_secondary)
+        .color(crate::appearance::palette().text_secondary)
 }
 fn card() -> El {
     col()
@@ -375,7 +375,7 @@ fn card() -> El {
         .gap(7.)
         .padding(12.)
         .radius(8.)
-        .fill(tok::theme(true).card)
+        .fill(crate::appearance::palette().card)
 }
 fn input(
     v: &TextEdit,
@@ -385,7 +385,7 @@ fn input(
     busy: bool,
     get: fn(&mut Projects) -> &mut TextEdit,
 ) -> El {
-    let p = tok::theme(true);
+    let p = crate::appearance::palette();
     text_input(v, tok::type_::BODY)
         .key(key)
         .label(caption)
