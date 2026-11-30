@@ -105,6 +105,28 @@ impl Store {
             )
         })?;
         match command {
+            Command::Home => {
+                let skills = code_one_backend::skills::list(&db)
+                    .map_err(|e| invalid(&e.to_string()))?
+                    .into_iter()
+                    .map(|s| s.name)
+                    .collect();
+                let mut q=db.prepare("SELECT id,json_extract(spec,'$.name') FROM automation_runs WHERE finished_ms IS NOT NULL AND seen=0 ORDER BY started_ms DESC LIMIT 30").map_err(db_error)?;
+                let list = q
+                    .query_map([], |r| {
+                        Ok(Task {
+                            id: r.get(0)?,
+                            title: r.get(1)?,
+                        })
+                    })
+                    .map_err(db_error)?
+                    .collect::<rusqlite::Result<_>>()
+                    .map_err(db_error)?;
+                Ok(Reply::Home {
+                    skills,
+                    unread: list,
+                })
+            }
             Command::Providers { .. } | Command::StartRun { .. } => unreachable!(),
             Command::Projects { request } => {
                 let result = if request["action"] == "projects.pick_folder" {

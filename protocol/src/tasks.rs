@@ -12,6 +12,7 @@ pub enum Command {
         request: serde_json::Value,
     },
     Restore,
+    Home,
     Providers {
         request: serde_json::Value,
     },
@@ -90,6 +91,10 @@ pub struct Conversation {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Reply {
+    Home {
+        skills: Vec<String>,
+        unread: Vec<Task>,
+    },
     Run(Run),
     Providers(serde_json::Value),
     Projects(serde_json::Value),

@@ -60,6 +60,12 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             .on_press(|s: &mut Workspace| s.agent_panel = !s.agent_panel),
         );
     }
+    if let Some(project) = s.projects.selected_name() {
+        bar = bar.child(
+            button(project, "project-selection")
+                .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::Projects)),
+        );
+    }
     let mut inbox = col()
         .w(216.)
         .h_full()
@@ -91,6 +97,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         );
     }
     let field = text_input(&s.composer, tok::type_::BODY)
+        .spans(crate::composer::spans(s))
         .key("composer")
         .label("Task prompt")
         .placeholder("Ask anything…", p.text_secondary)
@@ -102,7 +109,11 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         .radius(8.)
         .on_edit(|s: &mut Workspace| &mut s.composer)
         .on_submit(|s: &mut Workspace, _| s.create());
-    let compose = col().w_full().gap(6.).child(field).child(
+    let mut compose = col().w_full().max_w(740.).gap(6.).child(field);
+    if let Some(popup) = crate::composer::popup(s) {
+        compose = compose.child(popup);
+    }
+    let compose = compose.child(
         button("Send", "send")
             .disabled(!s.connected || s.busy || s.composer.text.trim().is_empty() || s.running())
             .on_press(Workspace::create),
@@ -145,6 +156,26 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             .center()
             .child(text("Code: One").font(tok::type_::TITLE).color(p.text))
             .child(compose);
+    }
+    if s.current.is_none() && !s.unread.is_empty() {
+        let mut runs = col()
+            .w_full()
+            .max_w(740.)
+            .gap(4.)
+            .child(text("Automation results").color(p.text_secondary));
+        for run in &s.unread {
+            let id = run.id.clone();
+            runs = runs.child(button(&run.title, &format!("unread-{id}")).on_press(
+                move |s: &mut Workspace| {
+                    s.settings = Some(crate::settings::Page::Automations);
+                    let _ = s.management.open_automations();
+                    s.management_request(
+                        serde_json::json!({"action":"automations.result","id":id}),
+                    );
+                },
+            ));
+        }
+        body = body.child(runs);
     }
     if s.running() {
         if let Some(run) = &s.run {

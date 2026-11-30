@@ -5,6 +5,7 @@ use rune::{Cx, El, ScrollSpec, col, row, text, tok};
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
     General,
+    Projects,
     Usage,
     Skills,
     Automations,
@@ -14,7 +15,12 @@ impl Workspace {
     pub fn open_settings(&mut self, page: Page) {
         self.settings = Some(page);
         self.confirm_delete = None;
-        self.management.set_project(None);
+        self.management.set_project(
+            self.current
+                .as_ref()
+                .and_then(|c| c.project.clone())
+                .or_else(|| self.projects.selected()),
+        );
         match page {
             Page::Skills => {
                 let req = self.management.open_skills();
@@ -28,6 +34,10 @@ impl Workspace {
             Page::Usage => {
                 let req = self.providers.refresh();
                 self.providers_request(req);
+            }
+            Page::Projects => {
+                let req = self.projects.open();
+                self.projects_request(req);
             }
             Page::General => {}
         }
@@ -46,6 +56,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         ("General", Page::General),
         ("Providers and usage", Page::Usage),
         ("Skills", Page::Skills),
+        ("Projects", Page::Projects),
         ("Automations", Page::Automations),
         ("Archived sessions", Page::Archive),
     ] {
@@ -54,6 +65,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     }
     let body = match s.settings {
         Some(Page::Skills | Page::Automations) => s.management.view(cx),
+        Some(Page::Projects) => s.projects.view(cx),
         Some(Page::Usage) => s.providers.view(cx),
         Some(Page::Archive) => archive(s),
         _ => col()

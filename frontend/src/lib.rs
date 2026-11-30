@@ -1,7 +1,9 @@
+mod composer;
 mod editor;
 mod management;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
+mod projects;
 mod providers;
 mod settings;
 mod shell;
@@ -39,6 +41,10 @@ pub struct Workspace {
     composer: TextEdit,
     editor_layout: bool,
     editor: editor::Editor,
+    projects: projects::Projects,
+    skill_names: Vec<String>,
+    unread: Vec<Task>,
+    next_home: f64,
     agent_panel: bool,
     panel_width: f32,
     resize_start: f32,
@@ -66,6 +72,9 @@ impl Workspace {
     }
     fn editor_request(&mut self, request: serde_json::Value) {
         self.send_command(Command::Editor { request }, false);
+    }
+    fn projects_request(&mut self, request: serde_json::Value) {
+        self.send_command(Command::Projects { request }, false);
     }
     fn management_request(&mut self, request: serde_json::Value) {
         self.request(Command::Management { request });
@@ -102,6 +111,9 @@ impl Workspace {
         });
     }
     fn create(&mut self) {
+        if composer::execute(self) {
+            return;
+        }
         if !self.connected || self.busy || self.composer.text.trim().is_empty() || self.running() {
             return;
         }
@@ -165,6 +177,9 @@ impl Workspace {
                 self.status.clear();
                 self.request(Command::List { archived: false });
                 self.request(Command::Restore);
+                self.request(Command::Home);
+                let query = self.projects.open();
+                self.projects_request(query);
                 let request = self.providers.refresh();
                 self.providers_request(request);
             }
@@ -174,8 +189,15 @@ impl Workspace {
                     self.busy = false;
                 }
                 match reply {
-                    Ok(Reply::Management(value)) => self.management.receive(value),
-                    Ok(Reply::Projects(_)) => {}
+                    Ok(Reply::Management(value)) => {
+                        self.management.receive(value);
+                        self.request(Command::Home);
+                    }
+                    Ok(Reply::Projects(value)) => self.projects.receive(value),
+                    Ok(Reply::Home { skills, unread }) => {
+                        self.skill_names = skills;
+                        self.unread = unread;
+                    }
                     Ok(Reply::Editor(value)) => self.editor.receive(value),
                     Ok(Reply::Providers(value)) => self.providers.receive(value),
                     Ok(Reply::Run(run)) => {
@@ -272,6 +294,9 @@ impl Workspace {
                         }
                     }
                     Err(e) => {
+                        if matches!(cmd.as_ref(), Command::Projects { .. }) {
+                            self.projects.receive(serde_json::json!({"error":e}));
+                        }
                         if matches!(cmd.as_ref(), Command::Editor { .. }) {
                             self.editor.receive(serde_json::json!({"error":e}));
                         }
@@ -327,6 +352,13 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
         if s.busy {
             tx.wake_after(Duration::from_millis(250));
         }
+    }
+    if s.connected && !s.busy && s.current.is_none() && s.now >= s.next_home {
+        s.next_home = s.now + 12.;
+        s.request(Command::Home);
+    }
+    if s.current.is_none() {
+        tx.wake_after(Duration::from_secs(12));
     }
     if let Some(request) = s.providers.monitor_if_due() {
         s.providers_request(request);
