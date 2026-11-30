@@ -33,3 +33,9 @@ A separate debug-backend fixture loaded 4,800 sessions and 10,001 messages in on
 A release frontend with Rune's input-replay tooling opened a 1,048,576-byte Rust file with 28,340 lines, moved to the end, typed nine bytes, and saved. Independent disk reads confirmed all 1,048,585 bytes. The colored text remained visible at the bottom. The 306 post-first frames took 2.06 ms median, 4.12 ms p95 and 8.54 ms p99 of frame CPU. The slowest was 12.91 ms. Physical keystroke-to-display latency and the comparative 20% edit gate still require a paired presentation measurement.
 
 A release browser build produced a 10,861,094-byte WASM module, 4,303,096 bytes with gzip. The loopback service can deliver the compressed asset. The earlier 117,687,934-byte reference measurement was a development build.
+
+## Repeatability and idle load
+
+Two later 30-pair warm samples measured input-ready p95 of 126.87 ms versus 103.81 ms (18.2% faster) and 118.49 ms versus 104.20 ms (12.1% faster), reference then rebuild. All three samples favor the rebuild. The reduction varied with the run and remained below the 20% target.
+
+On a disposable profile of 4,800 sessions and a restored 10,000-message conversation, a synthetic backlog of 4,800 pending text-log exports delayed standalone backend startup by 705 ms. Moving recovery after service initialization brought that observation to 7 ms. The test counted all 4,800 recovered files. Steady RSS at the end of a ten-second idle observation was 15.1 MiB for the backend and 96.7 MiB for the frontend. Neither accumulated enough CPU during that interval to register at the host process timer's 0.01-second resolution. These are macOS observations with the provider adapter disabled; comparative idle RSS and wakeups remain open.
