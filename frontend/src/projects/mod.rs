@@ -9,6 +9,7 @@ pub struct Projects {
     snapshot: Value,
     name: TextEdit,
     editing: Option<String>,
+    choosing: bool,
     rename: TextEdit,
     confirm: Option<String>,
     busy: bool,
@@ -24,12 +25,67 @@ impl Projects {
         self.snapshot["selected"].as_str().map(str::to_owned)
     }
     pub fn selected_name(&self) -> Option<&str> {
-        let id = self.snapshot["selected"].as_str()?;
+        self.name_for(self.snapshot["selected"].as_str())
+    }
+    pub fn name_for(&self, id: Option<&str>) -> Option<&str> {
+        let id = id?;
         entries(&self.snapshot, "projects")
             .iter()
             .find(|p| p["id"] == id)?
             .get("name")?
             .as_str()
+    }
+    pub(super) fn selector(&self) -> El {
+        let label = self.selected_name().unwrap_or("Personal tasks");
+        let mut picker = col().w_fit().child(
+            crate::composer::picker("project-selection", None, label)
+                .label("Choose project")
+                .on_press(|s: &mut Workspace| s.projects.choosing = !s.projects.choosing),
+        );
+        if self.choosing {
+            let mut menu = crate::composer::menu("project-selection", 240.)
+                .max_h(260.)
+                .scroll(ScrollSpec::default())
+                .role("menu")
+                .modal(true, |s: &mut Workspace| s.projects.choosing = false)
+                .focus_return("project-selection");
+            for (id, name) in std::iter::once((None, "Personal tasks")).chain(
+                entries(&self.snapshot, "projects")
+                    .iter()
+                    .filter_map(|p| Some((Some(p["id"].as_str()?), p["name"].as_str()?))),
+            ) {
+                let selected = self.snapshot["selected"].as_str() == id;
+                let key = format!("choose-project-{}", id.unwrap_or("personal"));
+                let id = id.map(str::to_owned);
+                menu = menu.child(
+                    crate::composer::option(name, &key)
+                        .disabled(selected || self.busy)
+                        .on_press(move |s: &mut Workspace| {
+                            s.projects.choosing = false;
+                            send(s, json!({"action":"projects.select","project":id}));
+                        }),
+                );
+            }
+            picker = picker.child(menu.child(
+                crate::composer::option("Manage projects…", "manage-projects").on_press(
+                    |s: &mut Workspace| {
+                        s.projects.choosing = false;
+                        s.open_settings(crate::settings::Page::Projects);
+                    },
+                ),
+            ));
+        }
+        picker
+    }
+    pub(super) fn primary_path(&self) -> Option<&str> {
+        let id = self.snapshot["selected"].as_str()?;
+        let project = entries(&self.snapshot, "projects")
+            .iter()
+            .find(|p| p["id"] == id)?;
+        let primary = entries(project, "folders").first()?;
+        (primary["approved"] == true && primary["enabled"] == true)
+            .then(|| primary["path"].as_str())
+            .flatten()
     }
     pub fn receive(&mut self, mut reply: Value) {
         self.busy = false;

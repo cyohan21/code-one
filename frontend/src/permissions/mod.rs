@@ -81,19 +81,23 @@ impl Permissions {
     }
     pub fn mode_view(&self, _cx: &mut Cx<Workspace>) -> El {
         let mut c = col().gap(4.).child(
-            btn(&format!("{} ▾", mode_label(&self.mode)), "agent-mode")
+            crate::composer::picker("agent-mode", None, mode_label(&self.mode))
                 .disabled(self.busy)
                 .on_press(|s: &mut Workspace| s.permissions.expanded = !s.permissions.expanded),
         );
         if self.expanded {
+            let mut menu = crate::composer::menu("agent-mode", 200.)
+                .role("menu")
+                .modal(true, |s: &mut Workspace| s.permissions.expanded = false)
+                .focus_return("agent-mode");
             for m in ["plan", "manual", "build", "build_unrestricted"] {
                 let detail = mode_label(m);
                 let disabled = self.busy
                     || self.mode == m
                     || (m == "build_unrestricted"
                         && (cfg!(target_arch = "wasm32") || self.task.is_none()));
-                c = c.child(
-                    btn(detail, &format!("agent-mode-{m}"))
+                menu = menu.child(
+                    crate::composer::option(detail, &format!("agent-mode-{m}"))
                         .disabled(disabled)
                         .on_press(move |s: &mut Workspace| {
                             s.permissions.expanded = false;
@@ -112,6 +116,7 @@ impl Permissions {
                         }),
                 );
             }
+            c = c.child(menu);
         }
         c
     }

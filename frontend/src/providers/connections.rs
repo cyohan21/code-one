@@ -119,12 +119,19 @@ impl Providers {
     }
     pub fn chat_picker(&self) -> El {
         let c = &self.connections;
-        let title = c
-            .selection()
-            .and_then(|(_, m)| m["name"].as_str())
+        let selected = c.selection();
+        let title = selected
+            .and_then(|(_, model)| model["name"].as_str())
             .unwrap_or("Choose model");
-        let mut pane = col().w_fit().gap(4.).child(
-            button(title, "chat-model")
+        let provider = selected.and_then(|(row, _)| row["id"].as_str()).map(|id| {
+            if matches!(id, "codex" | "openai-api") {
+                "OpenAI"
+            } else {
+                name(id)
+            }
+        });
+        let mut pane = col().w_fit().shrink().min_w(0.).child(
+            crate::composer::picker("chat-model", provider, title)
                 .label("Choose AI model")
                 .on_press(|s: &mut Workspace| {
                     s.providers.connections.picker = !s.providers.connections.picker;
@@ -133,7 +140,7 @@ impl Providers {
         if !c.picker {
             return pane;
         }
-        let mut menu = col().w_full().gap(3.);
+        let mut menu = col().w_full().gap(2.);
         for row in c.rows() {
             let Some(id) = row["id"].as_str() else {
                 continue;
@@ -142,7 +149,7 @@ impl Providers {
             menu = menu.child(heading(name(id)));
             if models.is_empty() {
                 menu = menu.child(
-                    button("Unavailable", &format!("disabled-{id}"))
+                    crate::composer::option("Unavailable", &format!("disabled-{id}"))
                         .disabled(true)
                         .opacity(0.48),
                 );
@@ -154,7 +161,7 @@ impl Providers {
                 let request =
                     json!({"action":"choose","provider":id,"model":model_id,"host":row["host"]});
                 menu = menu.child(
-                    button(
+                    crate::composer::option(
                         model["name"].as_str().unwrap_or(model_id),
                         &format!("model-{id}-{model_id}"),
                     )
@@ -166,12 +173,13 @@ impl Providers {
             menu = menu.child(label("Check connections in Settings."));
         }
         pane = pane.child(
-            col()
+            crate::composer::menu("chat-model", 270.)
+                .role("menu")
+                .modal(true, |s: &mut Workspace| {
+                    s.providers.connections.picker = false
+                })
+                .focus_return("chat-model")
                 .max_h(260.)
-                .w(270.)
-                .padding(8.)
-                .radius(6.)
-                .fill(tok::theme(true).card)
                 .scroll(ScrollSpec::default())
                 .child(menu),
         );
