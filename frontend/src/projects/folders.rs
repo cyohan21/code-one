@@ -13,7 +13,7 @@ impl Projects {
                 .center_y()
                 .child(shell::section("Projects").grow(1.))
                 .child(
-                    shell::tool_sized(&glyph::PLUS, 24., "New project", "new-session-folder")
+                    shell::tool_sized(&glyph::PLUS, 20., "New project", "new-session-folder")
                         .size(36., 36.)
                         .disabled(self.busy)
                         .on_press_tx(Projects::begin_create),
