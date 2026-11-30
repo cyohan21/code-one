@@ -6,7 +6,7 @@ use super::{
 #[cfg(not(target_arch = "wasm32"))]
 use rune::FileDialogOptions;
 use rune::{
-    El, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col, el, icon, row, text, text_input,
+    El, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, icon, row, text, text_input,
     tok,
 };
 use rune_kit::{Kit, Markdown};
@@ -16,7 +16,7 @@ const UI: TextStyle = TextStyle::new(13., 440.).lh(16.).tracking(-0.04);
 const UI_SMALL: TextStyle = TextStyle::new(12., 440.).lh(16.);
 
 pub(super) fn tone(name: &str) -> rune::Color {
-    rune_theme_opencode::theme(true).color(&format!("v2-{name}"))
+    crate::appearance::color(name)
 }
 use serde_json::json;
 
@@ -112,6 +112,7 @@ pub(super) fn editor(e: &Editor) -> El {
         return empty;
     }
     let head = row()
+        .on_secondary_press(|s: &mut Workspace, at, _| super::explorer::show(s, "", true, at))
         .w_full()
         .h(48.)
         .pl(12.)
@@ -144,12 +145,17 @@ pub(super) fn editor(e: &Editor) -> El {
         .h_full()
         .border_sides([0., 1., 0., 0.], tone("border-border-base"))
         .fill(tone("background-bg-deep"))
-        .child(head);
+        .child(head)
+        .child(super::explorer::filter(e));
     let mut tree = col().w_full().px(8.).pt(4.);
     if e.folders.get("").is_some_and(Vec::is_empty) {
         tree = tree.child(small("No files to show in this folder.").px(4.).pt(8.));
     }
-    tree = folder(e, tree, "", 0);
+    if e.explorer.filter.text.trim().is_empty() {
+        tree = folder(e, tree, "", 0);
+    } else {
+        tree = tree.children(super::explorer::matches(e));
+    }
     side = side.child(
         col()
             .grow(1.)
@@ -159,32 +165,9 @@ pub(super) fn editor(e: &Editor) -> El {
             .child(tree),
     );
     if let Some(path) = &e.selected {
-        let a = path.clone();
-        let b = path.clone();
-        side = side.child(
-            row()
-                .gap(4.)
-                .child(
-                    button("Move…", "editor-move").on_press(move |s: &mut Workspace| {
-                        s.editor.target = Some(TextEdit::new(&a));
-                        s.editor.confirm_trash = false;
-                    }),
-                )
-                .child(
-                    button("Trash…", "editor-trash").on_press(move |s: &mut Workspace| {
-                        if s.editor.files.iter().any(|(path, buf)| {
-                            buf.dirty && (path == &b || path.starts_with(&format!("{b}/")))
-                        }) {
-                            s.editor.status =
-                                "Save or discard these edits before moving the item to Trash."
-                                    .into();
-                        } else {
-                            s.editor.confirm_trash = true;
-                            s.editor.target = None;
-                        }
-                    }),
-                ),
-        );
+        if let Some(form) = super::explorer::form(e) {
+            side = side.child(form);
+        }
         if let Some(input) = &e.target {
             let src = path.clone();
             side = side
@@ -253,7 +236,7 @@ fn folder(e: &Editor, mut out: El, dir: &str, depth: usize) -> El {
                 let badge = file_icons::file(path);
                 if badge.name == "document" {
                     let kind = tree_icons::file(path);
-                    icon(kind.icon(), 16.).color(kind.color(true))
+                    icon(kind.icon(), 16.).color(kind.color(crate::appearance::kit().dark))
                 } else {
                     icon(badge, 16.).color(tone("icon-icon-muted"))
                 }
@@ -311,7 +294,9 @@ fn folder(e: &Editor, mut out: El, dir: &str, depth: usize) -> El {
                 .as_deref()
                 .is_some_and(|d| d.is_empty() || d == path || path.starts_with(&format!("{d}/")))
             {
-                entry = entry.radius(0.).fill(tok::accent(4, true).alpha(0.18));
+                entry = entry
+                    .radius(0.)
+                    .fill(tok::accent(4, crate::appearance::kit().dark).alpha(0.18));
             }
             let source = path.to_owned();
             entry = entry
@@ -322,14 +307,13 @@ fn folder(e: &Editor, mut out: El, dir: &str, depth: usize) -> El {
             out = out.child(
                 entry
                     .disabled(!is_dir && item["kind"] != "file")
-                    .on_secondary_press(move |s: &mut Workspace, _, _| {
-                        s.editor.selected = Some(secondary.clone());
-                        s.editor.target = None;
-                        s.editor.confirm_trash = false;
+                    .on_secondary_press(move |s: &mut Workspace, at, _| {
+                        super::explorer::show(s, &secondary, is_dir, at);
                     })
                     .on_press(move |s: &mut Workspace| {
                         s.editor.target = None;
                         s.editor.confirm_trash = false;
+                        s.editor.explorer.form = None;
                         if is_dir {
                             s.editor.selected = Some(dest.clone());
                             if !s.editor.expanded.remove(&dest) {

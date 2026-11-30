@@ -93,6 +93,17 @@ impl Editor {
     }
     pub fn tick(&mut self, tx: &mut Tx) -> Option<Value> {
         self.close_poll(tx);
+        if let Some(due) = self.explorer.due {
+            if let Some(left) = due.checked_duration_since(Instant::now()) {
+                tx.wake_after(left);
+            } else if !self.pending.values().any(|v| v["op"] == "filterFiles") {
+                self.explorer.due = None;
+                let query = self.explorer.filter.text.trim();
+                if !query.is_empty() {
+                    return Some(self.track(json!({"op":"filterFiles","query":query})));
+                }
+            }
+        }
         if let Some(request) = self.recovery_tick(tx) {
             return Some(request);
         }

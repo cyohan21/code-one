@@ -3,6 +3,7 @@ mod data;
 pub(crate) mod diff;
 mod drag;
 mod exit;
+mod explorer;
 mod find;
 mod history;
 mod inline;
@@ -19,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Default)]
 pub struct Editor {
+    explorer: explorer::Explorer,
     inline: inline::Suggestions,
     session: session::SessionState,
     exit: exit::Exit,
@@ -109,6 +111,27 @@ impl Editor {
                 self.restore_tabs(&value["view"]);
                 self.recover_paths(&value["drafts"]);
                 self.folders.insert(String::new(), array(value, "entries"));
+            }
+            "filterFiles"
+                if request["query"].as_str() == Some(self.explorer.filter.text.trim()) =>
+            {
+                self.explorer.results = value["paths"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect();
+                self.explorer.limited = value["limited"] == true;
+                self.explorer.queried = self.explorer.filter.text.trim().to_owned();
+            }
+            "newFile" | "newFolder" | "copyEntry" => {
+                self.explorer.form = None;
+                if let Some(entries) = value["entries"].as_array() {
+                    self.folders
+                        .insert(string(value, "parent"), entries.clone());
+                }
+                self.selected = value["target"].as_str().map(str::to_owned);
+                self.explorer.refresh();
             }
             "list" => {
                 if let Some(items) = value.as_array() {
@@ -219,6 +242,16 @@ impl Editor {
                 self.lab = None;
             }
             "move" | "trash" => {
+                self.explorer.form = None;
+                self.explorer.refresh();
+                if self
+                    .explorer
+                    .clipboard
+                    .as_ref()
+                    .is_some_and(|(source, cut)| *cut && source == path)
+                {
+                    self.explorer.clipboard = None;
+                }
                 if let Some(target) = value["target"].as_str() {
                     self.relocate(path, Some(target));
                 } else {

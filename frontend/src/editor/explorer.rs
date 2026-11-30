@@ -1,0 +1,323 @@
+//! The explorer context menu uses the same Rune overlay in the native and browser clients.
+use super::{Editor, Workspace, open_file, request};
+use rune::{El, PointerPress, TextEdit};
+use rune_kit::{Menu, MenuItem};
+use serde_json::json;
+
+#[derive(Default)]
+pub(super) struct Explorer {
+    pub menu: Option<(String, bool, PointerPress)>,
+    pub form: Option<Form>,
+    pub clipboard: Option<(String, bool)>,
+    pub filter: TextEdit,
+    pub results: Vec<String>,
+    pub limited: bool,
+    pub due: Option<rune::time::Instant>,
+    pub queried: String,
+}
+
+pub(super) struct Form {
+    pub action: &'static str,
+    pub parent: String,
+    pub input: TextEdit,
+}
+
+fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+fn leaf(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+fn join(dir: &str, name: &str) -> String {
+    if dir.is_empty() {
+        name.into()
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+pub(super) fn show(s: &mut Workspace, path: &str, dir: bool, at: PointerPress) {
+    s.editor.selected = Some(path.into());
+    s.editor.target = None;
+    s.editor.confirm_trash = false;
+    s.editor.explorer.form = None;
+    s.editor.explorer.menu = Some((path.into(), dir, at));
+}
+
+pub(super) fn perform(
+    s: &mut Workspace,
+    action: &'static str,
+    path: &str,
+    dir: bool,
+    tx: &mut rune::Tx,
+) {
+    s.editor.explorer.menu = None;
+    match action {
+        "open" => open_file(s, path),
+        "relative" => tx.copy(path),
+        "cut" | "copy" => s.editor.explorer.clipboard = Some((path.into(), action == "cut")),
+        "paste" => {
+            let Some((source, cut)) = s.editor.explorer.clipboard.clone() else {
+                return;
+            };
+            let dest = if dir { path } else { parent(path) };
+            let mut name = leaf(&source).to_owned();
+            if !cut && parent(&source) == dest {
+                let original = std::path::Path::new(&name);
+                let stem = original
+                    .file_stem()
+                    .and_then(|v| v.to_str())
+                    .unwrap_or(&name);
+                let ext = original
+                    .extension()
+                    .map(|x| format!(".{}", x.to_string_lossy()))
+                    .unwrap_or_default();
+                let entries = s.editor.folders.get(dest);
+                for n in 1..=1000 {
+                    let suffix = if n == 1 {
+                        " copy".into()
+                    } else {
+                        format!(" copy {n}")
+                    };
+                    let next = format!("{stem}{suffix}{ext}");
+                    if !entries.is_some_and(|rows| rows.iter().any(|v| v["name"] == next)) {
+                        name = next;
+                        break;
+                    }
+                }
+            }
+            request(
+                s,
+                json!({"op":if cut {"move"} else {"copyEntry"},"path":source,"target":join(dest,&name)}),
+            );
+        }
+        "newFile" | "newFolder" | "rename" => {
+            let name = if action == "rename" { leaf(path) } else { "" };
+            let prefix = if dir && action != "rename" {
+                path
+            } else {
+                parent(path)
+            };
+            s.editor.explorer.form = Some(Form {
+                action,
+                parent: prefix.into(),
+                input: TextEdit::new(name),
+            });
+            tx.focus("explorer-name", true);
+        }
+        "move" => {
+            s.editor.target = Some(TextEdit::new(path));
+            tx.focus("editor-move-target", true);
+        }
+        "trash" => {
+            if s.editor
+                .files
+                .iter()
+                .any(|(p, b)| b.dirty && (p == path || p.starts_with(&format!("{path}/"))))
+            {
+                s.editor.status =
+                    "Save or discard these edits before moving the item to Trash.".into();
+            } else {
+                s.editor.confirm_trash = true;
+            }
+        }
+        _ => (),
+    }
+}
+
+impl Editor {
+    pub(crate) fn context_layers(&self) -> Vec<El> {
+        let mut layer = Vec::new();
+        let Some((path, dir, point)) = &self.explorer.menu else {
+            return layer;
+        };
+        let mut menu = Menu::new("explorer-context")
+            .open(true)
+            .at(point.x, point.y)
+            .min_width(210.)
+            .on_close(|s: &mut Workspace| s.editor.explorer.menu = None);
+        let add = |m: Menu, action: &'static str, label: &'static str, on: bool| {
+            let p = path.clone();
+            let d = *dir;
+            m.item(
+                MenuItem::new(label)
+                    .key(format!("explorer-{action}"))
+                    .disabled(!on)
+                    .danger(action == "trash")
+                    .on_select_tx(move |s: &mut Workspace, tx| perform(s, action, &p, d, tx)),
+            )
+        };
+        if *dir {
+            menu = add(menu, "newFile", "New File…", true);
+            menu = add(menu, "newFolder", "New Folder…", true);
+        } else {
+            menu = add(menu, "open", "Open in Editor", true);
+        }
+        if !path.is_empty() {
+            menu = add(menu.separator(), "cut", "Cut", true);
+            menu = add(menu, "copy", "Copy", true);
+        }
+        menu = add(menu, "paste", "Paste", self.explorer.clipboard.is_some());
+        if !path.is_empty() {
+            menu = add(menu.separator(), "relative", "Copy Relative Path", true);
+            menu = add(menu.separator(), "rename", "Rename…", true);
+            menu = add(menu, "move", "Move…", true);
+            menu = add(menu, "trash", "Delete…", true);
+        }
+        menu.build(crate::appearance::kit(), &mut layer);
+        layer
+    }
+}
+
+impl Explorer {
+    pub fn refresh(&mut self) {
+        self.results.clear();
+        self.queried.clear();
+        self.limited = false;
+        self.due = (!self.filter.text.trim().is_empty())
+            .then(|| rune::time::Instant::now() + std::time::Duration::from_millis(150));
+    }
+}
+pub fn filter(e: &Editor) -> El {
+    use rune::{row, text_input, tok};
+    row().w_full().h(32.).center_y().px(12.).child(
+        text_input(&e.explorer.filter, tok::type_::LABEL)
+            .key("explorer-filter")
+            .label("Filter files")
+            .placeholder("Filter files", super::view::tone("text-text-faint"))
+            .single_line()
+            .grow(1.)
+            .min_w(0.)
+            .spellcheck(false)
+            .color(super::view::tone("text-text-base"))
+            .on_edit(|s: &mut Workspace| &mut s.editor.explorer.filter)
+            .on_input_change(|s: &mut Workspace, _| s.editor.explorer.refresh())
+            .on_key_preview(|s: &mut Workspace, ev, _| match ev.key {
+                rune::Key::Escape if !s.editor.explorer.filter.text.is_empty() => {
+                    s.editor.explorer.filter = TextEdit::new("");
+                    s.editor.explorer.refresh();
+                    true
+                }
+                rune::Key::Enter if !s.editor.explorer.filter.is_composing() => {
+                    if let Some(path) = s.editor.explorer.results.first().cloned() {
+                        open_file(s, &path);
+                    }
+                    true
+                }
+                _ => false,
+            }),
+    )
+}
+
+pub fn matches(e: &Editor) -> Vec<El> {
+    if e.explorer.queried != e.explorer.filter.text.trim() {
+        return vec![super::view::small("Searching…")];
+    }
+    let mut rows = Vec::new();
+    for path in &e.explorer.results {
+        let id = path.clone();
+        let menu = id.clone();
+        rows.push(
+            rune::row()
+                .key(format!("filtered/{path}"))
+                .role("button")
+                .label(path.clone())
+                .focusable(true)
+                .h(28.)
+                .w_full()
+                .gap(6.)
+                .px(8.)
+                .center_y()
+                .radius(6.)
+                .hover(super::view::tone("overlay-simple-overlay-hover"))
+                .child(rune::icon(rune_theme_opencode::file_icons::file(path), 16.))
+                .child(super::view::small(path).truncate_fade())
+                .on_secondary_press(move |s: &mut Workspace, pt, _| show(s, &menu, false, pt))
+                .on_press(move |s: &mut Workspace| open_file(s, &id)),
+        );
+    }
+    if rows.is_empty() {
+        rows.push(super::view::small("No matching files"));
+    }
+    if e.explorer.limited {
+        rows.push(super::view::small("Refine the filter to see more files"));
+    }
+    rows
+}
+fn submit(s: &mut Workspace) {
+    let Some(form) = &s.editor.explorer.form else {
+        return;
+    };
+    let name = form.input.text.trim();
+    if name.is_empty() || name.contains(['/', '\\']) || matches!(name, "." | "..") {
+        s.editor.status = "Enter a single file or folder name.".into();
+        return;
+    }
+    let target = join(&form.parent, name);
+    let Some(path) = s.editor.selected.clone() else {
+        return;
+    };
+    let op = if form.action == "rename" {
+        "move"
+    } else {
+        form.action
+    };
+    request(s, json!({"op":op,"path":path,"target":target}));
+}
+pub fn form(e: &Editor) -> Option<El> {
+    let form = e.explorer.form.as_ref()?;
+    let caption = match form.action {
+        "rename" => "Rename",
+        "newFile" => "New file",
+        _ => "New folder",
+    };
+    let confirm = if form.action == "rename" {
+        "Rename"
+    } else {
+        "Create"
+    };
+    Some(
+        rune::col()
+            .w_full()
+            .gap(4.)
+            .padding(8.)
+            .child(super::view::small(caption))
+            .child(
+                rune::text_input(&form.input, rune::tok::type_::BODY)
+                    .key("explorer-name")
+                    .label("Name")
+                    .single_line()
+                    .w_full()
+                    .h(28.)
+                    .on_edit(|s: &mut Workspace| {
+                        &mut s.editor.explorer.form.as_mut().unwrap().input
+                    })
+                    .on_key_preview(|s: &mut Workspace, ev, _| match ev.key {
+                        rune::Key::Escape => {
+                            s.editor.explorer.form = None;
+                            true
+                        }
+                        rune::Key::Enter
+                            if s.editor
+                                .explorer
+                                .form
+                                .as_ref()
+                                .is_some_and(|f| !f.input.is_composing()) =>
+                        {
+                            submit(s);
+                            true
+                        }
+                        _ => false,
+                    }),
+            )
+            .child(
+                rune::row()
+                    .gap(4.)
+                    .child(super::view::button(confirm, "explorer-confirm-name").on_press(submit))
+                    .child(
+                        super::view::button("Cancel", "explorer-cancel-name")
+                            .on_press(|s: &mut Workspace| s.editor.explorer.form = None),
+                    ),
+            ),
+    )
+}
