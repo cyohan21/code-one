@@ -302,6 +302,22 @@ impl Host {
             tx.commit().map_err(e)?;
             return Ok(None);
         }
+        let current: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM tool_review r
+            JOIN agent_run a ON a.id=r.run AND a.task_id=r.task
+            JOIN tool_run_policy p ON p.run=r.run AND p.task=r.task
+            JOIN task t ON t.id=r.task WHERE r.id=?1 AND t.archived=0 AND p.valid=1
+            AND p.mode=r.mode AND p.project=r.project AND a.state='awaiting_approval')",
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(e)?;
+        if !current {
+            return Err(
+                "Restore the task and verify the issuing run is still awaiting approval.".into(),
+            );
+        }
         let m = self.authorized_mode(&tx, task)?;
         if m == Mode::BuildUnrestricted && !local_native {
             return Err("Approve unrestricted actions in the local desktop app".into());

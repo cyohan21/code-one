@@ -189,6 +189,26 @@ pub fn stream_at(
     prompt: &str,
     model: &str,
     cancel: &AtomicBool,
+    on_delta: impl FnMut(&str),
+) -> Result<(), ChatError> {
+    stream_bound(
+        Some(expected_host),
+        id,
+        prompt,
+        model,
+        cancel,
+        |_| Ok(()),
+        on_delta,
+    )
+}
+
+pub(super) fn stream_bound(
+    expected_host: Option<&str>,
+    id: &str,
+    prompt: &str,
+    model: &str,
+    cancel: &AtomicBool,
+    bind: impl FnOnce(Option<String>) -> Result<(), String>,
     mut on_delta: impl FnMut(&str),
 ) -> Result<(), ChatError> {
     if prompt.trim().is_empty()
@@ -205,12 +225,18 @@ pub fn stream_at(
         return Err(ChatError::Cancelled);
     }
     let host = connection::host(id).map_err(ChatError::Unavailable)?;
-    if host != expected_host {
+    if expected_host.is_some_and(|expected| expected != host) {
         return Err(ChatError::Unavailable(
             "The selected provider host changed. Select the model again.".into(),
         ));
     }
     let key = connection::key(id, &host).map_err(ChatError::Unavailable)?;
+    bind(Some(super::scope(&[
+        id,
+        &host,
+        key.as_deref().unwrap_or(""),
+    ])))
+    .map_err(ChatError::Unavailable)?;
     let (path, body) = match id {
         "ollama" => (
             "/api/chat".into(),

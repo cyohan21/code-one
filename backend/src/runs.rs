@@ -23,16 +23,79 @@ pub fn init(db: &Connection) -> rusqlite::Result<()> {
         model TEXT, submitted TEXT, created INTEGER NOT NULL DEFAULT (unixepoch()));
         CREATE UNIQUE INDEX IF NOT EXISTS agent_run_active ON agent_run(task_id) WHERE state='running';
         CREATE TABLE IF NOT EXISTS run_connection(id TEXT PRIMARY KEY REFERENCES agent_run(id) ON DELETE CASCADE,provider TEXT NOT NULL,host TEXT);
+        CREATE TABLE IF NOT EXISTS run_principal(id TEXT PRIMARY KEY REFERENCES agent_run(id) ON DELETE CASCADE, scope TEXT);
+        CREATE TRIGGER IF NOT EXISTS clear_run_principal AFTER UPDATE OF state ON agent_run
+        WHEN NEW.state NOT IN ('running','awaiting_approval') BEGIN DELETE FROM run_principal WHERE id=NEW.id; END;
         CREATE TABLE IF NOT EXISTS tool_prompt(run TEXT PRIMARY KEY REFERENCES agent_run(id) ON DELETE CASCADE,prompt TEXT NOT NULL);
         CREATE TRIGGER IF NOT EXISTS drop_finished_prompt AFTER UPDATE OF state ON agent_run WHEN NEW.state NOT IN ('running','awaiting_approval') BEGIN DELETE FROM tool_prompt WHERE run=NEW.id; END;
         UPDATE agent_run SET state='interrupted',error='The backend restarted' WHERE state IN ('running','awaiting_approval');")?;
     if !db.column_exists(None, "agent_run", "revision")? {
         db.execute_batch("ALTER TABLE agent_run ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")?;
     }
+    init_tool_transcript(db)?;
     db.execute_batch(
         "CREATE TRIGGER IF NOT EXISTS run_revision AFTER UPDATE OF state,body,error ON agent_run
         BEGIN UPDATE agent_run SET revision=revision+1 WHERE id=NEW.id; END;",
     )
+}
+
+/// A terminal review and its task transcript entry commit together. A restart may
+/// interrupt the provider continuation, but never re-executes the action to recover output.
+fn init_tool_transcript(db: &Connection) -> rusqlite::Result<()> {
+    let tx = db.unchecked_transaction()?;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS tool_receipt(
+        review TEXT PRIMARY KEY REFERENCES tool_review(id) ON DELETE CASCADE,
+        message INTEGER NOT NULL UNIQUE REFERENCES message(sequence) ON DELETE CASCADE);
+        CREATE TRIGGER IF NOT EXISTS record_tool_result AFTER UPDATE OF state ON tool_review
+        WHEN OLD.state != NEW.state AND NEW.state IN ('succeeded','failed','refused')
+        BEGIN
+            INSERT INTO message(task_id,role,body) VALUES(NEW.task,'tool',
+                coalesce(json_extract(NEW.proposal,'$.tool'),'action') || ' · ' || NEW.state || char(10) ||
+                coalesce(NEW.output,'Declined by the user'));
+            INSERT INTO tool_receipt(review,message) VALUES(NEW.id,last_insert_rowid());
+        END;")?;
+    // Older releases recorded these two events separately. Bind an existing identical
+    // transcript entry once or append the result if the old process stopped in between.
+    let pending = {
+        let mut q = tx.prepare("SELECT r.id FROM tool_review r LEFT JOIN tool_receipt t ON t.review=r.id
+            WHERE t.review IS NULL AND r.state IN ('succeeded','failed','refused') ORDER BY r.rowid")?;
+        q.query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for review in pending {
+        let (task, body): (String, String) = tx.query_row(
+            "SELECT task,
+            coalesce(json_extract(proposal,'$.tool'),'action') || ' · ' || state || char(10) ||
+            coalesce(output,'Declined by the user') FROM tool_review WHERE id=?1",
+            [&review],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let existing: Option<i64> = tx
+            .query_row(
+                "SELECT m.sequence FROM message m
+            LEFT JOIN tool_receipt t ON t.message=m.sequence
+            WHERE m.task_id=?1 AND m.role='tool' AND m.body=?2 AND t.review IS NULL
+            ORDER BY m.sequence LIMIT 1",
+                params![task, body],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let message = match existing {
+            Some(message) => message,
+            None => {
+                tx.execute(
+                    "INSERT INTO message(task_id,role,body) VALUES(?1,'tool',?2)",
+                    params![task, body],
+                )?;
+                tx.last_insert_rowid()
+            }
+        };
+        tx.execute(
+            "INSERT INTO tool_receipt(review,message) VALUES(?1,?2)",
+            params![review, message],
+        )?;
+    }
+    tx.commit()
 }
 
 pub fn snapshot(db: &Connection, id: &str) -> Result<Run, String> {
@@ -255,12 +318,31 @@ impl Jobs {
                     jobs.1.notify_waiters();
                 }
             };
-            let result = provider::stream_selected(
+            let bind = |scope: Option<String>| {
+                let db = store.lock().map_err(|_| "Storage unavailable")?;
+                let owner: Option<Option<String>> = db
+                    .query_row("SELECT scope FROM run_principal WHERE id=?1", [&id], |r| {
+                        r.get(0)
+                    })
+                    .optional()
+                    .map_err(|e| e.to_string())?;
+                match owner {
+                    None => {
+                        let wrote = db.execute("INSERT INTO run_principal(id,scope) SELECT id,?2 FROM agent_run WHERE id=?1 AND state='running'",params![id,scope]).map_err(|e|e.to_string())?;
+                        if wrote == 0 { return Err("This run ended before provider delivery.".into()); }
+                        Ok(())
+                    }
+                    Some(bound) if scope.is_some() && scope == bound => Ok(()),
+                    Some(_) => Err("The original provider account could not be verified. The tool result is saved in this task. Select an account and send a message to continue.".into())
+                }
+            };
+            let result = provider::stream_bound(
                 &which,
                 model.as_deref(),
                 host.as_deref(),
                 &prompt,
                 &cancel,
+                bind,
                 collect,
             );
             if let Ok(mut db) = store.lock() {
@@ -306,13 +388,17 @@ impl Jobs {
     ) -> Result<(), String> {
         let mut db = store.lock().map_err(|_| "Storage unavailable")?;
         let tx = db.transaction().map_err(|e| e.to_string())?;
-        let (turn, mode, request, state, output) = tx.query_row(
+        let continuation = tx.query_row(
             "SELECT a.id,v.mode,v.proposal,v.state,v.output,p.prompt,c.provider,c.host,a.model
              FROM tool_review v JOIN agent_run a ON a.id=v.run JOIN tool_prompt p ON p.run=a.id
              JOIN run_connection c ON c.id=a.id WHERE v.id=?1 AND v.task=?2 AND a.state='awaiting_approval'",
             params![review,task],|r| Ok((Turn{id:r.get(0)?,task:task.into(),prompt:r.get(5)?,which:r.get(6)?,host:r.get(7)?,model:r.get(8)?},
                 r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,Option<String>>(4)?)))
-            .map_err(|e|e.to_string())?;
+            .optional().map_err(|e|e.to_string())?;
+        let Some((turn, mode, request, state, output)) = continuation else {
+            // Cancellation or a mode change can legitimately close the run during execution.
+            return Ok(());
+        };
         let Turn {
             id: run,
             mut prompt,
@@ -324,14 +410,7 @@ impl Jobs {
         if !matches!(state.as_str(), "refused" | "succeeded" | "failed") {
             return Err("The action has no result yet".into());
         }
-        let op: serde_json::Value = serde_json::from_str(&request).map_err(|e| e.to_string())?;
-        let kind = op["tool"].as_str().unwrap_or("action");
         let outcome = output.as_deref().unwrap_or("Declined by the user");
-        tx.execute(
-            "INSERT INTO message(task_id,role,body)VALUES(?1,'tool',?2)",
-            params![task, format!("{kind} · {state}\n{outcome}")],
-        )
-        .map_err(|e| e.to_string())?;
         let rounds = tx
             .query_row(
                 "SELECT count(*) FROM tool_review WHERE run=?1",
