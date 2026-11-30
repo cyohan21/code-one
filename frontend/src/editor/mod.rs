@@ -3,6 +3,7 @@ mod data;
 pub(crate) mod diff;
 mod drag;
 mod exit;
+mod find;
 mod history;
 mod inline;
 mod output;

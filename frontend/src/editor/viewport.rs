@@ -13,6 +13,7 @@ pub(super) struct Viewport {
     starts: Vec<usize>,
     large: bool,
     visible_rows: Rc<Cell<usize>>,
+    size: Rc<Cell<[f32; 2]>>,
     longest: usize,
     band: Rc<Cell<usize>>,
     cache: RefCell<Option<(usize, Vec<Span>)>>,
@@ -31,7 +32,7 @@ impl Viewport {
             // Rune expands tabs. Four columns per tab is a safe upper bound.
             self.longest = self
                 .longest
-                .max(line.len() + 3 * line.bytes().filter(|&c| c == b'\t').count());
+                .max(line.len() + 3 * line.matches('\t').count());
             start += line.len() + 1;
         }
     }
@@ -51,6 +52,9 @@ impl Viewport {
             before.chars().count()
         };
         (line, column + 1)
+    }
+    pub fn size(&self) -> [f32; 2] {
+        self.size.get()
     }
     pub fn lines(&self) -> usize {
         self.starts.len()
@@ -100,8 +104,10 @@ impl Viewport {
         let band = self.band.clone();
         let scroll = self.scroll.clone();
         let rows = self.visible_rows.clone();
+        let size = self.size.clone();
         move |pos| {
             scroll.set(pos.offset);
+            size.set(pos.viewport);
             let visible = (pos.offset[1].max(0.) / LINE_HEIGHT) as usize / BAND;
             let visible_rows = (pos.viewport[1] / LINE_HEIGHT).ceil() as usize;
             let changed_band = band.replace(visible) != visible;

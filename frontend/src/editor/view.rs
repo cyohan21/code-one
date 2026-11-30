@@ -378,6 +378,16 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             }),
         );
     }
+    if !b.preview {
+        let id = path.to_owned();
+        bar = bar.child(
+            button("Find", "editor-find").on_press_tx(move |s: &mut Workspace, tx| {
+                if let Some(b) = s.editor.files.get_mut(&id) {
+                    super::find::open(b, tx);
+                }
+            }),
+        );
+    }
     let saved_path = path.to_owned();
     let disk_path = path.to_owned();
     bar = bar
@@ -420,7 +430,10 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                 }
             }),
     );
-    pane = pane.child(bar);
+    pane = pane.child(bar.scroll_x());
+    if !b.preview && b.review.is_none() {
+        pane = pane.children(super::find::bar(b, path));
+    }
     if e.discard {
         let close = path.to_owned();
         let saving = close.clone();
@@ -826,7 +839,7 @@ fn notebook_bar(e: &Editor, path: &str, b: &Buffer) -> El {
     }
     area
 }
-fn code_style() -> TextStyle {
+pub(super) fn code_style() -> TextStyle {
     TextStyle::new(13., 440.)
         .lh(super::viewport::LINE_HEIGHT)
         .mono()
@@ -845,7 +858,14 @@ fn shortcut(s: &mut Workspace, path: &str, ev: &KeyEvent, tx: &mut Tx) -> bool {
             },
         );
     }
-    if ev.key == Key::Tab && super::inline::accept(s, path) {
+    if ev.is_command('f') && !ev.mods.shift && !ev.mods.alt {
+        if let Some(b) = s.editor.files.get_mut(path) {
+            super::find::open(b, tx);
+        }
+        return true;
+    }
+    let plain = !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift;
+    if ev.key == Key::Tab && plain && super::inline::accept(s, path) {
         return true;
     }
     if ev.key == Key::Escape && s.editor.inline.ghost.take().is_some() {
@@ -860,6 +880,25 @@ fn shortcut(s: &mut Workspace, path: &str, ev: &KeyEvent, tx: &mut Tx) -> bool {
             b.edit.undo();
         }
         b.changed();
+        return true;
+    }
+    if plain && matches!(ev.key, Key::Tab | Key::Enter) {
+        let b = s.editor.files.get_mut(path).unwrap();
+        if b.edit.is_composing() {
+            return false;
+        }
+        if ev.key == Key::Tab {
+            b.editing().insert("    ");
+        } else {
+            let at = b.edit.focus.min(b.edit.anchor);
+            let line = b.edit.text[..at].rsplit('\n').next().unwrap_or("");
+            let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+            let inserted = format!("\n{}", &line[..indent]);
+            b.editing().insert(&inserted);
+        }
+        b.note_change();
+        b.changed();
+        s.editor.inline.edited();
         return true;
     }
     let letter = match &ev.key {
