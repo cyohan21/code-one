@@ -1,5 +1,8 @@
 //! Windows grants use cap-std directory handles. Its Windows directory opens deny
 //! delete sharing so the parent used for a filesystem operation stays pinned.
+mod save;
+mod trash;
+
 use super::{Document, Entry, MAX_TEXT_BYTES, SaveResult, invalid, read_text_bounded, writing};
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsExt, OpenOptionsFollowExt, OsMetadataExt};
 use cap_std::fs::{Dir, OpenOptions};
@@ -230,19 +233,9 @@ impl Workspace {
         expected: &str,
         text: &str,
     ) -> io::Result<SaveResult> {
-        let doc = self.read(root, relative)?;
-        if doc.revision != expected {
-            return Ok(SaveResult::Conflict { current: doc });
-        }
-        if doc.text == text {
-            return Ok(SaveResult::Saved {
-                revision: doc.revision,
-            });
-        }
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "Revision-safe replacement of existing files is unavailable on Windows",
-        ))
+        let _guard = writing()?;
+        let (dir, name) = self.parent(root, relative)?;
+        save::update(&dir, name, expected, text)
     }
     pub fn move_entry(&self, root: usize, from: &str, to: &str) -> io::Result<()> {
         let _guard = writing()?;
@@ -262,10 +255,12 @@ impl Workspace {
         )
         .map_err(|e| io::Error::from_raw_os_error(e.raw() as i32))
     }
-    pub fn trash(&self, _root: usize, _relative: &str) -> io::Result<()> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "Moving workspace entries to the Recycle Bin is unavailable on Windows",
-        ))
+    pub fn trash(&self, root: usize, relative: &str) -> io::Result<()> {
+        let _guard = writing()?;
+        let (dir, name) = self.parent(root, relative)?;
+        trash::recycle(&dir, name)
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -45,4 +45,10 @@ Compress-Archive -Force -Path target/release/code-one-frontend.exe,target/releas
 
 The GNU x86_64 release cross-build produced a GUI frontend and a separate backend. Both PE32+ executables, their import tables, and the compressed archive were checked. A Windows runtime test is still needed before release. In a private test profile, launch `code-one-frontend.exe`, choose a directory, open a text file, create and move a new file, and exercise the terminal and folder picker.
 
-Windows workspace reads and creates use checked directory handles. Existing-file replacement and moving an entry to the Recycle Bin return an explicit unsupported result. These operations need a verified Windows implementation that preserves concurrent edits and directory grants.
+Windows workspace saves stage and flush a sibling file, then use the Windows replacement API with a backup of the displaced entry. Under Wine 11, the Windows backend saved a changed revision, preserved the other name of a hard-linked file, returned the current disk text on a stale save, and refused to replace a file held by an external writer.
+
+On local fixed drives the backend requests recycling through Windows Shell and checks the original handle's destination. Wine 11 returned `E_NOTIMPL` when queuing the Shell operation and the disposable file remained intact. To qualify Windows Explorer recycling, run the following on a disposable Windows desktop profile, then restore the printed filename from the Recycle Bin.
+
+```powershell
+cargo test --locked -p code-one-backend --lib recycle_disposable_file -- --ignored --nocapture
+```

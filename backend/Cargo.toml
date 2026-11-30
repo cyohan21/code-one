@@ -42,3 +42,4 @@ workspace = true
 winx = "0.36"
 winsafe = { version = "0.0.29", features = ["kernel"] }
 rfd = { version = "0.17", default-features = false }
+win-desktop-utils = { version = "0.5.7", default-features = false, features = ["recycle-bin"] }

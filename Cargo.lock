@@ -742,6 +742,7 @@ dependencies = [
  "url",
  "uuid",
  "vt100",
+ "win-desktop-utils",
  "winsafe",
  "winx",
 ]
@@ -5086,6 +5087,15 @@ dependencies = [
  "raw-window-handle",
  "static_assertions",
  "web-sys",
+]
+
+[[package]]
+name = "win-desktop-utils"
+version = "0.5.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "90ccc7073a8ab68843f3c6ccf45e84ee209cc07ae77ee41e51e7832b6f37b39e"
+dependencies = [
+ "windows",
 ]
 
 [[package]]
