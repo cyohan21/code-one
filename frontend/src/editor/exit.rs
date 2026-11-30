@@ -8,6 +8,7 @@ use rune::{El, Tx, col, row};
 pub(super) struct Exit {
     requested: Option<bool>, // true for app quit; false for current window
     saving: bool,
+    discarding: bool,
     #[cfg(target_arch = "wasm32")]
     beforeunload: Option<wasm_bindgen::closure::Closure<dyn FnMut(web_sys::BeforeUnloadEvent)>>,
 }
@@ -24,7 +25,14 @@ impl Editor {
     pub(super) fn close_poll(&mut self, tx: &mut Tx) {
         #[cfg(target_arch = "wasm32")]
         self.unload_guard();
-        if self.exit.saving && !self.pending.values().any(|p| p["op"] == "save") {
+        if self.exit.discarding
+            && self.dirty() == 0
+            && let Some(quit) = self.exit.requested.take()
+        {
+            self.exit.discarding = false;
+            finish(quit, tx);
+        }
+        if self.exit.saving && !self.pending_save() {
             self.exit.saving = false;
             if self.dirty() == 0
                 && let Some(quit) = self.exit.requested.take()
@@ -34,7 +42,7 @@ impl Editor {
         }
     }
     pub(super) fn exit_dialog(&self) -> Option<El> {
-        let quit = self.exit.requested?;
+        self.exit.requested?;
         Some(
             col()
                 .grow(1.)
@@ -68,14 +76,27 @@ impl Editor {
                                     }
                                 }),
                         )
-                        .child(
-                            button("Discard and close", "editor-exit-discard")
-                                .on_press_tx(move |_: &mut Workspace, tx| finish(quit, tx)),
-                        )
+                        .child(button("Discard and close", "editor-exit-discard").on_press(
+                            |s: &mut Workspace| {
+                                let files = s
+                                    .editor
+                                    .files
+                                    .iter()
+                                    .filter(|(_, b)| b.dirty)
+                                    .map(|(k, _)| k.clone())
+                                    .collect::<Vec<_>>();
+                                s.editor.exit.discarding = true;
+                                for path in files {
+                                    s.editor
+                                        .request_action(&path, super::recovery::Action::Close);
+                                }
+                            },
+                        ))
                         .child(button("Keep editing", "editor-exit-cancel").on_press(
                             |s: &mut Workspace| {
                                 s.editor.exit.requested = None;
                                 s.editor.exit.saving = false;
+                                s.editor.exit.discarding = false;
                             },
                         )),
                 ),

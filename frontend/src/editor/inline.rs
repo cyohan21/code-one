@@ -93,6 +93,9 @@ impl Editor {
     }
     pub fn tick(&mut self, tx: &mut Tx) -> Option<Value> {
         self.close_poll(tx);
+        if let Some(request) = self.recovery_tick(tx) {
+            return Some(request);
+        }
         let op = if !self.inline.loaded {
             self.inline.loaded = true;
             json!({"op":"inlineSettings"})

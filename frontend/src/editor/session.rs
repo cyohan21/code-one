@@ -27,6 +27,19 @@ impl Editor {
             .filter(|p| self.session.lazy.contains_key(*p))
             .map(str::to_owned);
     }
+    pub(super) fn recover_paths(&mut self, paths: &Value) {
+        for path in paths
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            self.session.lazy.entry(path.into()).or_insert_with(||json!({"path":path,"scroll":[0,0],"caret":0,"anchor":0,"preview":path.ends_with(".ipynb")}));
+            if self.session.first.is_none() {
+                self.session.first = Some(path.into());
+            }
+        }
+    }
     pub(super) fn recall_file(&mut self, path: &str) {
         let Some(view) = self.session.lazy.remove(path) else {
             return;

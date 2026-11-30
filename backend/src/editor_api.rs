@@ -1,6 +1,7 @@
 //! Human editor requests only. Native grant paths originate in Rune's picker;
 //! browser clients use the host picker. The service rejects browser-originated "grant".
 mod inline;
+mod recovery;
 mod view;
 use crate::{
     notebook::{Kernel, Notebook},
@@ -24,6 +25,7 @@ pub struct EditorApi {
 }
 struct Project {
     view: Option<PathBuf>,
+    drafts: Option<PathBuf>,
     life: Arc<()>,
     workspace: Workspace,
     kernels: Mutex<HashMap<(usize, String), KernelSlot>>,
@@ -79,8 +81,9 @@ impl EditorApi {
                 paths
             };
             let workspace = Workspace::open(&paths)?;
-            let location = view::location(&paths).ok();
+            let (location, drafts) = view::locations(&paths, &workspace).ok().unzip();
             let previous_view = location.as_deref().and_then(view::load);
+            let recovered = recovery::files(drafts.as_deref(), 0)?;
             let label = paths[0]
                 .file_name()
                 .unwrap_or(paths[0].as_os_str())
@@ -98,6 +101,7 @@ impl EditorApi {
                 Arc::new(Project {
                     life: Arc::new(()),
                     view: location,
+                    drafts,
                     workspace,
                     kernels: Default::default(),
                 }),
@@ -105,7 +109,7 @@ impl EditorApi {
             drop(projects);
             drop(previous);
             return Ok(
-                json!({"id":id,"name":label,"entries":entries,"view":previous_view,"roots":paths.iter().map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy()).collect::<Vec<_>>()}),
+                json!({"id":id,"name":label,"entries":entries,"view":previous_view,"drafts":recovered,"roots":paths.iter().map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy()).collect::<Vec<_>>()}),
             );
         }
         let id = field(r, "workspace")?;
@@ -140,13 +144,46 @@ impl EditorApi {
                 self.inline.complete(op, r)
             }
             "list" => Ok(json!(workspace.list(root, path)?)),
-            "read" | "readDisk" => Ok(json!(workspace.read(root, path)?)),
-            "save" => Ok(json!(workspace.save(
+            "read" => recovery::read(project.drafts.as_deref(), workspace, root, path),
+            "readDisk" => Ok(json!(workspace.read(root, path)?)),
+            "draftPart" | "draftPut" => recovery::put(
+                project
+                    .drafts
+                    .as_deref()
+                    .ok_or_else(|| bad("Recovery profile unavailable"))?,
+                workspace,
                 root,
                 path,
-                field(r, "revision")?,
-                field(r, "text")?
-            )?)),
+                r,
+            ),
+            "draftDrop" => {
+                recovery::remove(
+                    project.drafts.as_deref(),
+                    root,
+                    path,
+                    field(r, "id")?,
+                    field(r, "stamp")?,
+                )?;
+                Ok(Value::Null)
+            }
+            "save" => {
+                let text = field(r, "text")?;
+                let result = if r["createRecovered"] == true {
+                    workspace.create(root, path, text.as_bytes())?;
+                    json!({"status":"saved","revision":format!("{:x}",<sha2::Sha256 as sha2::Digest>::digest(text.as_bytes()))})
+                } else {
+                    json!(workspace.save(root, path, field(r, "revision")?, text)?)
+                };
+                if result["status"] == "saved"
+                    && let (Some(id), Some(stamp)) =
+                        (r["draftId"].as_str(), r["draftStamp"].as_str())
+                {
+                    // A successful file write remains authoritative if profile cleanup fails.
+                    // An identical recovery copy is pruned next time the file is opened.
+                    let _ = recovery::remove(project.drafts.as_deref(), root, path, id, stamp);
+                }
+                Ok(result)
+            }
             "move" | "trash" => {
                 let kernels = lock(&project.kernels)?;
                 if kernels
@@ -160,6 +197,9 @@ impl EditorApi {
                 if op == "move" {
                     let target = field(r, "target")?;
                     workspace.move_entry(root, path, target)?;
+                    if let Err(e) = recovery::moved(project.drafts.as_deref(), root, path, target) {
+                        result["recoveryWarning"] = json!(e.to_string());
+                    }
                     result["target"] = json!(target);
                     parents.push(target.rsplit_once('/').map(|(d, _)| d).unwrap_or(""));
                 } else {

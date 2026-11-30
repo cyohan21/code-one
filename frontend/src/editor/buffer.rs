@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 pub(super) struct Buffer {
     pub(super) edit: TextEdit,
+    pub(super) draft: super::recovery::Draft,
     pub(super) saved: String,
     pub(super) revision: String,
     pub(super) dirty: bool,
@@ -71,6 +72,7 @@ impl Buffer {
             data.is_some() || book.is_some() || path.to_ascii_lowercase().ends_with(".md");
         let mut buf = Self {
             edit,
+            draft: Default::default(),
             saved: text.into(),
             revision: revision.into(),
             dirty: false,
@@ -128,6 +130,7 @@ impl Buffer {
         if let Some(book) = self.book.as_ref() {
             self.edit = TextEdit::new(serde_json::to_string_pretty(&book.doc).unwrap() + "\n");
             self.dirty = self.edit.text != self.saved;
+            self.version = self.version.wrapping_add(1);
         }
     }
     pub(super) fn apply_results(&mut self, results: &Value) -> Result<(), String> {

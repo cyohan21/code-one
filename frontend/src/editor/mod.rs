@@ -6,6 +6,7 @@ mod exit;
 mod history;
 mod inline;
 mod output;
+mod recovery;
 mod session;
 mod view;
 mod viewport;
@@ -56,6 +57,13 @@ impl Editor {
         let ticket = response["ticket"].as_str().unwrap_or_default();
         let request = self.pending.remove(ticket).unwrap_or(Value::Null);
         let op = response["op"].as_str().unwrap_or_default();
+        if matches!(op, "draftPut" | "draftPart" | "draftDrop") {
+            if response["workspace"] == self.workspace {
+                let path = string(&response, "path");
+                self.recovery_reply(&path, &response, &request);
+            }
+            return;
+        }
         if op == "viewSet" {
             return;
         }
@@ -90,6 +98,7 @@ impl Editor {
                 self.workspace = string(value, "id");
                 self.name = string(value, "name");
                 self.restore_tabs(&value["view"]);
+                self.recover_paths(&value["drafts"]);
                 self.folders.insert(String::new(), array(value, "entries"));
             }
             "list" => {
@@ -101,13 +110,25 @@ impl Editor {
                 if let (Some(text), Some(rev)) =
                     (value["text"].as_str(), value["revision"].as_str())
                 {
-                    self.files
-                        .entry(path.into())
-                        .or_insert_with(|| Buffer::open(path, text, rev));
+                    self.files.entry(path.into()).or_insert_with(|| {
+                        let mut b = Buffer::open(path, text, rev);
+                        b.recovered(value);
+                        b
+                    });
                     self.recall_file(path);
                     if self.last_read == ticket {
                         self.active = Some(path.into());
-                        self.status.clear();
+                        self.status = if value["missing"] == true {
+                            "Recovered draft. The original file is missing. Save will create it without replacing any file.".into()
+                        } else if value["disk"].is_object() {
+                            "Recovered unsaved changes. The file also changed on disk.".into()
+                        } else if value["recovery"]["copies"].as_u64().unwrap_or(0) > 1 {
+                            "Multiple recovery copies. Save or discard this copy, then reopen the file for the next one.".into()
+                        } else if value["recovery"].is_object() {
+                            "Recovered unsaved changes".into()
+                        } else {
+                            String::new()
+                        };
                     }
                 }
             }
@@ -116,6 +137,7 @@ impl Editor {
                     && value["text"].is_string()
                     && value["revision"].is_string()
                 {
+                    buf.draft.missing = false;
                     buf.conflict = (value["revision"] != buf.revision).then(|| value.clone());
                     buf.compare(diff::Kind::DiskToWorking);
                 }
@@ -133,6 +155,7 @@ impl Editor {
                     } else if let (Some(rev), Some(text)) =
                         (value["revision"].as_str(), request["text"].as_str())
                     {
+                        buf.saved_draft();
                         buf.saved = text.into();
                         buf.revision = rev.into();
                         buf.changed();
@@ -192,6 +215,10 @@ impl Editor {
                 } else {
                     self.relocate(path, None);
                 }
+                if let Some(warning) = value["recoveryWarning"].as_str() {
+                    self.status =
+                        format!("File moved. Its recovery copy could not be moved: {warning}");
+                }
                 self.target = None;
                 self.selected = None;
                 self.confirm_trash = false;
@@ -221,6 +248,7 @@ impl Editor {
         for (key, mut buf) in std::mem::take(&mut self.files) {
             if let Some(k) = mapped(&key) {
                 buf.path.clone_from(&k);
+                buf.rebase_pending_checkpoint();
                 buf.highlight();
                 self.files.insert(k, buf);
             }
@@ -304,11 +332,7 @@ fn save(s: &mut Workspace, path: &str) {
     if s.editor.busy(path, "save") {
         return;
     }
-    if let Some(buf) = s.editor.files.get_mut(path) {
-        buf.finish_burst();
-        let req = json!({"op":"save","path":path,"revision":buf.revision,"text":buf.edit.text});
-        request(s, req);
-    }
+    s.editor.request_action(path, recovery::Action::Save);
 }
 fn kernel(s: &mut Workspace, path: &str, op: &str, cell: Option<usize>) {
     if let Some(buf) = s.editor.files.get(path) {

@@ -40,24 +40,37 @@ fn check(view: &Layout) -> io::Result<()> {
     }
     Ok(())
 }
-pub(super) fn location(roots: &[PathBuf]) -> io::Result<PathBuf> {
-    let mut hash = Sha256::new();
-    for path in roots {
-        // Only used to group UI preferences for paths selected in the host picker.
-        let absolute = path.canonicalize()?;
-        hash.update(absolute.as_os_str().as_encoded_bytes());
-        hash.update([0]);
+pub(super) fn locations(
+    roots: &[PathBuf],
+    workspace: &crate::workspace::Workspace,
+) -> io::Result<(PathBuf, PathBuf)> {
+    let mut view = Sha256::new();
+    let mut drafts = Sha256::new();
+    for (index, path) in roots.iter().enumerate() {
+        view.update(path.canonicalize()?.as_os_str().as_encoded_bytes());
+        view.update([0]);
+        let (handle, _) = workspace.shell_directory(index, "")?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            let meta = absolute.metadata()?;
-            hash.update(meta.dev().to_le_bytes());
-            hash.update(meta.ino().to_le_bytes());
+            let stat = handle.metadata()?;
+            drafts.update(stat.dev().to_le_bytes());
+            drafts.update(stat.ino().to_le_bytes());
+            view.update(stat.dev().to_le_bytes());
+            view.update(stat.ino().to_le_bytes());
+        }
+        #[cfg(windows)]
+        {
+            let identity = crate::projects::windows_identity(&handle).map_err(io::Error::other)?;
+            drafts.update(identity.as_bytes());
+            drafts.update([0]);
         }
     }
-    Ok(code_one_protocol::profile()?
-        .join("editor-views")
-        .join(format!("{:x}.json", hash.finalize())))
+    let dir = code_one_protocol::profile()?.join("editor-views");
+    Ok((
+        dir.join(format!("{:x}.json", view.finalize())),
+        dir.join(format!("{:x}.json", drafts.finalize())),
+    ))
 }
 pub(super) fn load(path: &Path) -> Option<Value> {
     let file = fs::File::open(path).ok()?;

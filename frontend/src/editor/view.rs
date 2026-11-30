@@ -333,6 +333,14 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             .on_press(move |s: &mut Workspace| {
                 if s.editor.files.get(&close).is_some_and(|b| b.dirty) {
                     s.editor.discard = true;
+                } else if s
+                    .editor
+                    .files
+                    .get(&close)
+                    .is_some_and(|b| !b.draft.id.is_empty())
+                {
+                    s.editor
+                        .request_action(&close, super::recovery::Action::Close);
                 } else {
                     s.editor.close_file(&close);
                 }
@@ -355,18 +363,19 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                             save(s, &saving);
                         }),
                 )
-                .child(
-                    button("Discard and close", "editor-discard-file")
-                        .on_press(move |s: &mut Workspace| s.editor.close_file(&close)),
-                )
+                .child(button("Discard and close", "editor-discard-file").on_press(
+                    move |s: &mut Workspace| {
+                        s.editor
+                            .request_action(&close, super::recovery::Action::Close)
+                    },
+                ))
                 .child(
                     button("Keep editing", "editor-keep-file")
                         .on_press(|s: &mut Workspace| s.editor.discard = false),
                 ),
         );
     }
-    if let Some(disk) = &b.conflict {
-        let doc = disk.clone();
+    if b.conflict.is_some() {
         let k = path.to_owned();
         pane = pane.child(
             row()
@@ -376,13 +385,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                 .child(
                     button("Discard edits and reload", "editor-reload-disk").on_press(
                         move |s: &mut Workspace| {
-                            let buf = Buffer::open(
-                                &k,
-                                doc["text"].as_str().unwrap(),
-                                doc["revision"].as_str().unwrap(),
-                            );
-                            s.editor.files.insert(k.clone(), buf);
-                            s.editor.status.clear();
+                            s.editor.request_action(&k, super::recovery::Action::Reload);
                         },
                     ),
                 ),
