@@ -9,21 +9,21 @@ pub(crate) struct Log {
     id: Option<String>,
     lines: Option<Vec<String>>,
     details: Option<RunDetails>,
+    path: Option<String>,
+    traces: bool,
+    problem: Option<String>,
 }
 
-pub(crate) fn summary(usage: &code_one_protocol::response_usage::ResponseUsage) -> Option<El> {
-    let tokens = usage.total.map(|n| format!("{n} tokens"));
-    let price = usage.usd_ticks.map(details::usd);
-    let label = match (tokens, price) {
-        (Some(count), Some(cost)) => format!("{count} · {cost}"),
-        (Some(value), None) | (None, Some(value)) => value,
-        _ => return None,
+pub(crate) fn button(usage: Option<&code_one_protocol::response_usage::ResponseUsage>) -> El {
+    let label = match usage.and_then(|r| r.total) {
+        Some(tokens) => format!("Activity · {tokens} tokens"),
+        None => "Activity".to_owned(),
     };
-    Some(
-        ghost(&label, "response-usage")
-            .label(format!("Last response: {label}. Open session details"))
-            .on_press(open),
-    )
+    let mut control = ghost(&label, "activity").on_press(open);
+    if let Some(total) = usage.and_then(|r| r.total) {
+        control = control.label(format!("Activity · {total} tokens in the last response"));
+    }
+    control
 }
 
 pub(crate) fn open(s: &mut Workspace) {
@@ -34,18 +34,25 @@ pub(crate) fn open(s: &mut Workspace) {
         .map(|c| c.task.id.clone());
     s.activity = Some(Log {
         id: id.clone(),
-        details: None,
         lines: id.is_none().then(Vec::new),
+        ..Default::default()
     });
     if let Some(id) = id {
         s.request(Command::Activity { id });
     }
 }
 
-pub(crate) fn receive(s: &mut Workspace, id: &str, value: &str, details: Option<RunDetails>) {
+pub(crate) fn receive(
+    s: &mut Workspace,
+    id: &str,
+    value: &str,
+    path: Option<String>,
+    details: Option<RunDetails>,
+) {
     if let Some(log) = &mut s.activity
         && log.id.as_deref() == Some(id)
     {
+        log.path = path;
         log.details = details;
         log.lines = Some(value.lines().map(str::to_owned).collect());
     }
@@ -59,16 +66,48 @@ pub(crate) fn refresh_if_visible(s: &mut Workspace, id: &str) {
 
 pub(crate) fn view(s: &Workspace, log: &Log) -> El {
     let c = &kit().c;
+    let back = if log.traces {
+        "Back to activity"
+    } else {
+        "Back to task"
+    };
     let mut top = row()
         .w_full()
         .center_y()
         .gap(5.)
         .flex_wrap()
-        .child(
-            ghost("Back to task", "close-activity").on_press(|s: &mut Workspace| s.activity = None),
-        )
+        .child(ghost(back, "close-activity").on_press(|s: &mut Workspace| {
+            if let Some(log) = &mut s.activity
+                && log.traces
+            {
+                log.traces = false;
+            } else {
+                s.activity = None;
+            }
+        }))
         .child(el().grow(1.));
     if let Some(id) = &log.id {
+        if !log.traces {
+            top = top.child(ghost("View traces", "activity-traces").on_press(
+                |s: &mut Workspace| {
+                    if let Some(log) = &mut s.activity {
+                        log.traces = true;
+                    }
+                },
+            ));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(path) = log.path.clone() {
+            top = top.child(ghost("Open local file", "activity-open-file").on_press(
+                move |s: &mut Workspace| {
+                    if let Some(log) = &mut s.activity {
+                        log.problem = crate::native::open_trace_file(std::path::Path::new(&path))
+                            .err()
+                            .map(|e| e.to_string());
+                    }
+                },
+            ));
+        }
         let export = id.clone();
         let refresh = id.clone();
         top = top
@@ -94,9 +133,13 @@ pub(crate) fn view(s: &Workspace, log: &Log) -> El {
         .gap(9.)
         .child(top)
         .child(
-            text("Activity")
-                .font(TextStyle::new(21., 600.).lh(27.))
-                .color(c.text_base),
+            text(if log.traces {
+                "Session traces"
+            } else {
+                "Activity"
+            })
+            .font(TextStyle::new(21., 600.).lh(27.))
+            .color(c.text_base),
         );
     if let Some(task) = &s.current {
         body = body.child(
@@ -106,8 +149,55 @@ pub(crate) fn view(s: &Workspace, log: &Log) -> El {
                 .truncate(),
         );
     }
-    if let Some(latest) = &log.details {
-        body = body.child(details::view(latest));
+    if let Some(problem) = &log.problem {
+        body = body.child(text(problem).role("alert").color(c.text_base).wrap());
+    }
+    if log.traces {
+        if let Some(path) = &log.path {
+            body = body.child(
+                text(path)
+                    .font(TextStyle::new(12., 440.))
+                    .color(c.text_muted)
+                    .selectable(true)
+                    .wrap(),
+            );
+        }
+    } else {
+        let mut overview = col().w_full().gap(10.);
+        if let Some(latest) = &log.details {
+            overview = overview.child(details::view(latest));
+        }
+        if let Some(lines) = &log.lines
+            && !lines.is_empty()
+        {
+            overview = overview.child(
+                text("Recent activity")
+                    .font(TextStyle::new(13., 600.))
+                    .color(c.text_base),
+            );
+            for line in lines.iter().rev().take(3) {
+                overview = overview.child(entry(line));
+            }
+        } else {
+            overview = overview.child(
+                text(if log.lines.is_some() {
+                    "No actions recorded yet."
+                } else if s.status.is_empty() {
+                    "Loading activity…"
+                } else {
+                    &s.status
+                })
+                .color(c.text_muted),
+            );
+        }
+        return body.child(
+            col()
+                .w_full()
+                .grow(1.)
+                .min_h(0.)
+                .scroll(ScrollSpec::default())
+                .child(overview),
+        );
     }
     let count = match &log.lines {
         Some(lines) if !lines.is_empty() => lines.len(),
@@ -144,30 +234,7 @@ pub(crate) fn view(s: &Workspace, log: &Log) -> El {
                 else {
                     return el();
                 };
-                let c = &kit().c;
-                let mut entry = col()
-                    .w_full()
-                    .padding(11.)
-                    .radius(7.)
-                    .fill(c.layer_01)
-                    .gap(3.);
-                let detail = if let Some((time, event)) = line.split_once("  ") {
-                    entry = entry.child(
-                        text(time)
-                            .font(TextStyle::new(12., 440.))
-                            .selectable(true)
-                            .color(c.text_muted),
-                    );
-                    event
-                } else {
-                    line
-                };
-                entry.child(
-                    text(detail)
-                        .font(TextStyle::new(13., 440.))
-                        .selectable(true)
-                        .color(c.text_base),
-                )
+                entry(line)
             },
         );
     body.child(
@@ -177,5 +244,33 @@ pub(crate) fn view(s: &Workspace, log: &Log) -> El {
             .min_h(0.)
             .scroll(ScrollSpec::default())
             .child(rows),
+    )
+}
+
+fn entry(line: &str) -> El {
+    let c = &kit().c;
+    let mut entry = col()
+        .w_full()
+        .padding(11.)
+        .radius(7.)
+        .fill(c.layer_01)
+        .gap(3.);
+    let detail = if let Some((time, event)) = line.split_once("  ") {
+        entry = entry.child(
+            text(time)
+                .font(TextStyle::new(12., 440.))
+                .selectable(true)
+                .color(c.text_muted),
+        );
+        event
+    } else {
+        line
+    };
+    entry.child(
+        text(detail)
+            .font(TextStyle::new(13., 440.))
+            .selectable(true)
+            .wrap()
+            .color(c.text_base),
     )
 }

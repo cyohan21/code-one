@@ -892,13 +892,7 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 .size(28., 28.)
                 .on_press_tx(crate::transcript_find::open),
             )
-            .child(ghost("Activity", "activity").on_press(crate::activity::open))
-            .children(
-                task.response
-                    .as_ref()
-                    .filter(|_| !s.narrow_window && !s.editor_layout)
-                    .and_then(crate::activity::summary),
-            );
+            .child(crate::activity::button(task.response.as_ref()));
         body = body
             .pb(12.)
             .items_center()

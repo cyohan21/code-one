@@ -160,3 +160,31 @@ pub fn open_preview() -> Result<()> {
         Err("Could not open the local preview".into())
     }
 }
+
+pub(crate) fn open_trace_file(path: &std::path::Path) -> std::io::Result<()> {
+    let dir = code_one_protocol::profile()?
+        .join("activity")
+        .canonicalize()?;
+    let path = path.canonicalize()?;
+    if path.parent() != Some(dir.as_path())
+        || path.extension().is_none_or(|ext| ext != "log")
+        || !path.is_file()
+    {
+        return Err(std::io::Error::other("The session log is unavailable."));
+    }
+    #[cfg(target_os = "macos")]
+    let mut viewer = {
+        let mut cmd = Command::new("/usr/bin/open");
+        cmd.arg("-t");
+        cmd
+    };
+    #[cfg(target_os = "windows")]
+    let mut viewer = Command::new("notepad.exe");
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let mut viewer = Command::new("xdg-open");
+    let mut child = viewer.arg(path).spawn()?;
+    thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}

@@ -2,7 +2,7 @@ use crate::appearance::kit;
 use code_one_protocol::response_usage::RunDetails;
 use rune::{El, TextStyle, col, text};
 
-pub(super) fn usd(ticks: u64) -> String {
+fn usd(ticks: u64) -> String {
     let units = ticks / 10_000_000_000;
     let fraction = format!("{:010}", ticks % 10_000_000_000);
     let digits = fraction.trim_end_matches('0');
@@ -41,6 +41,9 @@ pub(super) fn view(details: &RunDetails) -> El {
                 .color(c.text_base),
         );
     let mut fields = vec![format!("{provider} · {model_label}  {model}")];
+    if let Some(state) = &details.state {
+        fields.push(format!("Status  {}", state.replace('_', " ")));
+    }
     if let Some(r) = receipt {
         fields.push(format!("Last response · {} tokens", count(r.total)));
         fields.push(format!(
@@ -50,6 +53,9 @@ pub(super) fn view(details: &RunDetails) -> El {
         ));
         if let Some(n) = r.cached_input {
             fields.push(format!("Cached input  {n}"));
+        }
+        if let Some(n) = r.reasoning {
+            fields.push(format!("Reasoning output  {n}"));
         }
         fields.push(format!(
             "Response cost  {}",
@@ -90,6 +96,7 @@ pub(super) fn view(details: &RunDetails) -> El {
             text(field)
                 .font(TextStyle::new(12., 440.))
                 .selectable(true)
+                .wrap()
                 .color(c.text_muted),
         );
     }
