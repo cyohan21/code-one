@@ -9,26 +9,39 @@ use rune::{
     El, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col, el, icon, row, text, text_input,
     tok,
 };
-use rune_kit::{Kit, Markdown, glyphs};
+use rune_kit::{Kit, Markdown};
+use rune_theme_opencode::{file_icons, icons, tree_icons};
+
+const UI: TextStyle = TextStyle::new(13., 440.).lh(16.).tracking(-0.04);
+const UI_SMALL: TextStyle = TextStyle::new(12., 440.).lh(16.);
+
+fn tone(name: &str) -> rune::Color {
+    rune_theme_opencode::theme(true).color(&format!("v2-{name}"))
+}
 use serde_json::json;
 
 pub(super) fn button(label: &str, key: &str) -> El {
-    let p = tok::theme(true);
     el().key(key)
         .role("button")
         .label(label)
         .focusable(true)
         .center()
-        .h(30.)
-        .px(9.)
-        .radius(6.)
-        .fill(p.control_off)
-        .child(text(label.to_owned()).font(tok::type_::LABEL).color(p.text))
+        .h(26.)
+        .px(8.)
+        .radius(5.)
+        .fill(tone("background-bg-base"))
+        .hover(tone("overlay-simple-overlay-hover"))
+        .press(tone("overlay-simple-overlay-pressed"))
+        .child(
+            text(label.to_owned())
+                .font(UI_SMALL)
+                .color(tone("text-text-base")),
+        )
 }
 pub(super) fn small(label: &str) -> El {
     text(label.to_owned())
-        .font(tok::type_::LABEL)
-        .color(tok::theme(true).text_secondary)
+        .font(UI_SMALL)
+        .color(tone("text-text-muted"))
 }
 fn choose(s: &mut Workspace, tx: &mut Tx) {
     if s.editor.dirty() > 0 || s.editor.pending.values().any(|r| r["op"] != "viewSet") {
@@ -60,15 +73,39 @@ pub(super) fn editor(e: &Editor) -> El {
     if let Some(dialog) = e.exit_dialog() {
         return dialog;
     }
-    let p = tok::theme(true);
     if e.workspace.is_empty() {
-        let mut empty = col()
-            .grow(1.)
-            .h_full()
+        let action = col()
+            .key("editor-open-folder")
+            .role("button")
+            .label("Open folder")
+            .focusable(true)
             .center()
             .gap(10.)
-            .child(icon(&glyphs::FOLDER_OPEN, 52.).color(p.text_secondary))
-            .child(button("Open folder", "editor-open-folder").on_press_tx(choose));
+            .padding(8.)
+            .radius(8.)
+            .hover_group_focus()
+            .press(tone("overlay-simple-overlay-pressed"))
+            .on_press_tx(choose)
+            .child(
+                icon(&icons::FILE_TREE_ACTIVE, 64.)
+                    .color(tone("icon-icon-muted"))
+                    .group_color(tone("text-text-base"))
+                    .a11y_hidden(),
+            )
+            .child(
+                el().h(32.)
+                    .px(12.)
+                    .center()
+                    .radius(5.)
+                    .fill(tone("background-bg-layer-02"))
+                    .child(
+                        text("Open folder…")
+                            .font(UI_SMALL)
+                            .color(tone("text-text-base")),
+                    )
+                    .a11y_hidden(),
+            );
+        let mut empty = col().grow(1.).w_full().h_full().center().child(action);
         if !e.status.is_empty() {
             empty = empty.child(small(&e.status));
         }
@@ -76,26 +113,42 @@ pub(super) fn editor(e: &Editor) -> El {
     }
     let head = row()
         .w_full()
+        .h(48.)
+        .pl(12.)
+        .pr(8.)
         .center_y()
-        .child(small(&e.name).grow(1.))
+        .child(
+            text(&e.name)
+                .font(UI)
+                .color(tone("text-text-base"))
+                .grow(1.)
+                .min_w(0.)
+                .truncate_fade(),
+        )
         .child(
             el().key("editor-change-folder")
                 .role("button")
                 .label("Change folder")
+                .help("Change folder")
                 .focusable(true)
-                .padding(6.)
-                .child(icon(&glyphs::FOLDER_OPEN, 17.))
+                .size(28., 28.)
+                .center()
+                .radius(5.)
+                .hover(tone("overlay-simple-overlay-hover"))
+                .child(icon(&icons::FILE_TREE_ACTIVE, 16.).color(tone("icon-icon-muted")))
                 .on_press_tx(choose),
         );
     let mut side = col()
         .key("editor-tree")
         .w(209.)
         .h_full()
-        .padding(8.)
-        .gap(5.)
-        .fill(p.card)
+        .border_sides([0., 1., 0., 0.], tone("border-border-base"))
+        .fill(tone("background-bg-deep"))
         .child(head);
-    let mut tree = col().w_full();
+    let mut tree = col().w_full().px(8.).pt(4.);
+    if e.folders.get("").is_some_and(Vec::is_empty) {
+        tree = tree.child(small("No files to show in this folder.").px(4.).pt(8.));
+    }
     tree = folder(e, tree, "", 0);
     side = side.child(
         col()
@@ -158,7 +211,12 @@ pub(super) fn editor(e: &Editor) -> El {
                 ));
         }
     }
-    let mut pane = col().grow(1.).shrink().min_w(0.).h_full().fill(p.bg);
+    let mut pane = col()
+        .grow(1.)
+        .shrink()
+        .min_w(0.)
+        .h_full()
+        .fill(tone("background-bg-base"));
     if let Some(tabs) = e.tabs() {
         pane = pane.child(tabs);
     }
@@ -168,11 +226,11 @@ pub(super) fn editor(e: &Editor) -> El {
         pane = document(e, pane, path, buf);
     } else {
         pane = pane.child(
-            col()
-                .grow(1.)
-                .w_full()
-                .center()
-                .child(small("Select a file to open")),
+            col().grow(1.).w_full().center().child(
+                text("Select a file to open")
+                    .font(UI)
+                    .color(tone("text-text-muted")),
+            ),
         );
     }
     if !e.status.is_empty() {
@@ -182,7 +240,6 @@ pub(super) fn editor(e: &Editor) -> El {
 }
 
 fn folder(e: &Editor, mut out: El, dir: &str, depth: usize) -> El {
-    let p = tok::theme(true);
     if let Some(entries) = e.folders.get(dir) {
         for item in entries {
             let Some(path) = item["path"].as_str() else {
@@ -190,16 +247,30 @@ fn folder(e: &Editor, mut out: El, dir: &str, depth: usize) -> El {
             };
             let is_dir = item["kind"] == "directory";
             let open = e.expanded.contains(path);
-            let file_icon = if is_dir {
-                if open {
-                    &glyphs::FOLDER_OPEN
-                } else {
-                    &glyphs::FOLDER
-                }
-            } else if rune_kit::syntax::lang_for_path(path).is_some() {
-                &glyphs::FILE_CODE
+            let badge = if is_dir {
+                icon(file_icons::folder(path, open), 16.).color(tone("icon-icon-muted"))
             } else {
-                &glyphs::FILE_TEXT
+                let badge = file_icons::file(path);
+                if badge.name == "document" {
+                    let kind = tree_icons::file(path);
+                    icon(kind.icon(), 16.).color(kind.color(true))
+                } else {
+                    icon(badge, 16.).color(tone("icon-icon-muted"))
+                }
+            };
+            let disclosure = if is_dir {
+                icon(
+                    if open {
+                        &icons::CHEVRON_DOWN
+                    } else {
+                        &icons::CHEVRON_RIGHT
+                    },
+                    14.,
+                )
+                .color(tone("icon-icon-muted"))
+                .offset(0., 1.)
+            } else {
+                el().size(14., 14.)
             };
             let leaf = item["name"].as_str().unwrap_or(path);
             let leaf = if e.files.get(path).is_some_and(|f| f.dirty) {
@@ -213,25 +284,28 @@ fn folder(e: &Editor, mut out: El, dir: &str, depth: usize) -> El {
                 .role("button")
                 .label(path)
                 .focusable(true)
-                .h(27.)
+                .h(28.)
                 .w_full()
                 .center_y()
-                .px(6. + depth as f32 * 11.)
+                .pl(8. + depth as f32 * 21.5)
+                .pr(8.)
                 .gap(6.)
-                .radius(4.)
-                .child(icon(file_icon, 15.).color(if is_dir {
-                    p.text_secondary
-                } else {
-                    tok::accent(4, true)
-                }))
+                .radius(6.)
+                .hover(tone("overlay-simple-overlay-hover"))
+                .child(disclosure.a11y_hidden())
+                .child(badge.a11y_hidden())
                 .child(
-                    text(leaf.to_owned())
-                        .font(tok::type_::LABEL)
-                        .color(p.text)
-                        .truncate(),
+                    text(leaf)
+                        .font(TextStyle::new(12., 500.).lh(16.))
+                        .color(tone(if selected {
+                            "text-text-base"
+                        } else {
+                            "text-text-muted"
+                        }))
+                        .truncate_fade(),
                 );
             if selected {
-                entry = entry.fill(p.control_off);
+                entry = entry.fill(tone("overlay-simple-overlay-pressed"));
             }
             if e.drop_dir
                 .as_deref()

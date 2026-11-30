@@ -759,6 +759,7 @@ dependencies = [
  "imara-diff",
  "rune",
  "rune-kit",
+ "rune-theme-opencode",
  "serde_json",
  "ureq",
  "uuid",
@@ -3652,6 +3653,16 @@ dependencies = [
  "windows-core",
  "windows-sys 0.61.2",
  "zeroize",
+]
+
+[[package]]
+name = "rune-theme-opencode"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=15041b21d7f9728c9c9284be4871d6c0924f11b9#15041b21d7f9728c9c9284be4871d6c0924f11b9"
+dependencies = [
+ "rune",
+ "rune-kit",
+ "serde_json",
 ]
 
 [[package]]
