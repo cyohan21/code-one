@@ -528,7 +528,31 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
         pane = pane.child(notebook_bar(e, path, b));
         let mut cells = col().w_full().gap(12.).padding(15.);
         for (i, cell) in book.doc["cells"].as_array().unwrap().iter().enumerate() {
-            let mut block = col().w_full().gap(4.);
+            let selected = path.to_owned();
+            let mut block = col()
+                .w_full()
+                .gap(4.)
+                .padding(3.)
+                .border(
+                    1.,
+                    if book.selected == Some(i) {
+                        tone("border-border-base")
+                    } else {
+                        rune::Color::TRANSPARENT
+                    },
+                )
+                .on_focus_within_change(move |s: &mut Workspace, focused, _| {
+                    if focused
+                        && let Some(book) = s
+                            .editor
+                            .files
+                            .get_mut(&selected)
+                            .and_then(|b| b.book.as_mut())
+                        && i < book.cells.len()
+                    {
+                        book.selected = Some(i);
+                    }
+                });
             if cell["cell_type"] == "code" {
                 let run = path.to_owned();
                 block = block.child(
@@ -562,6 +586,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                                     s.editor.files.get_mut(&path).and_then(|b| b.book.as_mut())
                                 {
                                     book.editing_markdown = Some(i);
+                                    book.selected = Some(i);
                                 }
                                 tx.focus(format!("cell/{i}"), false);
                             }),
@@ -755,28 +780,90 @@ fn notebook_bar(e: &Editor, path: &str, b: &Buffer) -> El {
         .map(String::as_str)
         .unwrap_or("checking");
     let running = e.busy(path, "run");
-    let mut bar = row().w_full().gap(4.).px(6.).py(3.);
-    for (title, op) in [
-        ("Run all", "run"),
-        ("Interrupt", "interrupt"),
-        ("Restart", "restart"),
-        ("Shut down", "shutdown"),
-    ] {
-        let k = path.to_owned();
-        let disabled = match op {
-            "run" => running || state == "unavailable",
-            "interrupt" => !running && state != "busy",
-            _ => state != "idle" && state != "busy" && !running,
-        };
+    use super::notebook::{CellEdit, edit_button, more_actions};
+    let book = b.book.as_ref().expect("notebook toolbar");
+    let mut bar = row()
+        .w_full()
+        .flex_wrap()
+        .center_y()
+        .gap(3.)
+        .px(6.)
+        .py(3.)
+        .child(
+            edit_button(
+                path,
+                "+ Code",
+                "nb/add-code",
+                CellEdit::Add("code"),
+                running,
+            )
+            .label("Insert code cell"),
+        )
+        .child(
+            edit_button(
+                path,
+                "+ Markdown",
+                "nb/add-markdown",
+                CellEdit::Add("markdown"),
+                running,
+            )
+            .label("Insert Markdown cell"),
+        );
+    let run = path.to_owned();
+    bar = bar
+        .child(
+            button("Run All", "nb/run")
+                .disabled(running || state == "unavailable")
+                .on_press(move |s: &mut Workspace| kernel(s, &run, "run", None)),
+        )
+        .child(edit_button(
+            path,
+            "Clear All Outputs",
+            "nb/clear-all",
+            CellEdit::ClearAll,
+            running || book.cells.is_empty(),
+        ));
+    if running || state == "busy" {
+        let path = path.to_owned();
         bar = bar.child(
-            button(title, &format!("nb/{op}"))
-                .disabled(disabled)
-                .on_press(move |s: &mut Workspace| kernel(s, &k, op, None)),
+            button("Interrupt", "nb/interrupt")
+                .on_press(move |s: &mut Workspace| kernel(s, &path, "interrupt", None)),
+        );
+    }
+    let current = path.to_owned();
+    bar = bar.child(
+        button("•••", "nb/more")
+            .label("More notebook actions")
+            .on_press(move |s: &mut Workspace| {
+                if let Some(book) = s
+                    .editor
+                    .files
+                    .get_mut(&current)
+                    .and_then(|b| b.book.as_mut())
+                {
+                    book.more = !book.more;
+                    s.editor.export_menu = false;
+                }
+            }),
+    );
+    if let Some(name) = book.doc["metadata"]["kernelspec"]["display_name"]
+        .as_str()
+        .or(book.doc["metadata"]["kernelspec"]["name"].as_str())
+    {
+        bar = bar.child(small(name));
+    }
+    let mut extra = row().w_full().flex_wrap().center_y().gap(4.).px(6.);
+    for (label, op) in [("Restart kernel", "restart"), ("Shut down", "shutdown")] {
+        let path = path.to_owned();
+        extra = extra.child(
+            button(label, &format!("nb/{op}"))
+                .disabled(!matches!(state, "idle" | "busy") && !running)
+                .on_press(move |s: &mut Workspace| kernel(s, &path, op, None)),
         );
     }
     if let Some(url) = &e.lab {
         let url = url.clone();
-        bar = bar.child(button("Open JupyterLab", "editor-open-lab").on_press_tx(
+        extra = extra.child(button("Open JupyterLab", "editor-open-lab").on_press_tx(
             move |s: &mut Workspace, tx| {
                 if let Err(err) = tx.open_url(&url) {
                     s.editor.status = err.to_string();
@@ -785,13 +872,13 @@ fn notebook_bar(e: &Editor, path: &str, b: &Buffer) -> El {
         ));
     } else {
         let k = path.to_owned();
-        bar = bar.child(
+        extra = extra.child(
             button("Start JupyterLab", "nb/lab")
                 .disabled(b.dirty || state == "unavailable")
                 .on_press(move |s: &mut Workspace| kernel(s, &k, "lab", None)),
         );
     }
-    bar = bar.child(
+    extra = extra.child(
         button("Export…", "nb/export")
             .on_press(|s: &mut Workspace| s.editor.export_menu = !s.editor.export_menu),
     );
@@ -810,8 +897,12 @@ fn notebook_bar(e: &Editor, path: &str, b: &Buffer) -> El {
             _ => "Kernel state unavailable",
         }
     };
-    let mut area = col().w_full().child(bar).child(small(status).px(8.));
-    if e.export_menu {
+    let mut area = col().w_full().child(bar);
+    if book.more {
+        area = area.child(extra).child(more_actions(e, path, b, state));
+    }
+    area = area.child(small(status).px(8.));
+    if book.more && e.export_menu {
         let mut options = row().gap(4.).px(8.);
         for (label, format) in [("Python (.py)", "python"), ("HTML", "html"), ("PDF", "pdf")] {
             let k = path.to_owned();

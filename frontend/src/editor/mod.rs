@@ -7,6 +7,7 @@ mod explorer;
 mod find;
 mod history;
 mod inline;
+mod notebook;
 mod output;
 mod recovery;
 mod session;
@@ -387,8 +388,15 @@ fn kernel(s: &mut Workspace, path: &str, op: &str, cell: Option<usize>) {
             .as_ref()
             .and_then(|b| b.doc["metadata"]["kernelspec"]["name"].as_str())
             .unwrap_or("python3");
-        let mut req = json!({"op":op,"path":path,"kernel":name,"cell":cell});
-        if op == "run" {
+        let (operation, range) = match op {
+            "above" | "below" => ("run", Some(op)),
+            _ => (op, None),
+        };
+        let mut req = json!({"op":operation,"path":path,"kernel":name,"cell":cell});
+        if let Some(range) = range {
+            req["cell"] = json!({"range":range,"index":cell});
+        }
+        if operation == "run" {
             req["text"] = json!(buf.edit.text);
             s.editor.status = "Running notebook…".into();
         }
