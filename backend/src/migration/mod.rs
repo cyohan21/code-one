@@ -2,6 +2,7 @@
 //! reaches this API. No old credential, executable job, directory grant or permission is reused.
 //! Reuse the same source_key for subsequent snapshots from the same logical service/profile.
 mod desktop;
+mod personal;
 mod service;
 mod source;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -16,6 +17,7 @@ fn e(v: impl std::fmt::Display) -> String {
 pub fn init(db: &Connection) -> Result<()> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS legacy_import(source TEXT NOT NULL,kind TEXT NOT NULL,original TEXT NOT NULL,local_id TEXT NOT NULL,fingerprint TEXT NOT NULL,PRIMARY KEY(source,kind,original));
  CREATE TABLE IF NOT EXISTS legacy_archive(source TEXT NOT NULL,kind TEXT NOT NULL,original TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(source,kind,original));
+ CREATE TABLE IF NOT EXISTS legacy_thread_target(source TEXT NOT NULL,record TEXT NOT NULL,server TEXT NOT NULL,kind TEXT NOT NULL,original TEXT NOT NULL,task TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,PRIMARY KEY(source,record));
  CREATE INDEX IF NOT EXISTS import_local ON legacy_import(local_id,kind);
  CREATE TABLE IF NOT EXISTS deleted_import_session(source TEXT NOT NULL, original TEXT NOT NULL, PRIMARY KEY(source,original));
  CREATE TRIGGER IF NOT EXISTS forget_imported_session AFTER DELETE ON task BEGIN
