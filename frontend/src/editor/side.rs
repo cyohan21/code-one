@@ -85,6 +85,9 @@ pub(super) fn view(e: &Editor, main: El) -> El {
     if let Some(image) = e.files.get(path).and_then(|b| b.image.as_ref()) {
         side = side.child(image.view(path, true));
     } else if let Some(buf) = e.files.get(path) {
+        if let Some(selection) = super::selection::button(buf, true) {
+            side = side.child(selection);
+        }
         let edit = path.clone();
         let change = edit.clone();
         let blur = edit.clone();
@@ -114,6 +117,9 @@ pub(super) fn view(e: &Editor, main: El) -> El {
                 }
             })
             .on_focus_change(move |s: &mut Workspace, focused, _| {
+                if focused {
+                    s.editor.selection_file = Some(blur.clone());
+                }
                 if !focused && let Some(b) = s.editor.files.get_mut(&blur) {
                     b.finish_burst();
                 }

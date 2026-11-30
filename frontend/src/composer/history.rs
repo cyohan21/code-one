@@ -30,7 +30,7 @@ fn project(s: &Workspace) -> Option<String> {
 fn folder(s: &Workspace) -> Option<(String, usize)> {
     s.editor.grant().map(|(id, n)| (id.to_owned(), n))
 }
-pub(super) fn field(s: &Workspace) -> &TextEdit {
+pub(crate) fn field(s: &Workspace) -> &TextEdit {
     s.prompt_history.preview.as_ref().unwrap_or(&s.composer)
 }
 pub(super) fn field_mut(s: &mut Workspace) -> &mut TextEdit {

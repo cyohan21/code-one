@@ -9,6 +9,7 @@ enum Action {
     New,
     Export,
     Fork,
+    Selection,
     Open,
     Terminal,
     Model,
@@ -77,6 +78,9 @@ fn run(s: &mut Workspace, action: Action, tx: &mut Tx) {
                 crate::fork::open(s, c.task.id.clone(), tx);
             }
         }
+        Action::Selection => {
+            crate::editor::selection::attach(s, tx);
+        }
         Action::Export => {
             if let Some(c) = s.current.as_ref() {
                 crate::session_export::start(s, tx, c.task.id.clone());
@@ -122,6 +126,7 @@ pub(crate) fn shortcut(s: &mut Workspace, event: &KeyEvent, tx: &mut Tx) -> bool
         return true;
     }
     match s.shortcuts.action(event) {
+        Some(Global::Selection) => return crate::editor::selection::attach(s, tx),
         Some(Global::Palette) => {
             s.command_palette = Some((TextEdit::default(), 0));
             tx.focus_when_shown("command-search", true);
@@ -139,10 +144,14 @@ fn matches(s: &Workspace) -> Vec<(&'static str, Action)> {
         return vec![];
     };
     let search = field.text.trim().trim_start_matches('/').to_lowercase();
-    COMMANDS
-        .iter()
-        .copied()
-        .filter(|(name, action)| name.contains(&search) && available(s, *action))
+    let selection = crate::editor::selection::available(s)
+        .then_some(("Add selection to chat", Action::Selection));
+    selection
+        .into_iter()
+        .chain(COMMANDS.iter().copied())
+        .filter(|(name, action)| {
+            name.to_ascii_lowercase().contains(&search) && available(s, *action)
+        })
         .collect()
 }
 pub(crate) fn palette(s: &Workspace, root: El) -> El {

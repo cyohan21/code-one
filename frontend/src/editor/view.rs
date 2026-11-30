@@ -403,6 +403,9 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
         );
     }
     if !b.preview {
+        if let Some(selection) = super::selection::button(b, false) {
+            bar = bar.child(selection);
+        }
         let id = path.to_owned();
         bar = bar.child(
             button("Find", "editor-find").on_press_tx(move |s: &mut Workspace, tx| {
@@ -750,6 +753,9 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             s.editor.inline.edited();
         })
         .on_focus_change(move |s: &mut Workspace, has, _| {
+            if has {
+                s.editor.selection_file = Some(focus.clone());
+            }
             if !has && let Some(b) = s.editor.files.get_mut(&focus) {
                 b.finish_burst();
                 s.editor.inline.stop();

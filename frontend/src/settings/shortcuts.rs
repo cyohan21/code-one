@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Global {
     Palette,
+    Selection,
     Settings,
     Open,
     New,
@@ -21,6 +22,12 @@ const GLOBALS: &[(Global, &str, &str, &[&str])] = &[
         &["k", "shift+p"],
     ),
     (Global::Settings, "settings", "Open settings", &[","]),
+    (
+        Global::Selection,
+        "selection",
+        "Add editor selection to chat",
+        &["shift+l"],
+    ),
     (Global::Open, "open", "Open file by name", &["p"]),
     (Global::New, "new", "New task", &["n"]),
 ];

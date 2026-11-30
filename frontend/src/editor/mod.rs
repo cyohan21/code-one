@@ -13,6 +13,7 @@ mod notebook_completion;
 mod output;
 mod recovery;
 mod save_copy;
+pub(crate) mod selection;
 mod session;
 mod side;
 mod view;
@@ -49,6 +50,7 @@ pub struct Editor {
     drop_dir: Option<String>,
     pending: HashMap<String, Value>,
     last_read: String,
+    selection_file: Option<String>,
     lab: Option<String>,
     kernel_states: HashMap<String, String>,
     export_menu: bool,
@@ -383,6 +385,7 @@ impl Editor {
             .take()
             .and_then(|(p, report)| mapped(&p).map(|m| (m, report)));
         self.explorer.side = self.explorer.side.take().and_then(|p| mapped(&p));
+        self.selection_file = self.selection_file.take().and_then(|p| mapped(&p));
         self.explorer.compare = self.explorer.compare.take().and_then(|p| mapped(&p));
         self.explorer.clipboard = self
             .explorer
@@ -463,6 +466,7 @@ fn open_file(s: &mut Workspace, path: &str) {
     s.editor.explorer.comparing.clear();
     s.editor.explorer.narrow_tree = false;
     s.editor.selected = Some(path.into());
+    s.editor.selection_file = Some(path.into());
     s.editor.export_menu = false;
     if path.to_ascii_lowercase().ends_with(".ipynb") {
         request(s, json!({"op":"kernelStatus","path":path}));
