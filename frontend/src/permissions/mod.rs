@@ -1,0 +1,234 @@
+//! The host routes these requests exclusively as authenticated human UI commands. Only
+//! the local desktop can request a second, native confirmation for unrestricted access.
+use crate::Workspace;
+use rune::{Cx, El, ScrollSpec, col, el, row, text, tok};
+use serde_json::{Value, json};
+
+pub struct Permissions {
+    task: Option<String>,
+    mode: String,
+    expanded: bool,
+    busy: bool,
+    reviews: Vec<Value>,
+    error: String,
+}
+impl Default for Permissions {
+    fn default() -> Self {
+        Self {
+            task: None,
+            mode: "build".into(),
+            expanded: false,
+            busy: false,
+            reviews: vec![],
+            error: String::new(),
+        }
+    }
+}
+impl Permissions {
+    /// Capture this when creating a task; persist it through host.set_mode before starting its run.
+    pub fn draft_mode(&self) -> &str {
+        &self.mode
+    }
+    pub fn new_task(&mut self) {
+        *self = Self::default();
+    }
+    pub fn open(&mut self, task: &str) -> Value {
+        self.task = Some(task.to_owned());
+        self.mode = "build".into();
+        self.reviews.clear();
+        self.error.clear();
+        self.expanded = false;
+        self.busy = true;
+        json!({"action":"tools.list","task":task})
+    }
+    pub fn receive(&mut self, v: Value) {
+        if v["task"]
+            .as_str()
+            .is_some_and(|t| Some(t) != self.task.as_deref())
+        {
+            return;
+        }
+        self.busy = false;
+        if let Some(e) = v["error"].as_str() {
+            self.error = e.to_owned();
+            return;
+        }
+        if v["task"].as_str() != self.task.as_deref() {
+            return;
+        }
+        self.error.clear();
+        self.mode = v["mode"].as_str().unwrap_or("build").into();
+        self.reviews = v["reviews"].as_array().cloned().unwrap_or_default();
+    }
+    pub fn mode_view(&self, _cx: &mut Cx<Workspace>) -> El {
+        let mut c = col().gap(4.).child(
+            btn(&format!("{} ▾", mode_label(&self.mode)), "agent-mode")
+                .disabled(self.busy)
+                .on_press(|s: &mut Workspace| s.permissions.expanded = !s.permissions.expanded),
+        );
+        if self.expanded {
+            for m in ["plan", "manual", "build", "build_unrestricted"] {
+                let detail = mode_label(m);
+                let disabled = self.busy
+                    || self.mode == m
+                    || (m == "build_unrestricted"
+                        && (cfg!(target_arch = "wasm32") || self.task.is_none()));
+                c = c.child(
+                    btn(detail, &format!("agent-mode-{m}"))
+                        .disabled(disabled)
+                        .on_press(move |s: &mut Workspace| {
+                            s.permissions.expanded = false;
+                            if let Some(task) = s.permissions.task.clone() {
+                                if m == "build_unrestricted" {
+                                    send(s, json!({"action":"tools.arm","task":task}));
+                                } else {
+                                    send(
+                                        s,
+                                        json!({"action":"tools.set_mode","task":task,"mode":m}),
+                                    );
+                                }
+                            } else if m != "build_unrestricted" {
+                                s.permissions.mode = m.into();
+                            }
+                        }),
+                );
+            }
+        }
+        c
+    }
+    pub fn review_view(&self, _cx: &mut Cx<Workspace>) -> El {
+        let p = tok::theme(true);
+        let mut area = col().w_full().gap(6.);
+        if !self.error.is_empty() {
+            area = area.child(
+                text(self.error.clone())
+                    .role("alert")
+                    .font(tok::type_::LABEL)
+                    .color(p.text),
+            );
+        }
+        for r in self
+            .reviews
+            .iter()
+            .filter(|r| r["state"] == "pending" || r["state"] == "executing")
+        {
+            let id = r["id"].as_str().unwrap_or_default().to_owned();
+            let task = self.task.clone();
+            let name = match r["kind"].as_str() {
+                Some("read_file") => "Read file",
+                Some("edit_file") => "Replace file contents",
+                Some("run_command") => "Run command",
+                _ => "Agent action",
+            };
+            let mut card = col()
+                .w_full()
+                .padding(10.)
+                .gap(7.)
+                .radius(6.)
+                .fill(p.card)
+                .child(text(name).font(tok::type_::BODY).color(p.text));
+            card = card.child(note(format!(
+                "{} • {}",
+                mode_label(r["mode"].as_str().unwrap_or_default()),
+                r["root"].as_str().unwrap_or_default()
+            )));
+            if r["state"] == "executing" {
+                area = area.child(card.child(note("Running…")));
+                continue;
+            }
+            let op = &r["proposal"];
+            if let Some(path) = op["path"].as_str() {
+                card = card.child(note(path));
+            }
+            if let Some(args) = op["args"].as_array() {
+                card = card.child(note("Executable and arguments")).child(
+                    text(serde_json::to_string_pretty(args).unwrap_or_default())
+                        .font(tok::type_::MONO_CAPTION)
+                        .color(p.text)
+                        .w_full(),
+                );
+                if r["mode"] == "build_unrestricted" {
+                    card=card.child(note("This command runs with your OS account and can access files outside this project."));
+                }
+            }
+            if let Some(content) = op["content"].as_str() {
+                card = card
+                    .child(note(format!(
+                        "Expected revision {}",
+                        op["expected_revision"].as_str().unwrap_or_default()
+                    )))
+                    .child(note(format!("New file contents • {} bytes", content.len())))
+                    .child(
+                        col()
+                            .w_full()
+                            .h(120.)
+                            .scroll(ScrollSpec {
+                                stick_bottom: false,
+                            })
+                            .child(
+                                text(content.to_owned())
+                                    .font(tok::type_::MONO_CAPTION)
+                                    .color(p.text)
+                                    .w_full(),
+                            ),
+                    );
+            }
+            let allow =
+                self.busy || (r["mode"] == "build_unrestricted" && cfg!(target_arch = "wasm32"));
+            let mut actions = row().gap(6.);
+            for (a, caption, disabled) in [
+                ("tools.approve", "Approve once", allow),
+                ("tools.refuse", "Refuse", self.busy),
+            ] {
+                let req = json!({"action":a,"task":task,"id":id});
+                actions = actions.child(
+                    btn(caption, &format!("{a}-{id}"))
+                        .disabled(disabled)
+                        .on_press(move |s: &mut Workspace| send(s, req.clone())),
+                );
+            }
+            area = area.child(card.child(actions));
+        }
+        area
+    }
+    pub fn view(&self, cx: &mut Cx<Workspace>) -> El {
+        col()
+            .gap(6.)
+            .w_full()
+            .child(self.mode_view(cx))
+            .child(self.review_view(cx))
+    }
+}
+fn send(s: &mut Workspace, r: Value) {
+    if !s.permissions.busy {
+        s.permissions.busy = true;
+        s.permissions.error.clear();
+        s.permissions_request(r);
+    }
+}
+fn mode_label(mode: &str) -> &'static str {
+    match mode {
+        "manual" => "Manual",
+        "plan" => "Plan",
+        "build_unrestricted" => "Build: Unrestricted",
+        _ => "Build",
+    }
+}
+fn note(s: impl Into<String>) -> El {
+    text(s.into())
+        .font(tok::type_::LABEL)
+        .color(tok::theme(true).text_secondary)
+}
+fn btn(label: &str, key: &str) -> El {
+    let p = tok::theme(true);
+    el().key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .center()
+        .h(30.)
+        .px(9.)
+        .radius(5.)
+        .fill(p.control_off)
+        .child(text(label.to_owned()).font(tok::type_::LABEL).color(p.text))
+}
