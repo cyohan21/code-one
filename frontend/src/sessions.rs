@@ -103,6 +103,9 @@ impl Workspace {
                     if let Some(saved) = draft {
                         self.update_draft(&saved);
                     }
+                    if history || permissions {
+                        activity::refresh_if_visible(self, id);
+                    }
                     if history {
                         self.request(Command::RefreshTask { id: id.clone() });
                     }
@@ -125,6 +128,7 @@ impl Workspace {
             .as_ref()
             .is_some_and(|c| c.draft != self.composer.text);
         self.current = None;
+        self.activity = None;
         self.saved_alternative = None;
         self.navigation = None;
         self.pending_archive = None;

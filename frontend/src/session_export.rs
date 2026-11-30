@@ -7,11 +7,32 @@ fn bytes(reply: Reply) -> Result<Vec<u8>, String> {
         Reply::SessionExport(document) => {
             serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())
         }
-        _ => Err("Unexpected session export response".into()),
+        Reply::Activity { text, .. } => Ok(text.into_bytes()),
+        _ => Err("Unexpected export response".into()),
     }
 }
 
-pub fn start(s: &mut Workspace, _tx: &mut rune::Tx, id: String) {
+pub fn start(s: &mut Workspace, tx: &mut rune::Tx, id: String) {
+    save(
+        s,
+        tx,
+        format!("session-{id}.json"),
+        "Export session",
+        Command::ExportSession { id },
+    );
+}
+
+pub fn activity(s: &mut Workspace, tx: &mut rune::Tx, id: String) {
+    save(
+        s,
+        tx,
+        format!("activity-{id}.log"),
+        "Save activity log",
+        Command::Activity { id },
+    );
+}
+
+fn save(s: &mut Workspace, _tx: &mut rune::Tx, name: String, _title: &str, command: Command) {
     if s.exporting {
         return;
     }
@@ -19,16 +40,14 @@ pub fn start(s: &mut Workspace, _tx: &mut rune::Tx, id: String) {
         return;
     };
     s.exporting = true;
-    let name = format!("session-{id}.json");
     let finish = move |result| {
         let _ = sender.send(Event::ExportResult(result));
         wake();
     };
-    let command = Command::ExportSession { id };
     #[cfg(not(target_arch = "wasm32"))]
     _tx.save_file(
         rune::FileDialogOptions {
-            title: "Export session".into(),
+            title: _title.into(),
             file_name: Some(name),
             ..Default::default()
         },

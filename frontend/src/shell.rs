@@ -115,45 +115,12 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 }),
             );
         }
-        if s.editor_layout
-            && !s.panel_open()
-            && let Some(task) = s.current.as_ref().filter(|c| !c.task.parked)
+        if s.editor_layout && !s.panel_open() && s.current.as_ref().is_some_and(|c| !c.task.parked)
         {
-            let id = task.task.id.clone();
-            bar = bar.trailing(
-                ghost("Activity", "activity").on_press(move |s: &mut Workspace| {
-                    s.request(code_one_protocol::tasks::Command::Activity { id: id.clone() })
-                }),
-            );
+            bar = bar.trailing(ghost("Activity", "activity").on_press(crate::activity::open));
         }
     }
     let bar = bar.build(kit());
-    if s.settings.is_none()
-        && let Some((_, log)) = &s.activity
-    {
-        return col()
-            .w_full()
-            .h_full()
-            .fill(p.bg)
-            .child(bar)
-            .child(
-                button("Close activity", "close-activity")
-                    .on_press(|s: &mut Workspace| s.activity = None),
-            )
-            .child(
-                col()
-                    .w_full()
-                    .grow(1.)
-                    .padding(18.)
-                    .scroll(ScrollSpec::default())
-                    .child(
-                        text(log.clone())
-                            .w_full()
-                            .font(tok::type_::BODY)
-                            .color(p.text),
-                    ),
-            );
-    }
     let surface = if s.settings.is_some() {
         crate::settings::view(s, _cx)
     } else if s.editor_layout {
@@ -229,7 +196,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 content = content.child(separator);
                 agent = agent.w(width);
             }
-            if s.starting() {
+            if s.starting() && s.activity.is_none() {
                 agent = agent.child(
                     col()
                         .key("editor-draft-activity")
@@ -248,14 +215,10 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                                         .color(p.text)
                                         .grow(1.),
                                 )
-                                .child(ghost("View log", "workbench-open-log").on_press(
-                                    |s: &mut Workspace| {
-                                        s.activity = Some((
-                                            String::new(),
-                                            "No actions recorded yet.".into(),
-                                        ));
-                                    },
-                                )),
+                                .child(
+                                    ghost("View log", "workbench-open-log")
+                                        .on_press(crate::activity::open),
+                                ),
                         )
                         .child(
                             text("No actions recorded yet.")
@@ -264,9 +227,22 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                         ),
                 );
             }
-            content = content.child(card(agent.child(conversation(s, _cx))));
+            let view = if let Some(log) = &s.activity {
+                crate::activity::view(s, log)
+            } else {
+                conversation(s, _cx)
+            };
+            content = content.child(card(agent.child(view)));
         }
-        content
+        if !s.panel_open()
+            && let Some(log) = &s.activity
+        {
+            crate::activity::view(s, log)
+        } else {
+            content
+        }
+    } else if let Some(log) = &s.activity {
+        crate::activity::view(s, log)
     } else {
         conversation(s, _cx)
     };
@@ -713,7 +689,6 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 messages = messages.child(text(&run.error).role("alert").color(p.text_secondary));
             }
         }
-        let id = task.task.id.clone();
         let project = s
             .projects
             .name_for(task.task.project.as_deref())
@@ -733,11 +708,7 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     .min_w(0.)
                     .color(p.text),
             )
-            .child(
-                ghost("Activity", "activity").on_press(move |s: &mut Workspace| {
-                    s.request(code_one_protocol::tasks::Command::Activity { id: id.clone() })
-                }),
-            );
+            .child(ghost("Activity", "activity").on_press(crate::activity::open));
         body = body
             .items_center()
             .child(header)

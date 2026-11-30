@@ -1,3 +1,4 @@
+mod activity;
 mod appearance;
 mod appearance_preferences;
 mod composer;
@@ -82,7 +83,7 @@ pub struct Workspace {
     terminal_panel: bool,
     projects: projects::Projects,
     skill_names: Vec<String>,
-    activity: Option<(String, String)>,
+    activity: Option<activity::Log>,
     unread: Vec<Task>,
     next_home: f64,
     agent_panel: bool,
@@ -335,7 +336,7 @@ impl Workspace {
                             });
                         }
                     }
-                    Ok(Reply::Activity { id, text }) => self.activity = Some((id, text)),
+                    Ok(Reply::Activity { id, text }) => activity::receive(self, &id, &text),
                     Ok(Reply::Projects(value)) => {
                         let changed = value["action"] == "projects.select"
                             && value["selected"].as_str() != self.projects.selected().as_deref();
