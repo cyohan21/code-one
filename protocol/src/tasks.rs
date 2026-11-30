@@ -27,6 +27,11 @@ pub enum Command {
     Checkouts {
         project: String,
     },
+    DraftCheckout {
+        id: String,
+        previous: Option<String>,
+        folder: Option<String>,
+    },
     FindText {
         id: String,
         query: String,
@@ -104,6 +109,8 @@ pub enum Command {
         id: String,
     },
     Park {
+        #[serde(default)]
+        folder: Option<String>,
         id: String,
         text: String,
         mode: String,
@@ -193,6 +200,8 @@ pub struct Checkout {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct CreateScope {
+    #[serde(default)]
+    pub folder: Option<String>,
     pub project: Option<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -244,6 +253,8 @@ pub struct Run {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Conversation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<String>,
     #[serde(default)]
     pub last_user: Option<i64>,
     pub project: Option<String>,

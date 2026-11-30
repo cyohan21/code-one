@@ -37,6 +37,11 @@ struct Envelope {
 pub fn schema(db: &Connection) -> Result<()> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS task_tool_mode(task TEXT PRIMARY KEY REFERENCES task(id) ON DELETE CASCADE,mode TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS tool_run_policy(run TEXT PRIMARY KEY,task TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,mode TEXT NOT NULL,project TEXT,valid INTEGER NOT NULL DEFAULT 1);
+ CREATE TRIGGER IF NOT EXISTS changed_checkout_grants AFTER UPDATE OF position,enabled,identity,path ON project_folder
+ WHEN OLD.position IS NOT NEW.position OR OLD.enabled IS NOT NEW.enabled OR OLD.identity IS NOT NEW.identity OR OLD.path IS NOT NEW.path BEGIN
+ UPDATE tool_run_policy SET valid=0 WHERE project=OLD.project AND valid=1 AND task IN(SELECT task FROM task_checkout); END;
+ CREATE TRIGGER IF NOT EXISTS removed_checkout_grants AFTER DELETE ON project_folder BEGIN
+ UPDATE tool_run_policy SET valid=0 WHERE project=OLD.project AND valid=1 AND task IN(SELECT task FROM task_checkout); END;
  CREATE TABLE IF NOT EXISTS tool_review(id TEXT PRIMARY KEY,task TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,run TEXT NOT NULL,project TEXT NOT NULL,root TEXT NOT NULL,identity TEXT NOT NULL,mode TEXT NOT NULL,proposal TEXT NOT NULL,state TEXT NOT NULL,output TEXT,created INTEGER NOT NULL DEFAULT(unixepoch()),updated INTEGER NOT NULL DEFAULT(unixepoch()));
  CREATE UNIQUE INDEX IF NOT EXISTS tool_one_pending ON tool_review(task) WHERE state IN ('pending','executing');
  CREATE TABLE IF NOT EXISTS tool_event(sequence INTEGER PRIMARY KEY,review TEXT NOT NULL REFERENCES tool_review(id) ON DELETE CASCADE,at INTEGER NOT NULL DEFAULT(unixepoch()),state TEXT NOT NULL);
@@ -173,6 +178,7 @@ impl Host {
         let Some(project) = projects::bound_project(db, task)? else {
             return Ok(None);
         };
+        let start = projects::checkout_root(db, task)?;
         let roots = projects::scope(db, &project)?;
         if roots.is_empty() {
             return Ok(None);
@@ -182,6 +188,13 @@ impl Host {
             mode.value(),
             serde_json::to_string(&roots).map_err(e)?
         );
+        if let Some(start) = start {
+            let at = roots
+                .iter()
+                .position(|p| p == &start)
+                .ok_or("The selected checkout is no longer available.")?;
+            instructions.push_str(&format!("The user selected root {at} as this task's starting directory. Use root {at} for file and command requests unless the user requests a different granted root. "));
+        }
         if mode != Mode::Plan {
             instructions.push_str("When the user asks to save a skill, request tool save_skill with root 0, name and content (the complete SKILL.md). To edit an existing text file, use tool edit_file with root, path, expected_revision from a read, and content containing the entire new text. ");
         }

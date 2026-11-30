@@ -22,6 +22,27 @@ pub(super) fn init(db: &Connection) -> rusqlite::Result<()> {
             "history",
             true,
         ),
+        (
+            "checkout_selected",
+            "INSERT ON task_checkout",
+            "NEW.task",
+            "history",
+            false,
+        ),
+        (
+            "checkout_changed",
+            "UPDATE ON task_checkout",
+            "NEW.task",
+            "history",
+            false,
+        ),
+        (
+            "checkout_removed",
+            "DELETE ON task_checkout WHEN EXISTS(SELECT 1 FROM task WHERE id=OLD.task)",
+            "OLD.task",
+            "history",
+            false,
+        ),
         ("created", "INSERT ON task", "NEW.id", "history", true),
         (
             "updated",

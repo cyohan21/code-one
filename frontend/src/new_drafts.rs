@@ -64,6 +64,7 @@ impl Workspace {
             .as_ref()
             .and_then(|(_, p)| p.clone());
         self.request(Command::Park {
+            folder: None,
             id,
             project,
             text: self.wire().into_owned(),
