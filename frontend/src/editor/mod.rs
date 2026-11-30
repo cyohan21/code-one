@@ -29,6 +29,7 @@ pub struct Editor {
     images: std::cell::OnceCell<rune::ImageCache>,
     workspace: String,
     name: String,
+    primary_path: String,
     root: usize,
     folders: BTreeMap<String, Vec<Value>>,
     expanded: BTreeSet<String>,
@@ -109,6 +110,7 @@ impl Editor {
                 };
                 self.workspace = string(value, "id");
                 self.name = string(value, "name");
+                self.primary_path = string(value, "primaryPath");
                 self.restore_tabs(&value["view"]);
                 self.recover_paths(&value["drafts"]);
                 self.folders.insert(String::new(), array(value, "entries"));
@@ -124,6 +126,16 @@ impl Editor {
                     .collect();
                 self.explorer.limited = value["limited"] == true;
                 self.explorer.queried = self.explorer.filter.text.trim().to_owned();
+            }
+            "compareFiles" if ticket == self.explorer.comparing => {
+                let left = string(&request, "from");
+                let right = string(&request, "path");
+                let a = self.context_text(&left).or(value["left"].as_str());
+                let b = self.context_text(&right).or(value["right"].as_str());
+                if let (Some(a), Some(b)) = (a, b) {
+                    self.explorer.comparison =
+                        Some((format!("{left} → {right}"), diff::ChangeSet::new(a, b), 0));
+                }
             }
             "newFile" | "newFolder" | "copyEntry" => {
                 self.explorer.form = None;
@@ -354,6 +366,9 @@ fn request(s: &mut Workspace, req: Value) {
 
 fn open_file(s: &mut Workspace, path: &str) {
     s.editor.inline.stop();
+    s.editor.explorer.comparison = None;
+    s.editor.explorer.comparing.clear();
+    s.editor.explorer.narrow_tree = false;
     s.editor.selected = Some(path.into());
     s.editor.export_menu = false;
     if path.to_ascii_lowercase().ends_with(".ipynb") {

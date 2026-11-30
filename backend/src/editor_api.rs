@@ -109,7 +109,7 @@ impl EditorApi {
             drop(projects);
             drop(previous);
             return Ok(
-                json!({"id":id,"name":label,"entries":entries,"view":previous_view,"drafts":recovered,"roots":paths.iter().map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy()).collect::<Vec<_>>()}),
+                json!({"id":id,"name":label,"primaryPath":paths[0].to_string_lossy(),"entries":entries,"view":previous_view,"drafts":recovered,"roots":paths.iter().map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy()).collect::<Vec<_>>()}),
             );
         }
         let id = field(r, "workspace")?;
@@ -161,6 +161,16 @@ impl EditorApi {
                 )
             }
             "read" => recovery::read(project.drafts.as_deref(), workspace, root, path),
+            "compareFiles" => {
+                let mut pair = json!({});
+                for version in ["left", "right"] {
+                    if let Some(name) = r[version].as_str() {
+                        pair[version] =
+                            json!(workspace.read_bounded(root, name, 8 * 1024 * 1024)?.text);
+                    }
+                }
+                Ok(pair)
+            }
             "fileContext" => Ok(json!(workspace.read_bounded(root, path, 256 * 1024)?)),
             "readDisk" => Ok(json!(workspace.read(root, path)?)),
             "draftPart" | "draftPut" => recovery::put(

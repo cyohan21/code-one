@@ -12,6 +12,11 @@ pub(super) struct Explorer {
     pub filter: TextEdit,
     pub results: Vec<String>,
     pub limited: bool,
+    pub compare: Option<String>,
+    pub comparing: String,
+    pub comparison: Option<(String, super::diff::ChangeSet, usize)>,
+    pub narrow_tree: bool,
+    pub narrow: bool,
     pub due: Option<rune::time::Instant>,
     pub queried: String,
 }
@@ -75,6 +80,27 @@ pub(super) fn perform(
             crate::terminal::open_at(s, if dir { path } else { parent(path) });
         }
         "relative" => tx.copy(path),
+        "absolute" => {
+            let base = &s.editor.primary_path;
+            let sep = if base.contains('\\') { '\\' } else { '/' };
+            tx.copy(format!(
+                "{}{sep}{}",
+                base.trim_end_matches(['/', '\\']),
+                path.replace('/', &sep.to_string())
+            ));
+        }
+        "selectCompare" => s.editor.explorer.compare = Some(path.to_owned()),
+        "compare" => {
+            if let Some(left) = s.editor.explorer.compare.clone() {
+                let req = s
+                    .editor
+                    .track(json!({"op":"compareFiles","path":path,"from":left,
+                   "left":s.editor.context_text(&left).is_none().then_some(&left),
+                   "right":s.editor.context_text(path).is_none().then_some(path)}));
+                s.editor.explorer.comparing = req["ticket"].as_str().unwrap().to_owned();
+                s.editor_request(req);
+            }
+        }
         "cut" | "copy" => s.editor.explorer.clipboard = Some((path.into(), action == "cut")),
         "paste" => {
             let Some((source, cut)) = s.editor.explorer.clipboard.clone() else {
@@ -182,6 +208,10 @@ impl Editor {
             true,
         );
         if !*dir {
+            menu = add(menu, "selectCompare", "Select for Compare", true);
+            if self.explorer.compare.as_deref().is_some_and(|s| s != path) {
+                menu = add(menu, "compare", "Compare with Selected", true);
+            }
             menu = add(menu, "chat", "Add File to Chat", true);
         }
         if !path.is_empty() {
@@ -190,7 +220,13 @@ impl Editor {
         }
         menu = add(menu, "paste", "Paste", self.explorer.clipboard.is_some());
         if !path.is_empty() {
-            menu = add(menu.separator(), "relative", "Copy Relative Path", true);
+            menu = add(
+                menu.separator(),
+                "absolute",
+                "Copy Path",
+                !self.primary_path.is_empty(),
+            );
+            menu = add(menu, "relative", "Copy Relative Path", true);
             menu = add(menu.separator(), "rename", "Rename…", true);
             menu = add(menu, "move", "Move…", true);
             menu = add(menu, "trash", "Delete…", true);

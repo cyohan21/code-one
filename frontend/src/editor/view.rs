@@ -6,8 +6,7 @@ use super::{
 #[cfg(not(target_arch = "wasm32"))]
 use rune::FileDialogOptions;
 use rune::{
-    El, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, icon, row, text, text_input,
-    tok,
+    El, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, icon, row, text, text_input, tok,
 };
 use rune_kit::{Kit, Markdown};
 use rune_theme_opencode::{file_icons, icons, tree_icons};
@@ -112,6 +111,7 @@ pub(super) fn editor(e: &Editor) -> El {
         return empty;
     }
     let head = row()
+        .key("editor-folder-header")
         .on_secondary_press(|s: &mut Workspace, at, _| super::explorer::show(s, "", true, at))
         .w_full()
         .h(48.)
@@ -200,10 +200,27 @@ pub(super) fn editor(e: &Editor) -> El {
         .min_w(0.)
         .h_full()
         .fill(tone("background-bg-base"));
+    if e.explorer.narrow {
+        pane = pane.child(
+            button("All files", "editor-show-tree")
+                .on_press(|s: &mut Workspace| s.editor.explorer.narrow_tree = true),
+        );
+    }
     if let Some(tabs) = e.tabs() {
         pane = pane.child(tabs);
     }
-    if let Some(path) = &e.active
+    if let Some((title, changes, page)) = &e.explorer.comparison {
+        pane = pane
+            .child(
+                button("Back to file", "explorer-compare-back")
+                    .on_press(|s: &mut Workspace| s.editor.explorer.comparison = None),
+            )
+            .child(changes.view(title, *page, |s, n| {
+                if let Some(v) = &mut s.editor.explorer.comparison {
+                    v.2 = n;
+                }
+            }));
+    } else if let Some(path) = &e.active
         && let Some(buf) = e.files.get(path)
     {
         pane = document(e, pane, path, buf);
@@ -219,7 +236,26 @@ pub(super) fn editor(e: &Editor) -> El {
     if !e.status.is_empty() {
         pane = pane.child(small(&e.status).px(10.).py(4.));
     }
-    row().grow(1.).h_full().min_w(0.).child(side).child(pane)
+    let body = row()
+        .key("editor-workspace-content")
+        .grow(1.)
+        .h_full()
+        .min_w(0.)
+        .on_layout_tx(|s: &mut Workspace, r, _| s.editor.explorer.narrow = r[2] < 535.);
+    if e.explorer.narrow {
+        if e.explorer.narrow_tree {
+            body.child(
+                side.w_full().child(
+                    button("Back to editor", "editor-close-tree")
+                        .on_press(|s: &mut Workspace| s.editor.explorer.narrow_tree = false),
+                ),
+            )
+        } else {
+            body.child(pane)
+        }
+    } else {
+        body.child(side).child(pane)
+    }
 }
 
 fn folder(e: &Editor, mut out: El, dir: &str, depth: usize) -> El {
