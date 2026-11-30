@@ -115,6 +115,57 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     ),
             );
     }
+    let surface = if s.editor_layout {
+        let mut primary = col().grow(1.).shrink().h_full().child(
+            col()
+                .grow(1.)
+                .shrink()
+                .min_h(0.)
+                .w_full()
+                .child(s.editor.view(_cx)),
+        );
+        if s.terminal_panel {
+            primary = primary.child(col().h(224.).w_full().child(s.terminal.view(_cx)));
+        }
+        let mut content = row().grow(1.).shrink().w_full().child(primary);
+        if s.agent_panel {
+            let width = if s.panel_width > 0. {
+                s.panel_width
+            } else {
+                350.
+            };
+            let separator = el()
+                .key("agent-divider")
+                .role("separator")
+                .label("Resize agent panel")
+                .w(6.)
+                .h_full()
+                .fill(p.control_off)
+                .on_drag(move |s: &mut Workspace, drag, _| match drag.phase {
+                    rune::Phase::Down => s.resize_start = width,
+                    rune::Phase::Move => {
+                        s.panel_width = (s.resize_start - drag.dx).clamp(220., 700.)
+                    }
+                    rune::Phase::Up => s.remember(),
+                });
+            content = content
+                .child(separator)
+                .child(col().w(width).h_full().child(conversation(s, _cx)));
+        }
+        content
+    } else {
+        row()
+            .w_full()
+            .grow(1.)
+            .shrink()
+            .child(inbox(s))
+            .child(conversation(s, _cx))
+    };
+    col().w_full().h_full().fill(p.bg).child(bar).child(surface)
+}
+
+fn inbox(s: &Workspace) -> El {
+    let p = tok::theme(true);
     let mut inbox = col()
         .w(216.)
         .h_full()
@@ -175,6 +226,11 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 .on_press(move |s: &mut Workspace| s.inbox_offset = offset + 40),
         );
     }
+    inbox
+}
+
+fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
+    let p = tok::theme(true);
     let field = text_input(&s.composer, tok::type_::BODY)
         .spans(crate::composer::spans(s))
         .key("composer")
@@ -336,48 +392,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 .color(p.text_secondary),
         );
     }
-    let surface = if s.editor_layout {
-        let mut primary = col().grow(1.).shrink().h_full().child(
-            col()
-                .grow(1.)
-                .shrink()
-                .min_h(0.)
-                .w_full()
-                .child(s.editor.view(_cx)),
-        );
-        if s.terminal_panel {
-            primary = primary.child(col().h(224.).w_full().child(s.terminal.view(_cx)));
-        }
-        let mut content = row().grow(1.).shrink().w_full().child(primary);
-        if s.agent_panel {
-            let width = if s.panel_width > 0. {
-                s.panel_width
-            } else {
-                350.
-            };
-            let separator = el()
-                .key("agent-divider")
-                .role("separator")
-                .label("Resize agent panel")
-                .w(6.)
-                .h_full()
-                .fill(p.control_off)
-                .on_drag(move |s: &mut Workspace, drag, _| match drag.phase {
-                    rune::Phase::Down => s.resize_start = width,
-                    rune::Phase::Move => {
-                        s.panel_width = (s.resize_start - drag.dx).clamp(220., 700.)
-                    }
-                    rune::Phase::Up => s.remember(),
-                });
-            content = content
-                .child(separator)
-                .child(col().w(width).h_full().child(body));
-        }
-        content
-    } else {
-        row().w_full().grow(1.).shrink().child(inbox).child(body)
-    };
-    col().w_full().h_full().fill(p.bg).child(bar).child(surface)
+    body
 }
 
 fn usage_ring(s: &Workspace) -> El {
