@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -35,7 +35,7 @@ fn executable() -> PathBuf {
         "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
         "/Applications/Codex.app/Contents/Resources/codex",
     ] {
-        if Path::new(path).is_file() {
+        if std::path::Path::new(path).is_file() {
             return path.into();
         }
     }
@@ -61,7 +61,13 @@ impl Rpc {
         if cancel.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
         }
-        let mut child = Command::new(executable())
+        let mut command = Command::new(executable());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000); // The stdio provider does not need a console window.
+        }
+        let mut child = command
             .args(["app-server", "--listen", "stdio://"])
             .current_dir(std::env::temp_dir())
             .stdin(Stdio::piped())

@@ -112,15 +112,11 @@ fn identity(p: &Path) -> Result<String> {
         use std::os::unix::fs::MetadataExt;
         Ok(format!("{}:{}", meta.dev(), meta.ino()))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        use std::time::UNIX_EPOCH;
-        let created = meta
-            .created()
-            .map_err(err)?
-            .duration_since(UNIX_EPOCH)
-            .map_err(err)?;
-        Ok(format!("{}", created.as_nanos()))
+        let dir =
+            cap_std::fs::Dir::open_ambient_dir(p, cap_std::ambient_authority()).map_err(err)?;
+        windows_identity(&dir.into_std_file())
     }
 }
 /// Called only with a directory returned by the host folder picker.
@@ -145,6 +141,19 @@ pub fn start_in_folder(db: &mut Connection, picked: &Path) -> Result<Value> {
     value["action"] = json!("projects.select");
     tx.commit().map_err(err)?;
     Ok(value)
+}
+
+#[cfg(windows)]
+pub(crate) fn windows_identity(file: &fs::File) -> Result<String> {
+    let id = winx::winapi_util::file::information(file).map_err(err)?;
+    if id.volume_serial_number() == 0 || id.file_index() == 0 {
+        return Err("This filesystem does not report a stable directory identity".into());
+    }
+    Ok(format!(
+        "win:{}:{}",
+        id.volume_serial_number(),
+        id.file_index()
+    ))
 }
 pub fn grant_selected(db: &Connection, project: &str, picked: &Path) -> Result<()> {
     exists(db, project)?;

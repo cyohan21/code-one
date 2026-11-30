@@ -23,13 +23,29 @@ pub struct Completion {
 
 impl Kernel {
     pub fn available() -> bool {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         let command =
             std::env::var_os("CODE_ONE_JUPYTER_LAB").unwrap_or_else(|| "jupyter-lab".into());
         let file = std::path::Path::new(&command);
         let executable = |p: &std::path::Path| {
-            p.metadata()
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            #[cfg(unix)]
+            {
+                p.metadata()
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            }
+            #[cfg(windows)]
+            {
+                let executable = if p.extension().is_none() {
+                    p.with_extension("exe")
+                } else {
+                    p.to_owned()
+                };
+                executable
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+                    && executable.is_file()
+            }
         };
         if file.components().count() > 1 {
             return executable(file);

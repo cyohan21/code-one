@@ -726,6 +726,7 @@ dependencies = [
  "open",
  "portable-pty",
  "pulldown-cmark",
+ "rfd",
  "rusqlite",
  "rustix 1.1.6",
  "security-framework",
@@ -741,6 +742,8 @@ dependencies = [
  "url",
  "uuid",
  "vt100",
+ "winsafe",
+ "winx",
 ]
 
 [[package]]
@@ -5462,6 +5465,12 @@ checksum = "80d0f4e272c85def139476380b12f9ac60926689dd2e01d4923222f40580869d"
 dependencies = [
  "winapi",
 ]
+
+[[package]]
+name = "winsafe"
+version = "0.0.29"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ef0ffc427f045c0cc9ebffd6f4f91153dcd2a1547b5c3c29ee3f541e16e95c6"
 
 [[package]]
 name = "winx"

@@ -38,9 +38,16 @@ impl Session {
             .map_err(io::Error::other)?;
         let mut reader = pair.master.try_clone_reader().map_err(io::Error::other)?;
         let writer = pair.master.take_writer().map_err(io::Error::other)?;
+        #[cfg(unix)]
+        let mut cmd = {
+            let mut shell =
+                CommandBuilder::new(std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into()));
+            shell.arg("-i");
+            shell
+        };
+        #[cfg(windows)]
         let mut cmd =
-            CommandBuilder::new(std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into()));
-        cmd.arg("-i");
+            CommandBuilder::new(std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into()));
         cmd.cwd(cwd);
         cmd.env("TERM", "xterm-256color");
         let child = pair.slave.spawn_command(cmd).map_err(io::Error::other)?;
@@ -142,6 +149,7 @@ impl Session {
             if c.try_wait().ok().flatten().is_some() {
                 return;
             }
+            #[cfg(unix)]
             if let Ok(master) = self.master.lock()
                 && let Some(group) = master
                     .process_group_leader()

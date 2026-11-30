@@ -1,19 +1,31 @@
 //! File operations relative to directory handles granted by the desktop picker.
 //! Root 0 is the primary project directory. Other grants use their position in the list.
+#[cfg(unix)]
 mod directory;
+#[cfg(unix)]
 mod save;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::Workspace;
 
+#[cfg(unix)]
 use directory::Root;
+#[cfg(unix)]
 use rustix::fs::{self, AtFlags, FileType, Mode, OFlags, RenameFlags};
 use serde::Serialize;
 use std::fs::File;
 use std::io::{self, ErrorKind, Read};
+#[cfg(unix)]
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+#[cfg(unix)]
+use std::sync::Arc;
+use std::sync::{Mutex, MutexGuard};
 
 pub const MAX_TEXT_BYTES: u64 = 64 * 1024 * 1024;
 static MUTATION: Mutex<()> = Mutex::new(());
 
+#[cfg(unix)]
 #[derive(Clone, Debug)]
 pub struct Workspace {
     roots: Arc<[Root]>,
@@ -49,6 +61,7 @@ fn writing() -> io::Result<MutexGuard<'static, ()>> {
         .map_err(|_| io::Error::other("Workspace file operation interrupted"))
 }
 
+#[cfg(unix)]
 impl Workspace {
     pub fn open(roots: &[PathBuf]) -> io::Result<Self> {
         if roots.is_empty() {
@@ -153,6 +166,7 @@ impl Workspace {
     }
 }
 
+#[cfg(unix)]
 fn regular(dir: &File, name: &str, access: OFlags) -> io::Result<File> {
     let file = File::from(fs::openat(
         dir,
@@ -171,6 +185,7 @@ fn revision(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+#[cfg(unix)]
 fn read_text(file: &File) -> io::Result<Document> {
     read_text_bounded(file, MAX_TEXT_BYTES)
 }

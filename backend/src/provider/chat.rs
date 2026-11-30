@@ -35,7 +35,7 @@ impl Scratch {
             let id = SEQUENCE.fetch_add(1, Ordering::Relaxed);
             let path =
                 std::env::temp_dir().join(format!("code-one-chat-{}-{id}", std::process::id()));
-            let mut builder = fs::DirBuilder::new();
+            let builder = &mut fs::DirBuilder::new();
             #[cfg(unix)]
             {
                 use std::os::unix::fs::DirBuilderExt;

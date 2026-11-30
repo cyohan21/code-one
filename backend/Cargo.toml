@@ -37,3 +37,8 @@ security-framework = "3"
 
 [lints]
 workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winx = "0.36"
+winsafe = { version = "0.0.29", features = ["kernel"] }
+rfd = { version = "0.17", default-features = false }
