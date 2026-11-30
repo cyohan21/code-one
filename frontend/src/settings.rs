@@ -1,3 +1,4 @@
+mod layout;
 pub(crate) mod shortcuts;
 use super::{Workspace, shell::button};
 use crate::appearance::kit;
@@ -24,6 +25,7 @@ impl Workspace {
         self.shortcuts.leave_page();
         self.settings = Some(page);
         self.appearance.dismiss();
+        self.layout_menu = false;
         self.settings_filter.clear();
         self.settings_menu = false;
         self.inbox_drawer = false;
@@ -180,37 +182,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                     .font(TextStyle::new(13., 530.).lh(20.))
                     .color(p.text),
             )
-            .child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .padding(16.)
-                    .gap(10.)
-                    .radius(8.)
-                    .fill(kit().c.layer_01)
-                    .child(
-                        col()
-                            .grow(1.)
-                            .shrink()
-                            .min_w(0.)
-                            .gap(4.)
-                            .child(text("Interface layout").color(p.text))
-                            .child(
-                                text("Switch between the agent conversation and the file editor.")
-                                    .color(p.text_secondary),
-                            ),
-                    )
-                    .child(
-                        super::shell::ghost(
-                            if s.editor_layout { "Editor" } else { "Agent" },
-                            "setting-layout",
-                        )
-                        .on_press(|s: &mut Workspace| {
-                            s.editor_layout = !s.editor_layout;
-                            s.remember();
-                        }),
-                    ),
-            ),
+            .child(layout::row_view(s, &mut overlays)),
     };
     #[cfg(not(target_arch = "wasm32"))]
     let body = if s.settings == Some(Page::General) {

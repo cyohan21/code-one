@@ -62,6 +62,7 @@ pub struct Workspace {
     command_palette: Option<(TextEdit, usize)>,
     appearance: appearance_preferences::Preferences,
     settings_menu: bool,
+    layout_menu: bool,
     compact_settings: bool,
     inbox_hidden: bool,
     narrow_window: bool,
