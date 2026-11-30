@@ -94,7 +94,7 @@ The restored inbox supports pinning, renaming, marking a session read or unread,
 
 ## Paired conversation at `f22f505`
 
-The same fixture conversation rendered in both apps at 1200 × 800 in light and dark. The first user bubble occupied (526.75, 108, 541.25, 37), the first reply began at (372, 203), and both Markdown list items matched vertically. The project label, header menu and docked composer matched within one point. The user message has a hover or keyboard-focus copy action. Native interaction pinned the actual session from its header menu, and `1f1216b` renamed it by clicking its title. The reference's contextual token and cost display, adjacent details and review buttons require separate workflow checks. The fixtures have different account and sidebar data.
+The same fixture conversation rendered in both apps at 1200 × 800 in light and dark. The first user bubble occupied (526.75, 108, 541.25, 37), the first reply began at (372, 203), and both Markdown list items matched vertically. The project label, header menu and docked composer matched within one point. The user message has a hover or keyboard-focus copy action. Native interaction pinned the actual session from its header menu, and `1f1216b` renamed it by clicking its title. A subsequent build displays the last response's reported token count and charge in the header when available. Selecting it opened a persisted 66-token receipt with 13 cached input tokens in a controlled-provider run. The reference's context-window usage, session-wide costs, adjacent details and review controls still require separate comparisons. The fixtures have different account and sidebar data.
 
 ## Closing a row
 
