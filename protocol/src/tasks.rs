@@ -12,6 +12,24 @@ pub enum Command {
         request: serde_json::Value,
     },
     Restore,
+    Providers {
+        request: serde_json::Value,
+    },
+    Projects {
+        request: serde_json::Value,
+    },
+    StartRun {
+        id: String,
+        task: String,
+        message: Option<String>,
+        model: Option<String>,
+    },
+    ReadRun {
+        id: String,
+    },
+    CancelRun {
+        id: String,
+    },
     Archive {
         id: String,
     },
@@ -54,7 +72,17 @@ pub struct Message {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+pub struct Run {
+    pub id: String,
+    pub task: String,
+    pub state: String,
+    pub text: String,
+    pub error: String,
+}
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Conversation {
+    pub project: Option<String>,
+    pub latest_run: Option<String>,
     pub task: Task,
     pub draft: String,
     pub messages: Vec<Message>,
@@ -62,6 +90,9 @@ pub struct Conversation {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Reply {
+    Run(Run),
+    Providers(serde_json::Value),
+    Projects(serde_json::Value),
     Management(serde_json::Value),
     Editor(serde_json::Value),
     View {

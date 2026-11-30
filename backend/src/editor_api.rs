@@ -210,7 +210,7 @@ fn lock<T>(m: &Mutex<T>) -> io::Result<std::sync::MutexGuard<'_, T>> {
         .map_err(|_| io::Error::other("Interrupted editor operation"))
 }
 
-fn choose_folder() -> io::Result<Option<PathBuf>> {
+pub fn choose_folder() -> io::Result<Option<PathBuf>> {
     #[cfg(target_os = "macos")]
     let (program, args): (&str, &[&str]) = (
         "/usr/bin/osascript",

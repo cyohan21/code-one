@@ -1,6 +1,7 @@
 mod management;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
+mod providers;
 mod settings;
 mod shell;
 #[cfg(target_arch = "wasm32")]
@@ -27,6 +28,10 @@ pub struct Workspace {
     tasks: Vec<Task>,
     archived: Vec<Task>,
     settings: Option<settings::Page>,
+    providers: providers::Providers,
+    run: Option<code_one_protocol::tasks::Run>,
+    now: f64,
+    next_run_check: f64,
     management: management::Management,
     confirm_delete: Option<Option<String>>,
     current: Option<Conversation>,
@@ -38,6 +43,22 @@ pub struct Workspace {
     navigation: Option<Option<String>>,
 }
 impl Workspace {
+    fn providers_request(&mut self, request: serde_json::Value) {
+        self.request(Command::Providers { request });
+    }
+    fn running(&self) -> bool {
+        self.run.as_ref().is_some_and(|r| {
+            r.state == "running" && self.current.as_ref().is_some_and(|c| c.task.id == r.task)
+        })
+    }
+    fn start_run(&mut self, task: String, message: Option<String>) {
+        self.request(Command::StartRun {
+            id: uuid::Uuid::new_v4().to_string(),
+            task,
+            message,
+            model: None,
+        });
+    }
     fn management_request(&mut self, request: serde_json::Value) {
         self.request(Command::Management { request });
     }
@@ -70,11 +91,11 @@ impl Workspace {
         });
     }
     fn create(&mut self) {
-        if !self.connected
-            || self.busy
-            || self.composer.text.trim().is_empty()
-            || self.current.is_some()
-        {
+        if !self.connected || self.busy || self.composer.text.trim().is_empty() || self.running() {
+            return;
+        }
+        if let Some(task) = &self.current {
+            self.start_run(task.task.id.clone(), Some(self.composer.text.clone()));
             return;
         }
         self.request(Command::Create {
@@ -139,7 +160,38 @@ impl Workspace {
                 self.busy = false;
                 match reply {
                     Ok(Reply::Management(value)) => self.management.receive(value),
-                    Ok(Reply::Editor(_)) => {}
+                    Ok(Reply::Projects(_) | Reply::Editor(_)) => {}
+                    Ok(Reply::Providers(value)) => self.providers.receive(value),
+                    Ok(Reply::Run(run)) => {
+                        if self.current.as_ref().is_some_and(|c| c.task.id == run.task) {
+                            if let Command::StartRun {
+                                message: Some(sent),
+                                ..
+                            } = cmd.as_ref()
+                                && self.composer.text == *sent
+                            {
+                                self.composer.clear();
+                                if let Some(c) = self.current.as_mut() {
+                                    c.draft.clear();
+                                    c.messages.push(code_one_protocol::tasks::Message {
+                                        role: "user".into(),
+                                        text: sent.clone(),
+                                    });
+                                }
+                            }
+                            let reload = run.state != "running"
+                                && self
+                                    .run
+                                    .as_ref()
+                                    .is_some_and(|r| r.id == run.id && r.state == "running");
+                            let task = run.task.clone();
+                            self.run = Some(run);
+                            self.next_run_check = self.now + 0.35;
+                            if reload {
+                                self.request(Command::Open { id: task });
+                            }
+                        }
+                    }
                     Ok(Reply::Tasks(list)) => {
                         if matches!(cmd.as_ref(), Command::List { archived: true }) {
                             self.archived = list;
@@ -159,9 +211,26 @@ impl Workspace {
                         {
                             self.tasks.insert(0, conversation.task.clone());
                         }
-                        self.composer = TextEdit::new(&conversation.draft);
+                        let same = self
+                            .current
+                            .as_ref()
+                            .is_some_and(|c| c.task.id == conversation.task.id);
+                        let created = matches!(cmd.as_ref(), Command::Create { .. });
+                        if !same {
+                            self.composer = TextEdit::new(&conversation.draft);
+                            self.run = None;
+                        }
+                        let latest = conversation.latest_run.clone();
+                        let task = conversation.task.id.clone();
                         self.current = Some(conversation);
                         self.remember();
+                        if created {
+                            self.start_run(task, None);
+                        } else if let Some(id) = latest
+                            && self.run.as_ref().is_none_or(|r| r.id != id)
+                        {
+                            self.request(Command::ReadRun { id });
+                        }
                     }
                     Ok(Reply::Saved) => {
                         match cmd.as_ref() {
@@ -187,6 +256,9 @@ impl Workspace {
                         }
                     }
                     Err(e) => {
+                        if matches!(cmd.as_ref(), Command::Providers { .. }) {
+                            self.providers.failed();
+                        }
                         if matches!(cmd.as_ref(), Command::Management { .. }) {
                             self.management.receive(serde_json::json!({"error":e}));
                         }
@@ -220,7 +292,8 @@ fn setup(s: &mut Workspace, wake: Waker) {
     });
 }
 
-fn poll(s: &mut Workspace, _: f64, tx: &mut Tx) -> bool {
+fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
+    s.now = now;
     let mut changed = false;
     while let Some(event) = s.inbox.as_ref().and_then(|rx| rx.try_recv().ok()) {
         s.handle(event);
@@ -235,6 +308,17 @@ fn poll(s: &mut Workspace, _: f64, tx: &mut Tx) -> bool {
         if s.busy {
             tx.wake_after(Duration::from_millis(250));
         }
+    }
+    if s.running() {
+        if !s.busy
+            && now >= s.next_run_check
+            && let Some(run) = &s.run
+        {
+            let id = run.id.clone();
+            s.next_run_check = now + 0.35;
+            s.request(Command::ReadRun { id });
+        }
+        tx.wake_after(Duration::from_millis(350));
     }
     changed
 }

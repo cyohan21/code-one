@@ -10,6 +10,7 @@ use std::{
 pub struct Store(
     Arc<Mutex<Connection>>,
     Arc<code_one_backend::editor_api::EditorApi>,
+    crate::runs::Jobs,
 );
 type Failure = (StatusCode, String);
 fn db_error(e: rusqlite::Error) -> Failure {
@@ -33,7 +34,13 @@ impl Store {
             CREATE INDEX IF NOT EXISTS message_task ON message(task_id,sequence);")?;
         code_one_backend::skills::init(&db)?;
         code_one_backend::automations::init(&db)?;
-        Ok(Self(Arc::new(Mutex::new(db)), Arc::default()))
+        crate::runs::init(&db)?;
+        code_one_backend::projects::init(&db)?;
+        Ok(Self(
+            Arc::new(Mutex::new(db)),
+            Arc::default(),
+            Default::default(),
+        ))
     }
 
     pub fn run(&self, command: Command) -> Result<Reply, Failure> {
@@ -44,6 +51,31 @@ impl Store {
                 .map(Reply::Editor)
                 .map_err(|e| invalid(&e));
         }
+        if let Command::Providers { request } = command {
+            return code_one_backend::providers_api::dispatch(request)
+                .map(Reply::Providers)
+                .map_err(|e| invalid(&e));
+        }
+        if let Command::StartRun {
+            id,
+            task,
+            message,
+            model,
+        } = command
+        {
+            return self
+                .2
+                .start(&self.0, &id, &task, &message, &model)
+                .map(Reply::Run)
+                .map_err(|e| invalid(&e));
+        }
+        let folder = if let Command::Projects { request } = &command
+            && request["action"] == "projects.pick_folder"
+        {
+            code_one_backend::editor_api::choose_folder().map_err(|e| invalid(&e.to_string()))?
+        } else {
+            None
+        };
         let mut db = self.0.lock().map_err(|_| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -51,6 +83,31 @@ impl Store {
             )
         })?;
         match command {
+            Command::Providers { .. } | Command::StartRun { .. } => unreachable!(),
+            Command::Projects { request } => {
+                let result = if request["action"] == "projects.pick_folder" {
+                    if let Some(path) = folder {
+                        let id = request["project"]
+                            .as_str()
+                            .ok_or_else(|| invalid("Select a project"))?;
+                        code_one_backend::projects::grant_selected(&db, id, &path)
+                            .map_err(|e| invalid(&e))?;
+                    }
+                    code_one_backend::projects::snapshot(&db)
+                } else {
+                    code_one_backend::projects::dispatch(&mut db, request)
+                };
+                result.map(Reply::Projects).map_err(|e| invalid(&e))
+            }
+            Command::ReadRun { id } => crate::runs::snapshot(&db, &id)
+                .map(Reply::Run)
+                .map_err(|e| invalid(&e)),
+            Command::CancelRun { id } => {
+                self.2.cancel(&id);
+                crate::runs::snapshot(&db, &id)
+                    .map(Reply::Run)
+                    .map_err(|e| invalid(&e))
+            }
             Command::Archive { id } => {
                 let tx = db.transaction().map_err(db_error)?;
                 if tx
@@ -143,6 +200,10 @@ impl Store {
                     .map_err(db_error)?
                     == 1
                 {
+                    let project =
+                        code_one_backend::projects::selected(&tx).map_err(|e| invalid(&e))?;
+                    code_one_backend::projects::bind_task(&tx, &id, project.as_deref())
+                        .map_err(|e| invalid(&e))?;
                     tx.execute(
                         "INSERT INTO message(task_id,role,body) VALUES(?1,'user',?2)",
                         params![id, prompt],
@@ -210,7 +271,18 @@ fn conversation(db: &Connection, id: &str) -> Result<Reply, Failure> {
         .map_err(db_error)?
         .collect::<rusqlite::Result<_>>()
         .map_err(db_error)?;
+    let latest_run = db
+        .query_row(
+            "SELECT id FROM agent_run WHERE task_id=?1 ORDER BY rowid DESC LIMIT 1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(db_error)?;
+    let project = code_one_backend::projects::bound_project(db, id).map_err(|e| invalid(&e))?;
     Ok(Reply::Conversation(Conversation {
+        latest_run,
+        project,
         task: Task {
             id: id.to_owned(),
             title,

@@ -90,9 +90,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         .on_submit(|s: &mut Workspace, _| s.create());
     let compose = col().w_full().gap(6.).child(field).child(
         button("Send", "send")
-            .disabled(
-                !s.connected || s.busy || s.composer.text.trim().is_empty() || s.current.is_some(),
-            )
+            .disabled(!s.connected || s.busy || s.composer.text.trim().is_empty() || s.running())
             .on_press(Workspace::create),
     );
     let mut body = col().grow(1.).h_full().padding(18.).gap(12.).fill(p.bg);
@@ -133,6 +131,30 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             .center()
             .child(text("Code: One").font(tok::type_::TITLE).color(p.text))
             .child(compose);
+    }
+    if s.running() {
+        if let Some(run) = &s.run {
+            let id = run.id.clone();
+            body = body
+                .child(
+                    text(if run.text.is_empty() {
+                        "Working…".into()
+                    } else {
+                        run.text.clone()
+                    })
+                    .color(p.text_secondary),
+                )
+                .child(
+                    button("Stop", "stop-run").on_press(move |s: &mut Workspace| {
+                        s.request(code_one_protocol::tasks::Command::CancelRun { id: id.clone() })
+                    }),
+                );
+        }
+    } else if let Some(run) = &s.run
+        && s.current.as_ref().is_some_and(|c| c.task.id == run.task)
+        && !run.error.is_empty()
+    {
+        body = body.child(text(run.error.clone()).color(p.text_secondary));
     }
     if !s.status.is_empty() {
         body = body.child(
