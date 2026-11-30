@@ -74,21 +74,16 @@ impl Workspace {
     }
 }
 
-pub(super) fn cards(s: &Workspace, mut items: El, project: Option<&str>) -> El {
-    let blank = s.current.is_none() && s.projects.selected().as_deref() == project;
-    let mut drafts = s
-        .tasks
-        .iter()
-        .filter(|t| t.parked && t.project.as_deref() == project)
-        .peekable();
+pub(super) fn cards(s: &Workspace, mut items: El) -> El {
+    let blank = s.current.is_none();
+    let mut drafts = s.tasks.iter().filter(|t| t.parked).peekable();
     if drafts.peek().is_none() && !blank {
         return items;
     }
     items = items.child(shell::section("Drafts"));
-    let subtitle = project.is_none().then_some("Personal");
     if blank {
         items = items.child(
-            shell::inbox_card("New session", subtitle, "current-draft", true, None)
+            shell::inbox_card("New session", None, "current-draft", true, None)
                 .on_press(|s: &mut Workspace| s.inbox_drawer = false),
         );
     }
@@ -115,7 +110,7 @@ pub(super) fn cards(s: &Workspace, mut items: El, project: Option<&str>) -> El {
         };
         let active = s.current.as_ref().is_some_and(|t| t.task.id == id);
         items = items.child(
-            shell::inbox_card(title, subtitle, &format!("parked-{id}"), active, None)
+            shell::inbox_card(title, None, &format!("parked-{id}"), active, None)
                 .on_secondary_press(move |s: &mut Workspace, p, _| {
                     s.new_drafts.menu = Some((target.clone(), p))
                 })
@@ -136,12 +131,12 @@ pub(super) fn menu(s: &Workspace) -> Vec<El> {
         let id = id.clone();
         let moving = id.clone();
         context_menu("parked-menu", el(), Some(*point))
-            .item(
-                MenuItem::new("Move to project…").on_select(move |s: &mut Workspace| {
+            .item(MenuItem::new("Choose destination project…").on_select(
+                move |s: &mut Workspace| {
                     s.new_drafts.menu = None;
                     crate::projects::Projects::begin_move(s, &moving);
-                }),
-            )
+                },
+            ))
             .item(
                 MenuItem::new("Discard draft").on_select(move |s: &mut Workspace| {
                     s.new_drafts.menu = None;

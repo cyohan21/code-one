@@ -416,13 +416,13 @@ fn inbox(s: &Workspace) -> El {
         .gap(2.)
         .scroll(ScrollSpec::default())
         .grow(1.);
-    inbox.child(session_list(s, items.child(s.projects.sidebar(s)), None))
+    let items = crate::new_drafts::cards(s, items.child(s.projects.sidebar(s)));
+    inbox.child(session_list(s, items, None))
 }
 
-pub(super) fn session_list(s: &Workspace, items: El, project: Option<&str>) -> El {
+pub(super) fn session_list(s: &Workspace, mut items: El, project: Option<&str>) -> El {
     let c = &kit().c;
     let nested = project.is_some();
-    let mut items = crate::new_drafts::cards(s, items, project);
     let filtered = s
         .tasks
         .iter()

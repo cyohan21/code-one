@@ -271,7 +271,7 @@ pub fn primary_root(db: &Connection, project: &str) -> Result<Option<PathBuf>> {
     }
 }
 pub fn snapshot(db: &Connection) -> Result<Value> {
-    let mut q=db.prepare("SELECT p.id,p.name,(SELECT count(*) FROM task_project t WHERE t.project=p.id) FROM local_project p ORDER BY name COLLATE NOCASE,id").map_err(err)?;
+    let mut q=db.prepare("SELECT p.id,p.name,(SELECT count(*) FROM task_project t WHERE t.project=p.id AND NOT EXISTS (SELECT 1 FROM new_draft d WHERE d.task=t.task)) FROM local_project p ORDER BY name COLLATE NOCASE,id").map_err(err)?;
     let mut f=db.prepare("SELECT id,path,enabled,identity IS NOT NULL FROM project_folder WHERE project=?1 ORDER BY position,id").map_err(err)?;
     let mut projects = vec![];
     for row in q

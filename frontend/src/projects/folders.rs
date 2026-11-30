@@ -134,18 +134,25 @@ impl Projects {
         if !self.error.is_empty() {
             options = options.child(label(&self.error).role("alert").wrap());
         }
-        Dialog::new("move-session-folder", "Move session to project")
-            .width(360.)
-            .fit()
-            .open(true)
-            .on_close(|s: &mut Workspace| s.projects.moving = None)
-            .child(
-                col()
-                    .w_full()
-                    .max_h(360.)
-                    .scroll(ScrollSpec::default())
-                    .child(options),
-            )
-            .build(kit(), overlays);
+        Dialog::new(
+            "move-session-folder",
+            if task.parked {
+                "Choose destination project"
+            } else {
+                "Move session to project"
+            },
+        )
+        .width(360.)
+        .fit()
+        .open(true)
+        .on_close(|s: &mut Workspace| s.projects.moving = None)
+        .child(
+            col()
+                .w_full()
+                .max_h(360.)
+                .scroll(ScrollSpec::default())
+                .child(options),
+        )
+        .build(kit(), overlays);
     }
 }
