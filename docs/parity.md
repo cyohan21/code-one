@@ -6,6 +6,10 @@ The acceptance reference is the **customized Code: One desktop and web app** in 
 
 ## Appearance
 
+On November 30, the updated desktop and the frozen release reference rendered at 1200 × 800 in both dark and light appearance. The titlebar, Settings control, compact logo, main panel, animated display wordmark and composer matched to within one point. The titlebar and composer fills matched exactly in both appearances. In the dark comparison the panel bounds were (248, 44, 944, 748), the wordmark was (605, 322.5, 230, 35) and the composer was (360, 381.5, 720, 88). Settings and Editor captures are available for inspection. Fixture accounts, folders and inbox contents differ. These checks cover shell geometry and colors; whole-screen and workflow comparisons below remain required for replacement.
+
+Reproduce the captures from the workspace root with `python3 scripts/compare-reference.py "/path/to/opencode-desktop-release" target/debug/code-one-frontend` after building both local binaries. The tool uses disposable profiles and writes the paired PNGs and semantic trees under `target/parity/`.
+
 At the packaged baseline there was no matched-image sign-off for any complete screen. Earlier native and browser captures show the pixel wordmark, dark surfaces and a two-pane editor in the reference. Some earlier captures also show session tabs removed during customization. Use the final customized reference for geometry and interactions.
 
 | Screen pair to capture | Compare at the same viewport, scale, theme, data and interaction state |
@@ -73,6 +77,10 @@ Preserve the chosen behavior when comparing with upstream controls or older scre
 - Archived sessions are managed in Settings. Hovering an active inbox row reveals Archive. Archiving is silent. The home automation section is conditional on runs needing attention.
 - The new-task heading is the animated **Code: One** wordmark. Openly credit belongs in About. Inline suggestions are controlled separately in Settings. Model choices are restricted to the requested cloud families and Ollama.
 - The agreed JupyterLab handoff covers advanced notebook tools. Localhost browser preview, the editor's browser file-access mechanisms and the embedded web browser each have distinct entry points and acceptance journeys.
+
+## Additional verified session behavior
+
+The restored inbox supports pinning, renaming, marking a session read or unread, copying its ID or title, exporting JSON and archiving. A native right-click journey renamed a disposable session and exported all 171 stored messages in order across multiple history pages. Merely fetching the export preserved its unread mark; opening the session cleared it. Parked new-session drafts survive navigation and restart independently, keep their selected project and mode, and can be discarded from the inbox. Two real browser tabs sent the same parked draft concurrently and a counting provider received one request and returned one answer. Remaining reference actions include copying a project ID and deleting an active session directly from its context menu.
 
 ## Closing a row
 
