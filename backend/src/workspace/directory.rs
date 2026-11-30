@@ -16,6 +16,13 @@ const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::CLOEXEC);
 
 impl Root {
+    pub fn from_handle(dir: File) -> io::Result<Self> {
+        if !dir.metadata()?.is_dir() {
+            return Err(invalid("Grant must be an open directory"));
+        }
+        Ok(Self(dir))
+    }
+
     pub fn open(selected: &Path) -> io::Result<Self> {
         if !selected.is_absolute() {
             return Err(invalid("Select an absolute folder path"));

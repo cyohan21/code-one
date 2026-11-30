@@ -63,6 +63,19 @@ impl Workspace {
         })
     }
 
+    pub fn open_handles(handles: Vec<File>) -> io::Result<Self> {
+        if handles.is_empty() {
+            return Err(invalid("Select a project folder"));
+        }
+        let roots: Vec<_> = handles
+            .into_iter()
+            .map(Root::from_handle)
+            .collect::<io::Result<_>>()?;
+        Ok(Self {
+            roots: roots.into(),
+        })
+    }
+
     fn root(&self, index: usize) -> io::Result<&Root> {
         self.roots.get(index).ok_or_else(|| {
             io::Error::new(ErrorKind::PermissionDenied, "Folder has no project grant")
@@ -82,9 +95,13 @@ impl Workspace {
     }
 
     pub fn read(&self, root: usize, path: &str) -> io::Result<Document> {
+        self.read_bounded(root, path, MAX_TEXT_BYTES)
+    }
+
+    pub fn read_bounded(&self, root: usize, path: &str, max_bytes: u64) -> io::Result<Document> {
         let (dir, name) = self.root(root)?.parent(path)?;
         let file = regular(&dir, name, OFlags::RDONLY)?;
-        read_text(&file)
+        read_text_bounded(&file, max_bytes.min(MAX_TEXT_BYTES))
     }
 
     pub fn save(
@@ -149,12 +166,16 @@ fn revision(bytes: &[u8]) -> String {
 }
 
 fn read_text(file: &File) -> io::Result<Document> {
-    if file.metadata()?.len() > MAX_TEXT_BYTES {
-        return Err(invalid("The text editor supports files up to 64 MiB"));
+    read_text_bounded(file, MAX_TEXT_BYTES)
+}
+
+fn read_text_bounded(file: &File, limit: u64) -> io::Result<Document> {
+    if file.metadata()?.len() > limit {
+        return Err(invalid("File exceeds the requested text read limit"));
     }
     let mut bytes = Vec::new();
-    file.take(MAX_TEXT_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_TEXT_BYTES || bytes.contains(&0) {
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit || bytes.contains(&0) {
         return Err(invalid("Choose a UTF-8 text file up to 64 MiB"));
     }
     let revision = revision(&bytes);
