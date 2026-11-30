@@ -1,0 +1,191 @@
+//! Codex's sampling RPC returns one text response and discards attempted tool calls.
+//! It requires a completed turn on a private, persistent root thread. No user input
+//! is ever sent to a normal agent turn or to a shell.
+use super::{
+    account,
+    rpc::{Error, Rpc},
+};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    time::{Duration, Instant},
+};
+
+#[derive(Debug)]
+pub enum ChatError {
+    Cancelled,
+    Unavailable(String),
+}
+impl From<Error> for ChatError {
+    fn from(value: Error) -> Self {
+        match value {
+            Error::Cancelled => Self::Cancelled,
+            Error::Failed(message) => Self::Unavailable(message),
+        }
+    }
+}
+
+struct Scratch(PathBuf);
+impl Scratch {
+    fn new() -> Result<Self, Error> {
+        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+        loop {
+            let id = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+            let path =
+                std::env::temp_dir().join(format!("code-one-chat-{}-{id}", std::process::id()));
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            match builder.create(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(_) => return Err("Cannot create a private Codex working folder.".into()),
+            }
+        }
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+
+struct SampleThread {
+    rpc: Rpc,
+    id: String,
+    _scratch: Scratch,
+}
+impl SampleThread {
+    fn start(model: Option<&str>, cancel: &AtomicBool) -> Result<Self, Error> {
+        let mut rpc = Rpc::connect(cancel)?;
+        account(&mut rpc, cancel)?;
+        let scratch = Scratch::new()?;
+        let params = json!({
+            "ephemeral":false, "sandbox":"read-only", "environments":[],
+            "approvalPolicy":"never", "cwd":scratch.0, "runtimeWorkspaceRoots":[],
+            "selectedCapabilityRoots":[], "dynamicTools":[], "modelProvider":"openai",
+            "model":model, "allowProviderModelFallback":false,
+            "baseInstructions":"Answer using only the conversation. You have no access to tools.",
+            "config":{"web_search":"disabled", "features.shell_tool":false,
+                "features.plugins":false, "features.apps":false, "features.hooks":false,
+                "features.code_mode":false, "features.memories":false,
+                "agents.enabled":false, "project_doc_max_bytes":0}
+        });
+        // Capture the allocated ID even when cancellation races creation, so it is deleted.
+        let created = rpc.call("thread/start", params, &AtomicBool::new(false))?;
+        let id = created["thread"]["id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or("Codex did not return a sampling thread.")?
+            .into();
+        Ok(Self {
+            rpc,
+            id,
+            _scratch: scratch,
+        })
+    }
+
+    fn seed(&mut self, cancel: &AtomicBool) -> Result<String, Error> {
+        // A zero-timeout shell turn records the seed without invoking the model.
+        // This is a fixed command. No user content, model output or path is interpolated.
+        self.rpc.call(
+            "thread/shellCommand",
+            json!({"threadId":self.id,"command":":","timeoutMs":0}),
+            cancel,
+        )?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let message = self.rpc.call(
+                "thread/read",
+                json!({"threadId":self.id,"includeTurns":true}),
+                cancel,
+            );
+            if let Ok(reply) = message
+                && let Some(turn) = reply["thread"]["turns"].as_array().and_then(|t| t.last())
+                && matches!(
+                    turn["status"].as_str(),
+                    Some("completed" | "failed" | "interrupted")
+                )
+                && let Some(id) = turn["id"].as_str()
+            {
+                return Ok(id.to_owned());
+            }
+            if cancel.load(Ordering::Acquire) {
+                return Err(Error::Cancelled);
+            }
+            if Instant::now() >= deadline {
+                return Err("Codex could not prepare a tool-free sample.".into());
+            }
+            std::thread::sleep(Duration::from_millis(75));
+        }
+    }
+
+    fn sample(&mut self, prompt: &str, cancel: &AtomicBool) -> Result<String, Error> {
+        let turn = self.seed(cancel)?;
+        let id = self.rpc.start("thread/sample",json!({
+            "threadId":self.id,"expectedTurnId":turn,"prompt":prompt,"disableMcp":true,"interruptOnCancel":true
+        }))?;
+        let deadline = Instant::now() + Duration::from_secs(180);
+        loop {
+            let reply = match self.rpc.next(deadline, cancel) {
+                Ok(reply) => reply,
+                Err(reason) => {
+                    let _ = self
+                        .rpc
+                        .start("thread/sample/cancel", json!({"requestId":id}));
+                    return Err(reason);
+                }
+            };
+            if reply["id"].as_u64() != Some(id) {
+                continue;
+            }
+            if reply.get("error").is_some() {
+                return Err("Codex could not complete the tool-free sample. Check the selected model, connection and plan limits.".into());
+            }
+            return reply["result"]["text"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned)
+                .ok_or("Codex returned no text for this tool-free request.".into());
+        }
+    }
+}
+impl Drop for SampleThread {
+    fn drop(&mut self) {
+        let _ = self.rpc.call(
+            "thread/delete",
+            json!({"threadId":self.id}),
+            &AtomicBool::new(false),
+        );
+    }
+}
+
+/// `prompt` may include conversation history assembled by the caller. Codex sampling
+/// delivers one completed answer rather than token deltas. Cancellation emits no text.
+pub fn stream(
+    prompt: &str,
+    model: Option<&str>,
+    cancel: &AtomicBool,
+    mut on_text: impl FnMut(&str),
+) -> Result<(), ChatError> {
+    if prompt.trim().is_empty() || prompt.len() > 512 * 1024 {
+        return Err(ChatError::Unavailable(
+            "Send between 1 byte and 512 KiB of conversation text.".into(),
+        ));
+    }
+    if cancel.load(Ordering::Acquire) {
+        return Err(ChatError::Cancelled);
+    }
+    let mut thread = SampleThread::start(model, cancel)?;
+    let reply = thread.sample(prompt, cancel)?;
+    if cancel.load(Ordering::Acquire) {
+        return Err(ChatError::Cancelled);
+    }
+    on_text(&reply);
+    Ok(())
+}
