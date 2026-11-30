@@ -92,6 +92,18 @@ impl Editor {
         {
             return;
         }
+        if op == "timeline" {
+            if let Some((path, report)) = &mut self.explorer.history
+                && response["path"] == *path
+            {
+                *report = response["error"]
+                    .as_str()
+                    .or(response["value"].as_str())
+                    .unwrap_or("Git history unavailable")
+                    .into();
+            }
+            return;
+        }
         if let Some(err) = response["error"].as_str() {
             self.status = err.into();
             if ticket.is_empty() {
@@ -302,6 +314,11 @@ impl Editor {
                 Some(p.into())
             }
         };
+        self.explorer.history = self
+            .explorer
+            .history
+            .take()
+            .and_then(|(p, report)| mapped(&p).map(|m| (m, report)));
         self.explorer.side = self.explorer.side.take().and_then(|p| mapped(&p));
         self.explorer.compare = self.explorer.compare.take().and_then(|p| mapped(&p));
         self.explorer.clipboard = self

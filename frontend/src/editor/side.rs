@@ -7,6 +7,7 @@ use rune::{El, col, row, text_input};
 use serde_json::json;
 
 pub(super) fn open(s: &mut Workspace, path: &str) {
+    s.editor.explorer.history = None;
     s.editor.explorer.side = Some(path.to_owned());
     if !s.editor.files.contains_key(path) {
         request(s, json!({"op":"read","path":path,"side":true}));
@@ -14,6 +15,51 @@ pub(super) fn open(s: &mut Workspace, path: &str) {
 }
 
 pub(super) fn view(e: &Editor, main: El) -> El {
+    if let Some((path, history)) = &e.explorer.history {
+        let pane = col()
+            .grow(1.)
+            .w(0.)
+            .min_w(0.)
+            .h_full()
+            .border_sides([0., 0., 0., 1.], tone("border-border-base"))
+            .child(
+                row()
+                    .h(34.)
+                    .gap(5.)
+                    .w_full()
+                    .px(8.)
+                    .child(
+                        small(&format!("Timeline · {path}"))
+                            .grow(1.)
+                            .truncate_fade(),
+                    )
+                    .child(
+                        button("Close", "explorer-timeline-close")
+                            .on_press(|s: &mut Workspace| s.editor.explorer.history = None),
+                    ),
+            )
+            .child(
+                col()
+                    .w_full()
+                    .min_h(0.)
+                    .grow(1.)
+                    .padding(8.)
+                    .scroll(rune::ScrollSpec::default())
+                    .child(
+                        rune::text(history.clone())
+                            .font(code_style())
+                            .color(tone("text-text-base"))
+                            .wrap()
+                            .selectable(true),
+                    ),
+            );
+        return row()
+            .grow(1.)
+            .h_full()
+            .min_w(0.)
+            .child(main.w(0.).grow(1.))
+            .child(pane);
+    }
     let Some(path) = &e.explorer.side else {
         return main;
     };

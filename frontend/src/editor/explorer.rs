@@ -16,6 +16,7 @@ pub(super) struct Explorer {
     pub comparing: String,
     pub comparison: Option<(String, super::diff::ChangeSet, usize)>,
     pub side: Option<String>,
+    pub history: Option<(String, String)>,
     pub narrow_tree: bool,
     pub narrow: bool,
     pub due: Option<rune::time::Instant>,
@@ -61,6 +62,10 @@ pub(super) fn perform(
     match action {
         "open" => open_file(s, path),
         "side" => super::side::open(s, path),
+        "timeline" => {
+            s.editor.explorer.history = Some((path.to_owned(), "Loading Git history…".into()));
+            request(s, json!({"op":"timeline","path":path}));
+        }
         "chat" => {
             if let Some(text) = s.editor.context_text(path) {
                 if text.len() <= 256 * 1024 {
@@ -211,6 +216,7 @@ impl Editor {
             true,
         );
         if !*dir {
+            menu = add(menu, "timeline", "Open Timeline", true);
             menu = add(menu, "selectCompare", "Select for Compare", true);
             if self.explorer.compare.as_deref().is_some_and(|s| s != path) {
                 menu = add(menu, "compare", "Compare with Selected", true);

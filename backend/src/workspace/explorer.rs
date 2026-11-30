@@ -105,3 +105,69 @@ impl Workspace {
         )
     }
 }
+
+impl Workspace {
+    /// Show history for one validated regular file. No shell, pager, text conversion or external diff.
+    pub fn timeline(&self, root: usize, file: &str) -> io::Result<String> {
+        use std::{
+            io::{Read, Seek},
+            process::{Command, Stdio},
+            time::{Duration, Instant},
+        };
+        self.copy_source(root, file)?;
+        let (_pin, cwd) = self.shell_directory(root, "")?;
+        let mut output = tempfile::tempfile()?;
+        let mut child = Command::new("git")
+            .current_dir(cwd)
+            .args([
+                "--no-pager",
+                "--literal-pathspecs",
+                "--no-optional-locks",
+                "-c",
+                "core.fsmonitor=false",
+                "log",
+                "--no-show-signature",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--follow",
+                "-100",
+                "--format=%h  %as  %s",
+                "--",
+                file,
+            ])
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .stdout(output.try_clone()?)
+            .spawn()?;
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            if output.metadata()?.len() > 1024 * 1024 || Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(io::Error::other(
+                    "Git history exceeded the time or output limit",
+                ));
+            }
+            if let Some(status) = child.try_wait()? {
+                if !status.success() {
+                    return Err(io::Error::other(
+                        "Git history is unavailable for this workspace",
+                    ));
+                }
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        output.rewind()?;
+        let mut bytes = Vec::new();
+        output.take(1024 * 1024).read_to_end(&mut bytes)?;
+        let report = String::from_utf8_lossy(&bytes);
+        Ok(if report.trim().is_empty() {
+            "No commits for this file.".into()
+        } else {
+            report.trim_end().into()
+        })
+    }
+}

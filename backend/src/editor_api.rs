@@ -171,6 +171,7 @@ impl EditorApi {
                 }
                 Ok(pair)
             }
+            "timeline" => Ok(json!(workspace.timeline(root, path)?)),
             "fileContext" => Ok(json!(workspace.read_bounded(root, path, 256 * 1024)?)),
             "readDisk" => Ok(json!(workspace.read(root, path)?)),
             "draftPart" | "draftPut" => recovery::put(
