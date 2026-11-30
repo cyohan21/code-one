@@ -463,6 +463,18 @@ fn active_delete_undo_is_single_use_and_restart_cleans_only_its_target() {
             .run_from(Command::Open { id: id.clone() }, false)
             .is_err()
     );
+    for command in [
+        Command::ExportSession { id: id.clone() },
+        Command::FindText {
+            id: id.clone(),
+            query: "a".into(),
+            ticket: 1,
+            after: None,
+            reverse: false,
+        },
+    ] {
+        assert!(store.run_from(command, false).is_err());
+    }
     store.run_from(undo(&id, &token), false).unwrap();
     assert!(store.run_from(stage(&id, &token), false).is_err());
     let task = open(&store, Command::Open { id: id.clone() });

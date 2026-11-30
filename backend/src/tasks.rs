@@ -626,7 +626,7 @@ fn export_session(path: &Path, id: &str) -> Result<Reply, Failure> {
     let mut db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(db_error)?;
     let tx = db.transaction().map_err(db_error)?;
-    let info = tx.query_row("SELECT t.title,p.project,t.archived FROM task t LEFT JOIN task_project p ON p.task=t.id WHERE t.id=?", [&id], |r| Ok(serde_json::json!({"id":id,"title":r.get::<_,String>(0)?,"project":r.get::<_,Option<String>>(1)?,"archived":r.get::<_,bool>(2)?}))).optional().map_err(db_error)?.ok_or_else(missing)?;
+    let info = tx.query_row("SELECT t.title,p.project,t.archived FROM task t LEFT JOIN task_project p ON p.task=t.id WHERE t.id=? AND t.archived<>2", [&id], |r| Ok(serde_json::json!({"id":id,"title":r.get::<_,String>(0)?,"project":r.get::<_,Option<String>>(1)?,"archived":r.get::<_,bool>(2)?}))).optional().map_err(db_error)?.ok_or_else(missing)?;
     let mut q = tx
         .prepare("SELECT sequence,role,body FROM message WHERE task_id=? ORDER BY sequence")
         .map_err(db_error)?;

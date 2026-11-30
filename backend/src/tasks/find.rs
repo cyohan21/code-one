@@ -21,6 +21,16 @@ pub(super) fn find(
     let mut db =
         Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(db_error)?;
     let conn = db.transaction().map_err(db_error)?;
+    let available: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM task WHERE id=? AND archived<>2)",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(db_error)?;
+    if !available {
+        return Err(super::missing());
+    }
     let sql = if reverse {
         "SELECT sequence,role,body FROM message WHERE task_id=?1 AND sequence<=?2 ORDER BY sequence DESC"
     } else {
