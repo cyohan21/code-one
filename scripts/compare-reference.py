@@ -106,22 +106,23 @@ def main():
                     compare(a, b, [("location-project", "location-project"), ("header-more", "session-menu-trigger"),
                                    ("bubble", "user-bubble"), ("b0", "b0"), ("composer", "prompt-form")])
                     print(f"{theme} conversation matched project, menu, messages and composer.", flush=True)
-                # The empty Editor comparison begins on a new task in both apps.
+            for theme in ("dark", "light"):
+                # Start on a new task so the layout button selects Editor in each pair.
                 with sqlite3.connect(root / "code-one.sqlite") as db:
                     db.execute("UPDATE app_view SET selected=NULL, editor=0 WHERE slot=1")
-            for screen, old_key, new_key in [("settings", "titlebar-settings", "settings"),
-                                             ("editor", "switch-task-layout", "layout")]:
-                a = render(reference, ["--code-one-preview"], env, args.output / "reference", screen, "dark", old_key)
-                b = render(rebuild, [], env, args.output / "rebuild", screen, "dark", new_key)
-                if screen == "settings":
-                    compare(a, b, [("settings-back", "back"), ("settings-search", "settings-search-row"),
-                                   ("settings-search-input", "settings-search"), ("settings-nav-general", "Preferences"),
-                                   ("setting-code-one-layout", "setting-code-one-layout"),
-                                   ("code-one-layout-choice-trigger", "code-one-layout-choice-trigger")])
-                    print("Settings navigation, search, layout row and dropdown matched.", flush=True)
-                if screen == "editor":
-                    compare(a, b, EDITOR)
-                    print("Editor panels, divider, folder picker and agent composer matched.", flush=True)
+                for screen, old_key, new_key in [("settings", "titlebar-settings", "settings"),
+                                                 ("editor", "switch-task-layout", "layout")]:
+                    a = render(reference, ["--code-one-preview"], env, args.output / "reference", screen, theme, old_key)
+                    b = render(rebuild, [], env, args.output / "rebuild", screen, theme, new_key)
+                    if screen == "settings":
+                        compare(a, b, [("settings-back", "back"), ("settings-search", "settings-search-row"),
+                                       ("settings-search-input", "settings-search"), ("settings-nav-general", "Preferences"),
+                                       ("setting-code-one-layout", "setting-code-one-layout"),
+                                       ("code-one-layout-choice-trigger", "code-one-layout-choice-trigger")])
+                        print(f"{theme} Settings navigation, search, layout row and dropdown matched.", flush=True)
+                    if screen == "editor":
+                        compare(a, b, EDITOR)
+                        print(f"{theme} Editor panels, divider, folder picker and agent composer matched.", flush=True)
         finally:
             service.terminate()
             service.wait(timeout=10)
