@@ -4,6 +4,8 @@ The acceptance reference is the **customized Code: One desktop and web app** in 
 
 **Release status: full appearance and behavior parity is open.** A successful launch, a working HTTP endpoint and a matching screenshot each answer a different question. For each retained workflow, exercise its user-facing entry, side effect, saved state, and return or recovery path. Record paired visual evidence separately. The live profile cutover also depends on the [release qualification](qualification.md).
 
+The local macOS app and browser preview have working Agent and Editor layouts. The current measurements compare new task, open conversation, Preferences navigation and layout selection, and the empty Editor in both light and dark. Daily workflows, historical imports, and the remaining reference differences are recorded below. For the most recent checkpoint, see [release qualification](qualification.md).
+
 ## Appearance
 
 On November 30, the updated desktop and the frozen release reference rendered at 1200 × 800 in both dark and light appearance. The titlebar, Settings control, compact logo, main panel, animated display wordmark and composer matched to within one point. The titlebar and composer fills matched exactly in both appearances. In the dark comparison the panel bounds were (248, 44, 944, 748), the wordmark was (605, 322.5, 230, 35) and the composer was (360, 381.5, 720, 88). Settings and Editor captures are available for inspection. Fixture accounts, folders and inbox contents differ. These checks cover shell geometry and colors; whole-screen and workflow comparisons below remain required for replacement.
@@ -125,6 +127,12 @@ The service importer at `349a072` restores inline PNG, JPEG, GIF and WebP bytes 
 The Explorer’s Open With menu at `1636845` opens Markdown, notebooks, JSON, CSV and TSV directly in source or default view. Both choices share the same working copy. Native macOS and Firefox exercised unsaved rich previews, malformed JSON, exact saved bytes and reopening. Workspace access stayed confined to the granted directory.
 
 Settings Find at `2f7d9cf` opens from the keyboard at wide and compact widths. A search for “recurring” found the New automation control. Enter opened its page and Escape cleared the query. The current index covers pages and selected local controls. Dynamic project and plugin entries in Rune’s search index require further work.
+
+## Layout and restored notebooks at `9f1fd97`
+
+Preferences uses the reference Agent/Editor dropdown. Keyboard selection, Escape, switching layouts with a draft, a 444 pt resized editor pane and relaunch all passed. The layout control and its row matched the measured Rune bounds in both themes. Rune also has a “Keep side panel open across sessions” setting for its conversation Review, Files and Browser panels. That session panel remains open work, separate from the working Editor agent pane.
+
+Native macOS and Firefox ran two cells on a shared Python kernel and saved the expected output, execution counts, cell IDs, source arrays, metadata and Markdown attachment. Reopening by granting the folder again restored the notebook, its saved output and the agent session’s draft. The restored toolbar issued one kernel status request and showed “Kernel not started” for the stopped kernel.
 
 ## Closing a row
 
