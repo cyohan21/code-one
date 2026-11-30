@@ -1,5 +1,6 @@
 //! Local project identities and revocable directory grants. Only a trusted native-picker
 //! callback may call grant_selected. The settings dispatcher accepts project/folder IDs.
+pub mod checkouts;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -17,6 +18,7 @@ pub fn init(db: &Connection) -> Result<()> {
  CREATE TABLE IF NOT EXISTS project_folder(id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES local_project(id) ON DELETE CASCADE,
  path TEXT NOT NULL, identity TEXT, enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN(0,1)), position INTEGER NOT NULL,
  UNIQUE(project,path));
+ CREATE INDEX IF NOT EXISTS project_folder_order ON project_folder(project,position,id);
  CREATE TABLE IF NOT EXISTS project_selection(slot INTEGER PRIMARY KEY CHECK(slot=1),project TEXT REFERENCES local_project(id) ON DELETE SET NULL);
  CREATE TABLE IF NOT EXISTS task_project(task TEXT PRIMARY KEY REFERENCES task(id) ON DELETE CASCADE,project TEXT NOT NULL REFERENCES local_project(id) ON DELETE CASCADE);
  CREATE INDEX IF NOT EXISTS task_project_by_project ON task_project(project);").map_err(err)
