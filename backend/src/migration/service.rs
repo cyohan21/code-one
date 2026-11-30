@@ -58,7 +58,13 @@ pub(super) fn copy(c: &mut Copy<'_>) -> Result<()> {
             }
         }
     }
-    let mut qs=c.src.prepare("SELECT id,project_id,COALESCE(title,''),time_archived IS NOT NULL FROM session_v2 ORDER BY time_created,id").map_err(e)?;
+    let has_updated: bool = c.src.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('session_v2') WHERE name='time_updated')", [], |r| r.get(0)).map_err(e)?;
+    let timestamp = if has_updated {
+        "CASE WHEN time_updated>0 THEN time_updated ELSE time_created END"
+    } else {
+        "time_created"
+    };
+    let mut qs=c.src.prepare(&format!("SELECT id,project_id,COALESCE(title,''),time_archived IS NOT NULL,{timestamp} FROM session_v2 ORDER BY time_created,id")).map_err(e)?;
     for r in qs
         .query_map([], |r| {
             Ok((
@@ -66,13 +72,14 @@ pub(super) fn copy(c: &mut Copy<'_>) -> Result<()> {
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, bool>(3)?,
+                r.get::<_, Option<i64>>(4)?,
             ))
         })
         .map_err(e)?
     {
-        let (id, p, title, archived) = r.map_err(e)?;
+        let (id, p, title, archived, updated_ms) = r.map_err(e)?;
+        let local = c.id("session", &id);
         if c.add("session", &id, &json!([p, title, archived]))? && c.apply {
-            let local = c.id("session", &id);
             c.dst
                 .execute(
                     "INSERT INTO task(id,title,archived)VALUES(?1,?2,?3)",
@@ -91,6 +98,13 @@ pub(super) fn copy(c: &mut Copy<'_>) -> Result<()> {
             if project_exists(c.dst, &project)? {
                 projects::bind_task(c.dst, &local, Some(&project))?;
             }
+        }
+        // Replaying an older snapshot can supply missing dates for pre-upgrade
+        // imports, but cannot replace later native activity or recreate a task.
+        if c.apply
+            && let Some(at) = updated_ms.filter(|at| *at > 0)
+        {
+            c.dst.execute("UPDATE task SET updated_ms=?2 WHERE id=?1 AND (updated_ms IS NULL OR updated_ms<?2)", params![local, at]).map_err(e)?;
         }
     }
     messages(c)?;
