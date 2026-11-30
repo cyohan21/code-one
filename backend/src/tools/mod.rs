@@ -126,7 +126,7 @@ impl Host {
         #[cfg(not(unix))]
         {
             let _ = (db, task);
-            return Err("Unrestricted execution is unavailable on this host".into());
+            Err("Unrestricted execution is unavailable on this host".into())
         }
         #[cfg(unix)]
         {
