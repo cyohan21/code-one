@@ -6,7 +6,8 @@ import sys
 
 def write_notices(destination, target):
     metadata = json.loads(subprocess.check_output(
-        ["cargo", "metadata", "--format-version=1", "--locked", "--filter-platform", target]))
+        ["cargo", "metadata", "--format-version=1", "--locked", "--filter-platform", target],
+        cwd=Path(__file__).resolve().parent.parent))
     inventory = []
     notices = {}
     for pkg in sorted(metadata["packages"], key=lambda p: (p["name"], p["version"])):
