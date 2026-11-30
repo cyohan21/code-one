@@ -31,7 +31,7 @@ impl Root {
         Ok(Self(fs::open(canonical, DIRECTORY, Mode::empty())?.into()))
     }
 
-    fn dir(&self, path: &str) -> io::Result<File> {
+    pub(super) fn dir(&self, path: &str) -> io::Result<File> {
         let mut dir = self.0.try_clone()?;
         if path.is_empty() {
             return Ok(dir);

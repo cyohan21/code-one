@@ -21,11 +21,25 @@ pub struct EditorApi {
     projects: Mutex<HashMap<String, Arc<Project>>>,
 }
 struct Project {
+    life: Arc<()>,
     workspace: Workspace,
     kernels: Mutex<HashMap<(usize, String), KernelSlot>>,
 }
 
 impl EditorApi {
+    pub fn terminal_root(
+        &self,
+        id: &str,
+        root: usize,
+        directory: &str,
+    ) -> io::Result<(std::fs::File, PathBuf, std::sync::Weak<()>)> {
+        let projects = lock(&self.projects)?;
+        let project = projects
+            .get(id)
+            .ok_or_else(|| bad("Open a workspace before starting a terminal"))?;
+        let (dir, cwd) = project.workspace.shell_directory(root, directory)?;
+        Ok((dir, cwd, Arc::downgrade(&project.life)))
+    }
     pub fn dispatch(&self, request: Value) -> Result<Value, String> {
         let op = field(&request, "op").map_err(|e| e.to_string())?;
         let mut reply = json!({"op":op,"workspace":request["workspace"],"root":request["root"],
@@ -70,6 +84,7 @@ impl EditorApi {
             projects.insert(
                 id.clone(),
                 Arc::new(Project {
+                    life: Arc::new(()),
                     workspace,
                     kernels: Default::default(),
                 }),
