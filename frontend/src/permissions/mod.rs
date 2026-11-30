@@ -194,13 +194,6 @@ impl Permissions {
         }
         area
     }
-    pub fn view(&self, cx: &mut Cx<Workspace>) -> El {
-        col()
-            .gap(6.)
-            .w_full()
-            .child(self.mode_view(cx))
-            .child(self.review_view(cx))
-    }
 }
 fn send(s: &mut Workspace, r: Value) {
     if !s.permissions.busy {
