@@ -71,3 +71,15 @@ The macOS bundle passed LaunchServices launch, authenticated bootstrap, packaged
 An existing signed-in ChatGPT connection correctly identified a synthetic blue image. The receipt contained the model, input, output, cached input and total tokens. A read-only usage refresh returned a named plan, a weekly remaining percentage and reset time, and reset inventory. The check used an isolated profile and consumed no reset.
 
 The Debian and Wine packages contained all 21 matching preview assets. Both opened Editor from the Preferences dropdown. On Debian, Explorer's Open With opened a notebook as complete JSON and restored its rendered cells. The Linux archive SHA-256 is `6e009afe50aad1e387f0e06989236ac6add71d1cb4b7d2e6a6241639443f3c53`, the Windows ZIP is `7dab892564755434584c37ea4c07d429b56c78e03585dd0c517e82a30a068ee1`, and the WebAssembly module is `68edac6f85702672a68d7e18b71ea309a8a86fda31cf4d3b85702edf5f36b900`. Physical Windows and Developer ID signing remain open.
+
+## Notebook restoration package at `9f1fd97`
+
+Native macOS and Firefox ran the complete notebook round trip on real Python kernels. A new regression test verified one kernel status request on restoration and bounded retry behavior. All 36 workspace tests, strict Clippy and formatting passed. The final macOS app launched through LaunchServices, served the packaged browser resources, passed strict ad-hoc signature verification and passed the copied-profile rollback rehearsal. Chromium, WebKit and Firefox exercised shared editor/chat state and conversation Find on the final optimized preview. Light and dark comparisons passed for the home, open conversation, Preferences and empty Editor.
+
+The extracted Debian and Wine apps authenticated to the packaged backend and selected Editor through Preferences. The Debian desktop reopened the synthetic notebook from its saved editor state after a restart and folder regrant. Both cells rendered and the toolbar reported JupyterLab availability without a click. Debian lacked JupyterLab. Python execution was separately tested on macOS and Firefox. Windows qualification used Wine 11.
+
+| Final artifact | SHA-256 |
+| --- | --- |
+| Linux x86-64 tarball | `25968f49733b6bad274b2711e020e45d87ffd1307eda8467caa6fb9c00b98a4d` |
+| Windows x86-64 development ZIP | `06055f6bd3c7f87729bf3092ba6eba6fda89c2abf422e4bf284011a45c81d162` |
+| Packaged WebAssembly | `80cc0ddfa2f584603d9f429631450099eaad01319497af0371c79f82a478c0f7` |
