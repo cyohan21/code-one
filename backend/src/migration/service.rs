@@ -154,6 +154,7 @@ fn messages(c: &mut Copy<'_>) -> Result<()> {
     } else {
         None
     };
+    let refresh_logs = c.apply && has(c.dst, "activity_dirty")?;
     let mut deleted = std::collections::HashSet::new();
     if has(c.dst, "deleted_import_session")? {
         let mut q = c
@@ -197,11 +198,14 @@ fn messages(c: &mut Copy<'_>) -> Result<()> {
                 .map_err(e)?
             {
                 let (ord, kind, data) = part.map_err(e)?;
-                if kind == "text"
-                    && let Ok(v) = serde_json::from_str::<Value>(&data)
-                    && let Some(t) = v["text"].as_str()
-                {
-                    fragment.push(t.to_owned());
+                if let Ok(v) = serde_json::from_str::<Value>(&data) {
+                    if kind == "text"
+                        && let Some(t) = v["text"].as_str()
+                    {
+                        fragment.push(t.to_owned());
+                    } else if kind == "tool" {
+                        tool_history(c, &sid, &id, ord, &v, refresh_logs)?;
+                    }
                 }
                 archives.push(json!({"ordinal":ord,"type":kind,"data":data}));
             }
@@ -250,6 +254,53 @@ fn messages(c: &mut Copy<'_>) -> Result<()> {
             if inserted == 0 {
                 c.skip("destination-session-removed");
             }
+        }
+    }
+    Ok(())
+}
+
+/// Keep historical calls visible in the activity log without creating runnable tool reviews.
+fn tool_history(
+    c: &mut Copy<'_>,
+    sid: &str,
+    message: &str,
+    ordinal: i64,
+    part: &Value,
+    refresh: bool,
+) -> Result<()> {
+    let label = |v: &Value| {
+        v.as_str()
+            .unwrap_or("")
+            .chars()
+            .filter(|ch| !ch.is_control())
+            .take(96)
+            .collect::<String>()
+    };
+    let name = label(&part["name"]);
+    if name.trim().is_empty() {
+        return Ok(());
+    }
+    let status = label(&part["state"]["status"]);
+    let detail = if status.is_empty() {
+        format!("Imported tool · {name}")
+    } else {
+        format!("Imported tool · {name} · {status}")
+    };
+    let at = part["time"]["completed"]
+        .as_i64()
+        .or_else(|| part["time"]["created"].as_i64());
+    let key = json!([sid, message, ordinal]).to_string();
+    if c.add("tool-observation", &key, &json!([detail, at]))? && c.apply {
+        let task = c.id("session", sid);
+        c.dst.execute("INSERT INTO legacy_activity(task,entry,line) SELECT id,?2,coalesce(strftime('%Y-%m-%dT%H:%M:%fZ',?3/1000.0,'unixepoch')||'  ','')||?4 FROM task WHERE id=?1",
+            params![task,c.id("tool-observation",&key),at,detail]).map_err(e)?;
+        if refresh {
+            c.dst
+                .execute(
+                    "INSERT OR IGNORE INTO activity_dirty SELECT id FROM task WHERE id=?1",
+                    [task],
+                )
+                .map_err(e)?;
         }
     }
     Ok(())
