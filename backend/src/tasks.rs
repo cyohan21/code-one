@@ -55,9 +55,22 @@ impl Store {
         code_one_backend::automations::recover_interrupted(&db, i64::MAX, ms)?;
         code_one_backend::tools::recover(&db)?;
         let logs = root.join("activity");
-        crate::activity::init(&db, &logs)?;
+        let dirty = crate::activity::init(&db, &logs)?;
+        let db = Arc::new(Mutex::new(db));
+        if !dirty.is_empty() {
+            let storage = db.clone();
+            let folder = logs.clone();
+            std::thread::spawn(move || {
+                for id in dirty {
+                    let Ok(db) = storage.lock() else { break };
+                    if let Err(e) = crate::activity::sync(&db, &folder, &id) {
+                        eprintln!("Activity export remains pending: {e}");
+                    }
+                }
+            });
+        }
         Ok(Self(
-            Arc::new(Mutex::new(db)),
+            db,
             Arc::default(),
             Default::default(),
             Arc::default(),

@@ -5,7 +5,7 @@ use std::{
     io::{self, Write},
     path::Path,
 };
-pub fn init(db: &Connection, root: &Path) -> Result<(), String> {
+pub fn init(db: &Connection, root: &Path) -> Result<Vec<String>, String> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS activity(sequence INTEGER PRIMARY KEY,task_id TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE, at TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now')),detail TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS activity_task ON activity(task_id,sequence);
         CREATE TRIGGER IF NOT EXISTS activity_create AFTER INSERT ON task BEGIN INSERT INTO activity(task_id,detail) VALUES(NEW.id,'Task created'); END;
@@ -35,10 +35,7 @@ pub fn init(db: &Connection, root: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|e| e.to_string())?;
-    for id in dirty {
-        sync(db, root, &id)?;
-    }
-    Ok(())
+    Ok(dirty)
 }
 pub fn read(db: &Connection, id: &str) -> Result<String, String> {
     let mut q = db
