@@ -640,8 +640,14 @@ pub(super) fn session_list(s: &Workspace, mut items: El, project: Option<&str>) 
             el().key(row_key)
                 .w_full()
                 .radius(6.)
+                .fill(if active {
+                    c.pressed
+                } else {
+                    rune::Color::TRANSPARENT
+                })
                 .hover(c.hover)
                 .hover_group_focus()
+                .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
                 .on_secondary_press(move |s: &mut Workspace, point, _| {
                     s.session_menu = Some((menu_id.clone(), Some(point)))
                 })
@@ -720,13 +726,18 @@ pub(super) fn inbox_card(
         .min_w(0.)
         .padding(8.)
         .gap(6.)
-        .radius(6.)
-        .hover(c.hover)
-        .fill(if selected {
+        .radius(6.);
+    // Session metadata and its sibling Archive button share the outer row's hover state.
+    // Standalone draft cards paint their own background.
+    let card = if end.is_none() {
+        card.hover(c.hover).fill(if selected {
             c.pressed
         } else {
             rune::Color::TRANSPARENT
-        });
+        })
+    } else {
+        card
+    };
     let caption = text(title)
         .grow(1.)
         .shrink()
