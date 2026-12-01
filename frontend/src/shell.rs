@@ -357,6 +357,24 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     .child(inbox(s, inbox_width, inbox_max)),
             );
     }
+    if s.intro {
+        root = root.child(
+            col()
+                .key("code-one-intro")
+                .role("dialog")
+                .label("Code: One by Openly")
+                .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                .center()
+                .gap(9.)
+                .fill(kit().c.bg_deep)
+                .child(brand::wordmark(brand::Size::Display))
+                .child(
+                    text("by Openly")
+                        .font(TextStyle::new(13., 440.))
+                        .color(p.text_secondary),
+                ),
+        );
+    }
     if s.editor_layout && s.settings.is_none() {
         root = root.children(s.editor.context_layers());
     }

@@ -124,6 +124,8 @@ pub struct Workspace {
     busy: bool,
     connected: bool,
     navigation: Option<Option<String>>,
+    intro: bool,
+    intro_until: Option<f64>,
 }
 impl Workspace {
     fn permissions_request(&mut self, request: serde_json::Value) {
@@ -778,6 +780,7 @@ fn unix_seconds() -> u64 {
 }
 
 fn setup(s: &mut Workspace, wake: Waker) {
+    s.intro = true;
     s.agent_panel = true;
     s.inbox_width = sidebar::load();
     s.appearance = appearance_preferences::Preferences::load();
@@ -817,6 +820,16 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
         tx.wake_after(Duration::from_secs(1));
     }
     s.now = now;
+    if s.intro {
+        let deadline = *s.intro_until.get_or_insert(now + 1.8);
+        if now >= deadline {
+            s.intro = false;
+            s.intro_until = None;
+            changed = true;
+        } else {
+            tx.wake_after(Duration::from_secs_f64((deadline - now).max(0.01)));
+        }
+    }
     changed |= session_delete::tick(s, tx);
     while let Some(event) = s.inbox.as_ref().and_then(|rx| rx.try_recv().ok()) {
         s.handle(event);
