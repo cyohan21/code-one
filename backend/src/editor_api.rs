@@ -1,5 +1,6 @@
 //! Human editor requests only. Native grant paths originate in Rune's picker;
 //! browser clients use the host picker. The service rejects browser-originated "grant".
+mod folders;
 mod inline;
 mod recovery;
 mod view;
@@ -24,6 +25,7 @@ pub struct EditorApi {
     projects: Mutex<HashMap<String, Arc<Project>>>,
 }
 struct Project {
+    owner: Option<(String, Uuid)>,
     view: Option<PathBuf>,
     drafts: Option<PathBuf>,
     life: Arc<()>,
@@ -73,8 +75,24 @@ impl EditorApi {
         if matches!(op, "inlineSettings" | "inlineModels" | "inlineSet") {
             return self.inline.settings(op, r);
         }
-        if op == "grant" || op == "pick" {
-            let paths = if op == "pick" {
+        if matches!(op, "grant" | "pick" | "restoreFolder") {
+            let session = r["session"].as_str().map(folders::key).transpose()?;
+            let owner = session
+                .as_ref()
+                .and_then(|key| Some((key.clone(), Uuid::parse_str(r["window"].as_str()?).ok()?)));
+            let mut expected = None;
+            let paths = if op == "restoreFolder" {
+                let Some(saved) = folders::load(
+                    session
+                        .as_deref()
+                        .ok_or_else(|| bad("Missing editor session"))?,
+                )?
+                else {
+                    return Ok(Value::Null);
+                };
+                expected = Some(saved.identity);
+                saved.roots
+            } else if op == "pick" {
                 let Some(folder) = choose_folder()? else {
                     return Ok(Value::Null);
                 };
@@ -86,9 +104,35 @@ impl EditorApi {
                 }
                 paths
             };
-            let workspace = Workspace::open(&paths)?;
+            let workspace = Workspace::open(&paths).map_err(|e| {
+                if expected.is_some() {
+                    io::Error::new(
+                        e.kind(),
+                        format!(
+                            "Could not reopen the saved folder. Choose a folder to continue. {e}"
+                        ),
+                    )
+                } else {
+                    e
+                }
+            })?;
             let (location, drafts) = view::locations(&paths, &workspace).ok().unzip();
-            let previous_view = location.as_deref().and_then(view::load);
+            if let Some(expected) = &expected
+                && folders::identity(drafts.as_deref())? != expected
+            {
+                return Err(bad(
+                    "The saved folder was replaced. Choose the folder again.",
+                ));
+            }
+            let session_view = session.as_ref().and_then(|key| {
+                let file = location.as_ref()?;
+                Some(file.parent()?.join(key).join(file.file_name()?))
+            });
+            let previous_view = session_view
+                .as_deref()
+                .and_then(view::load)
+                .or_else(|| location.as_deref().and_then(view::load));
+            let location = session_view.or(location);
             let recovered = recovery::files(drafts.as_deref(), 0)?;
             let label = paths[0]
                 .file_name()
@@ -97,14 +141,34 @@ impl EditorApi {
             let entries = workspace.list(0, "")?;
             let id = Uuid::new_v4().to_string();
             let mut projects = lock(&self.projects)?;
-            if projects.len() >= 64 {
+            let replaced = owner.as_ref().and_then(|slot| {
+                projects
+                    .iter()
+                    .find(|(_, p)| p.owner.as_ref() == Some(slot))
+                    .map(|(id, _)| id.clone())
+            });
+            if projects.len() >= 64
+                && replaced.is_none()
+                && !r["workspace"]
+                    .as_str()
+                    .is_some_and(|id| projects.contains_key(id))
+            {
                 return Err(bad("Close an existing workspace before opening another"));
+            }
+            if let Some(session) = session.as_deref()
+                && op != "restoreFolder"
+            {
+                folders::save(session, &paths, folders::identity(drafts.as_deref())?)?;
+            }
+            if let Some(old) = replaced {
+                projects.remove(&old);
             }
             // A successful re-pick replaces the grant held by this editor window.
             let previous = r["workspace"].as_str().and_then(|old| projects.remove(old));
             projects.insert(
                 id.clone(),
                 Arc::new(Project {
+                    owner,
                     life: Arc::new(()),
                     view: location,
                     drafts,
