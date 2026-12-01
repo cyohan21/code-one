@@ -65,17 +65,12 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     } else {
         "Switch to Editor"
     };
-    let layout_switch = s.settings.is_none().then(|| {
-        ghost(switch, "layout").on_press(|s: &mut Workspace| {
+    if s.settings.is_none() {
+        bar = bar.trailing(ghost(switch, "layout").on_press(|s: &mut Workspace| {
             s.editor_layout = !s.editor_layout;
             s.inbox_drawer = false;
             s.remember();
-        })
-    });
-    if s.settings.is_none() {
-        if s.narrow_window {
-            bar = bar.gap(2.).trailing_padding(4.);
-        }
+        }));
         if s.editor_layout {
             bar = bar.trailing(
                 picked(
@@ -113,21 +108,10 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         }
         if s.editor_layout && !s.panel_open() && s.current.as_ref().is_some_and(|c| !c.task.parked)
         {
-            let activity = if s.narrow_window {
-                tool(&glyph::BULLET_LIST, "Activity", "activity")
-            } else {
-                ghost("Activity", "activity")
-            };
-            bar = bar.trailing(activity.on_press(crate::activity::open));
+            bar = bar.trailing(ghost("Activity", "activity").on_press(crate::activity::open));
         }
     }
-    let bar = row()
-        .w_full()
-        .h(TITLEBAR_HEIGHT)
-        .pt(top_pad)
-        .center()
-        .child(bar.build(kit()).pin(Some(0.), Some(0.), Some(0.), None))
-        .children(layout_switch);
+    let bar = bar.build(kit());
     let surface = if s.settings.is_some() {
         crate::settings::view(s, _cx)
     } else if s.editor_layout {
