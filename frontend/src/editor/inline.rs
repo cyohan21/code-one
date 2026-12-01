@@ -1,12 +1,56 @@
 use super::{
-    Editor, Workspace, request,
+    Buffer, Editor, Workspace, request,
     view::{button, small},
 };
 use crate::providers::{Providers, provider_name};
 use rune::time::Instant;
-use rune::{El, Tx, col, row};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row, text};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::time::Duration;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Surface {
+    #[default]
+    Source,
+    Side,
+    Cell(usize),
+}
+
+impl Surface {
+    fn key(self) -> Cow<'static, str> {
+        match self {
+            Self::Source => "editor-source".into(),
+            Self::Side => "explorer-side-source".into(),
+            Self::Cell(i) => format!("cell/{i}").into(),
+        }
+    }
+
+    fn path(self, e: &Editor) -> Option<&str> {
+        match self {
+            Self::Side => e.explorer.side.as_deref(),
+            _ => e.active.as_deref(),
+        }
+    }
+
+    fn field(self, b: &Buffer) -> Option<&TextEdit> {
+        match self {
+            Self::Cell(i) => {
+                let book = b.book.as_ref()?;
+                (b.preview && book.doc["cells"][i]["cell_type"] == "code")
+                    .then(|| book.cells.get(i))
+                    .flatten()
+            }
+            Self::Source if b.preview => None,
+            _ if rune_kit::syntax::lang_for_path(&b.path).is_some() => Some(&b.edit),
+            _ => None,
+        }
+    }
+}
+
+fn single_caret(field: &TextEdit) -> bool {
+    field.focus == field.anchor && !field.has_extra_carets() && !field.is_composing()
+}
 
 #[derive(Default)]
 pub(super) struct Suggestions {
@@ -24,8 +68,9 @@ pub(super) struct Suggestions {
     due: Option<Instant>,
     cancel: Option<String>,
     active: Option<(u64, String)>,
-    pub(super) ghost: Option<(String, usize, u64, String)>,
-    pub(super) point: Option<[f32; 2]>,
+    surface: Surface,
+    ghost: Option<(String, usize, u64, String)>,
+    point: Option<[f32; 2]>,
 }
 impl Suggestions {
     pub(super) fn stop(&mut self) {
@@ -36,9 +81,15 @@ impl Suggestions {
         self.point = None;
         self.due = None;
     }
-    pub(super) fn edited(&mut self) {
+    pub(super) fn blurred(&mut self, surface: Surface) {
+        if self.surface == surface {
+            self.stop();
+        }
+    }
+    pub(super) fn edited(&mut self, surface: Surface) {
         self.stop();
         if self.enabled && !self.model.is_empty() {
+            self.surface = surface;
             self.due = Some(Instant::now() + Duration::from_millis(650));
         }
     }
@@ -185,30 +236,29 @@ impl Editor {
                 return None;
             }
             self.inline.due = None;
-            let path = self.active.as_deref()?;
+            let surface = self.inline.surface;
+            let path = surface.path(self)?;
             let b = self.files.get(path)?;
-            if !b.edit.focused
-                || b.preview
-                || b.edit.focus != b.edit.anchor
-                || !self.inline.enabled
-                || self.inline.model.is_empty()
-                || rune_kit::syntax::lang_for_path(path).is_none()
-            {
+            let field = surface.field(b)?;
+            if !single_caret(field) || tx.focused() != Some(surface.key().as_ref()) {
                 return None;
             }
-            let caret = b.edit.focus;
-            let start = b.edit.text.ceil_char_boundary(caret.saturating_sub(4096));
-            let end = b
-                .edit
+            let caret = field.focus;
+            let start = field.text.ceil_char_boundary(caret.saturating_sub(4096));
+            let end = field
                 .text
-                .floor_char_boundary((caret + 1024).min(b.edit.text.len()));
+                .floor_char_boundary((caret + 1024).min(field.text.len()));
+            let mut request = json!({"op":"inlineComplete","path":path,"version":b.version,"caret":caret,
+                "before":&field.text[start..caret],"after":&field.text[caret..end]});
+            let path = path.to_owned();
             if self.inline.client.is_empty() {
                 self.inline.client = uuid::Uuid::new_v4().to_string();
             }
             self.inline.seq += 1;
-            self.inline.active = Some((self.inline.seq, path.into()));
-            json!({"op":"inlineComplete","client":self.inline.client,"seq":self.inline.seq,"path":path,"version":b.version,"caret":caret,
-                "before":&b.edit.text[start..caret],"after":&b.edit.text[caret..end]})
+            self.inline.active = Some((self.inline.seq, path));
+            request["client"] = json!(self.inline.client);
+            request["seq"] = json!(self.inline.seq);
+            request
         };
         Some(self.track(op))
     }
@@ -233,11 +283,11 @@ impl Editor {
                 return;
             };
             let caret = request["caret"].as_u64().unwrap_or_default() as usize;
-            if self.active.as_deref() == Some(path)
+            if self.inline.surface.path(self) == Some(path)
                 && b.version == request["version"].as_u64().unwrap_or(u64::MAX)
-                && b.edit.focus == caret
-                && b.edit.anchor == caret
-                && b.edit.focused
+                && let Some(field) = self.inline.surface.field(b)
+                && single_caret(field)
+                && field.focus == caret
                 && let Some(text) = r["value"]
                     .as_str()
                     .filter(|s| !s.is_empty() && !s.starts_with("```"))
@@ -299,19 +349,123 @@ impl Editor {
     }
 }
 
-pub(super) fn accept(s: &mut Workspace, path: &str) -> bool {
-    let Some((p, at, rev, text)) = s.editor.inline.ghost.take() else {
+impl Suggestions {
+    fn current<'a>(&'a self, path: &str, surface: Surface, b: &Buffer) -> Option<(&'a str, usize)> {
+        if self.surface != surface {
+            return None;
+        }
+        let (file, at, version, words) = self.ghost.as_ref()?;
+        let field = surface.field(b)?;
+        (file == path && b.version == *version && single_caret(field) && field.focus == *at)
+            .then_some((words, *at))
+    }
+
+    pub(super) fn preview(&self, mut paper: El, path: &str, surface: Surface, b: &Buffer) -> El {
+        let Some((words, at)) = self.current(path, surface, b) else {
+            return paper;
+        };
+        if let Some([x, y]) = self.point {
+            let font = super::view::code_style();
+            let mut overlay = row().key("editor-inline-suggestion").absolute(x, y).child(
+                text(words)
+                    .font(font)
+                    .color(crate::appearance::palette().text_secondary),
+            );
+            // Shift the visible suffix after the ghost when completing inside a line.
+            let field = surface.field(b).unwrap();
+            let suffix = field.text[at..].split('\n').next().unwrap_or_default();
+            if !suffix.is_empty() {
+                overlay = overlay.fill(super::view::tone("background-bg-base")).child(
+                    text(suffix)
+                        .font(font)
+                        .color(super::view::tone("text-text-base")),
+                );
+            }
+            paper = paper.child(overlay);
+        }
+        paper.on_layout_tx(move |_: &mut Workspace, _, tx| {
+            tx.read_elements(move |s: &mut Workspace, nodes, _| {
+                let key = surface.key();
+                if s.editor.inline.surface == surface
+                    && s.editor.inline.ghost.is_some()
+                    && let Some(n) = nodes
+                        .iter()
+                        .find(|n| n.key.as_deref() == Some(key.as_ref()))
+                    && let Some(c) = n.caret
+                {
+                    s.editor.inline.point = Some([c[0] - n.rect[0] + 2., c[1] - n.rect[1]]);
+                }
+            });
+        })
+    }
+}
+
+pub(super) fn key(s: &mut Workspace, path: &str, surface: Surface, ev: &KeyEvent) -> bool {
+    let inline = &mut s.editor.inline;
+    if surface != inline.surface {
         return false;
-    };
+    }
+    if ev.key == Key::Escape {
+        let pending = inline.due.is_some() || inline.active.is_some() || inline.ghost.is_some();
+        inline.stop();
+        return pending;
+    }
+    if ev.key != Key::Tab || ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.shift {
+        return false;
+    }
     let Some(b) = s.editor.files.get_mut(path) else {
         return false;
     };
-    if p != path || b.version != rev || b.edit.focus != at || b.edit.anchor != at {
+    if inline.point.is_none() || inline.current(path, surface, b).is_none() {
         return false;
     }
-    b.finish_burst();
-    b.edit.insert(&text);
-    b.changed();
-    s.editor.inline.stop();
+    let (_, _, _, words) = inline.ghost.take().unwrap();
+    match surface {
+        Surface::Cell(i) => {
+            let cell = &mut b.book.as_mut().unwrap().cells[i];
+            cell.undo_group(|edit| edit.insert(&words));
+            b.update_cell(i);
+        }
+        _ => {
+            b.finish_burst();
+            b.edit.undo_group(|edit| edit.insert(&words));
+            b.changed();
+        }
+    }
+    inline.stop();
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn late_split_completion_cannot_land_in_the_main_editor() {
+        let path = "sum.py";
+        let mut editor = Editor::default();
+        editor.active = Some(path.into());
+        editor.explorer.side = Some(path.into());
+        editor
+            .files
+            .insert(path.into(), Buffer::open(path, "return", "1"));
+        editor.inline.surface = Surface::Side;
+        editor.inline.active = Some((1, path.into()));
+        let request = json!({"path":path,"seq":1,"caret":0,"version":0});
+        let response = json!({"op":"inlineComplete","value":"def "});
+        editor.inline_response(&response, &request);
+        let b = editor.files.get_mut(path).unwrap();
+        assert!(editor.inline.current(path, Surface::Side, b).is_some());
+        assert!(editor.inline.current(path, Surface::Source, b).is_none());
+        b.edit.set_selection(1, 1);
+        assert!(editor.inline.current(path, Surface::Side, b).is_none());
+
+        editor.inline.active = Some((2, path.into()));
+        editor.inline.blurred(Surface::Side);
+        editor.inline_response(
+            &response,
+            &json!({"path":path,"seq":2,"caret":1,"version":0}),
+        );
+        assert!(editor.inline.ghost.is_none());
+    }
 }

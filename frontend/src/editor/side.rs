@@ -1,4 +1,5 @@
 //! The secondary editor uses the same working copy, save checks and undo history as the main tab.
+use super::inline::Surface;
 use super::{
     Editor, Workspace, request, save,
     view::{button, code_style, small, tone},
@@ -114,6 +115,7 @@ pub(super) fn view(e: &Editor, main: El) -> El {
                 if let Some(b) = s.editor.files.get_mut(&change) {
                     b.note_change();
                     b.changed();
+                    s.editor.inline.edited(Surface::Side);
                 }
             })
             .on_focus_change(move |s: &mut Workspace, focused, _| {
@@ -122,10 +124,11 @@ pub(super) fn view(e: &Editor, main: El) -> El {
                 }
                 if !focused && let Some(b) = s.editor.files.get_mut(&blur) {
                     b.finish_burst();
+                    s.editor.inline.blurred(Surface::Side);
                 }
             })
             .on_key_preview(move |s: &mut Workspace, ev, tx| {
-                super::view::shortcut(s, &keys, ev, tx)
+                super::view::shortcut(s, &keys, Surface::Side, ev, tx)
             });
         side = side
             .child(
@@ -154,7 +157,10 @@ pub(super) fn view(e: &Editor, main: El) -> El {
                     .min_h(0.)
                     .grow(1.)
                     .scroll_xy()
-                    .child(field),
+                    .child(
+                        e.inline
+                            .preview(col().w_full().child(field), path, Surface::Side, buf),
+                    ),
             );
     } else {
         side = side.child(small("Opening file…"));
