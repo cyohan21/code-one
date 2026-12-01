@@ -1,8 +1,5 @@
 use crate::{Workspace, appearance::kit};
-use code_one_protocol::{
-    mentions::MAX_BYTES,
-    pastes::{self, Attachment},
-};
+use code_one_protocol::pastes::{self, Attachment};
 use rune::{El, ScrollSpec, TextStyle, col, icon, row, text};
 use rune_theme_opencode::icons;
 
@@ -36,8 +33,10 @@ pub(super) fn paste(s: &mut Workspace, body: &str) -> bool {
         return false;
     }
     crate::composer::history::accept(s);
-    if body.len() > MAX_BYTES {
-        s.status = "The attachment and prompt exceed the 256 KiB draft limit.".into();
+    if body.len() > pastes::MAX_ATTACHMENT_BYTES {
+        s.status =
+            "Text attachments can be up to 1 MiB each. The full draft can be up to 1.25 MiB."
+                .into();
         return true;
     }
     let selected = s.composer.focus.abs_diff(s.composer.anchor);
@@ -69,16 +68,19 @@ pub(super) fn file(s: &mut Workspace, name: &str, body: String) {
 
 fn attach(s: &mut Workspace, item: Attachment<String>, replaced: usize) -> bool {
     let other_bytes = s.wire().len() - s.pasted.prefix.len() - replaced;
-    if other_bytes + item.body.len() <= MAX_BYTES {
+    if item.body.len() <= pastes::MAX_ATTACHMENT_BYTES
+        && other_bytes + item.body.len() <= pastes::MAX_DRAFT_BYTES
+    {
         s.pasted.items.push(item);
         let prefix = pastes::prefix(&s.pasted.items);
-        if other_bytes + prefix.len() <= MAX_BYTES {
+        if other_bytes + prefix.len() <= pastes::MAX_DRAFT_BYTES {
             s.pasted.prefix = prefix;
             return true;
         }
         s.pasted.items.pop();
     }
-    s.status = "The attachment and prompt exceed the 256 KiB draft limit.".into();
+    s.status =
+        "Text attachments can be up to 1 MiB each. The full draft can be up to 1.25 MiB.".into();
     false
 }
 

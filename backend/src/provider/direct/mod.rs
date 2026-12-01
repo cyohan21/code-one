@@ -256,7 +256,7 @@ pub(super) fn stream_bound(
     mut on_delta: impl FnMut(&str),
 ) -> Result<ResponseUsage, ChatError> {
     if prompt.trim().is_empty()
-        || prompt.len() > 512 * 1024
+        || prompt.len() > code_one_protocol::pastes::MAX_PROVIDER_BYTES
         || model.is_empty()
         || model.len() > 256
         || model.chars().any(char::is_control)

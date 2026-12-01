@@ -1,6 +1,12 @@
 //! Draft-only framing. Each size counts UTF-8 bytes, so pasted text can contain any delimiter.
 use std::{borrow::Cow, fmt::Write};
 
+pub const MAX_ATTACHMENT_BYTES: usize = 1024 * 1024;
+/// Includes a full-size attachment plus room for the prompt, filenames and draft framing.
+pub const MAX_DRAFT_BYTES: usize = MAX_ATTACHMENT_BYTES + 256 * 1024;
+/// Includes conversation history, tool instructions and selected skills.
+pub const MAX_PROVIDER_BYTES: usize = 2 * 1024 * 1024;
+
 pub const INLINE_LIMIT: usize = 2_000;
 const MARK: &str = "Pasted text\n[[code-one:paste-sizes:";
 
@@ -72,6 +78,31 @@ pub fn split(text: &str) -> (&str, Vec<Attachment<&str>>) {
     (tail, items)
 }
 
+pub fn draft_fits(wire: &str) -> bool {
+    if wire.len() <= MAX_ATTACHMENT_BYTES {
+        return true;
+    }
+    wire.len() <= MAX_DRAFT_BYTES
+        && split(crate::images::split(wire).0)
+            .1
+            .iter()
+            .all(|item| item.body.len() <= MAX_ATTACHMENT_BYTES)
+}
+
+/// Indent file excerpts when the formatting fits. Always keep the complete source.
+pub fn push_file_text(out: &mut String, body: &str, indent_budget: &mut usize) {
+    let cost = body.split_inclusive('\n').count() * 4;
+    if cost <= *indent_budget {
+        *indent_budget -= cost;
+        for line in body.split_inclusive('\n') {
+            out.push_str("    ");
+            out.push_str(line);
+        }
+    } else {
+        out.push_str(body);
+    }
+}
+
 /// Convert an outgoing draft to an ordinary message, retaining the existing picture prefix.
 pub fn message(wire: &str) -> Cow<'_, str> {
     let (text, _) = crate::images::split(wire);
@@ -84,16 +115,15 @@ pub fn message(wire: &str) -> Cow<'_, str> {
     if items[0].name.is_none() && !crate::images::split(items[0].body).1.is_empty() {
         result.push(' ');
     }
+    // Reserve each file heading and separator before spending spare bytes on indentation.
+    let mut indent_budget = MAX_DRAFT_BYTES.saturating_sub(wire.len() + 10 * items.len());
     for (index, item) in items.iter().enumerate() {
         if index > 0 {
             result.push_str("\n\n");
         }
         if let Some(name) = item.name {
             writeln!(result, "File: {name}\n").unwrap();
-            for line in item.body.split_inclusive('\n') {
-                result.push_str("    ");
-                result.push_str(line);
-            }
+            push_file_text(&mut result, item.body, &mut indent_budget);
         } else {
             result.push_str(item.body);
         }
@@ -108,6 +138,25 @@ pub fn message(wire: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn full_size_file_and_caption_round_trip_without_expanding_past_the_draft_budget() {
+        let body = "λ\n".repeat(MAX_ATTACHMENT_BYTES / 3) + "x";
+        assert_eq!(body.len(), MAX_ATTACHMENT_BYTES);
+        let mut file = Attachment {
+            name: Some("notes.txt".into()),
+            body,
+        };
+        let wire = format!("{}Summarize", prefix(std::slice::from_ref(&file)));
+        assert!(draft_fits(&wire));
+        assert_eq!(split(&wire).1[0].body, file.body);
+        assert_eq!(
+            message(&wire),
+            format!("File: notes.txt\n\n{}\n\nSummarize", file.body)
+        );
+        file.body.push('x');
+        assert!(!draft_fits(&prefix(&[file])));
+    }
+
     #[test]
     fn files_keep_names_and_complete_contents_through_reload_and_send() {
         let files = [

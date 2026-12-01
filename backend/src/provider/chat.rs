@@ -218,9 +218,9 @@ pub(super) fn stream_bound(
     bind: impl FnOnce(Option<String>) -> Result<(), String>,
     mut on_text: impl FnMut(&str),
 ) -> Result<ResponseUsage, ChatError> {
-    if input.0.trim().is_empty() || input.0.len() > 512 * 1024 {
+    if input.0.trim().is_empty() || input.0.len() > code_one_protocol::pastes::MAX_PROVIDER_BYTES {
         return Err(ChatError::Unavailable(
-            "Send between 1 byte and 512 KiB of conversation text.".into(),
+            "Send between 1 byte and 2 MiB of conversation text.".into(),
         ));
     }
     if cancel.load(Ordering::Acquire) {

@@ -1,5 +1,6 @@
-use super::{MAX_DRAFT, Workspace};
+use super::Workspace;
 use crate::Event;
+use code_one_protocol::pastes::{MAX_ATTACHMENT_BYTES, MAX_DRAFT_BYTES, push_file_text};
 use rune::{FileDialogOptions, Tx};
 
 #[derive(PartialEq)]
@@ -56,14 +57,12 @@ pub(super) fn block(name: &str, text: &str) -> Result<String, String> {
     if text.contains('\0') {
         return Err("Choose a UTF-8 text file to add to the prompt.".into());
     }
-    if text.len() > MAX_DRAFT {
-        return Err("This file exceeds the 256 KiB draft limit.".into());
+    if text.len() > MAX_ATTACHMENT_BYTES {
+        return Err("This file exceeds the 1 MiB text attachment limit.".into());
     }
     let mut block = format!("\n\nFile: {name}\n\n");
-    for line in text.split_inclusive('\n') {
-        block.push_str("    ");
-        block.push_str(line);
-    }
+    let mut budget = MAX_DRAFT_BYTES.saturating_sub(block.len() + text.len() + 2);
+    push_file_text(&mut block, text, &mut budget);
     block.push_str("\n\n");
     Ok(block)
 }
@@ -107,14 +106,14 @@ fn limit(name: &str) -> usize {
     if matches!(ext.as_str(), "png" | "webp" | "jpg" | "jpeg" | "gif") {
         code_one_protocol::images::MAX_IMAGE
     } else {
-        MAX_DRAFT
+        MAX_ATTACHMENT_BYTES
     }
 }
 fn from_bytes(name: &str, bytes: Vec<u8>) -> Result<Picked, String> {
     if bytes.len() > limit(name) {
         return Err("The selected file exceeds the attachment size limit.".into());
     }
-    if limit(name) > MAX_DRAFT {
+    if limit(name) > MAX_ATTACHMENT_BYTES {
         return Ok(Picked::Image(name.into(), bytes));
     }
     let text = std::str::from_utf8(&bytes)
@@ -150,7 +149,7 @@ pub(crate) fn paste_files(s: &mut Workspace, c: &rune::ClipboardContent) -> bool
     for file in c.files().iter().filter(|p| {
         p.file_name()
             .and_then(|n| n.to_str())
-            .is_some_and(|n| limit(n) > MAX_DRAFT)
+            .is_some_and(|n| limit(n) > MAX_ATTACHMENT_BYTES)
     }) {
         use std::io::Read;
         let destination = Destination::current(s);
@@ -177,7 +176,11 @@ pub(crate) fn paste_files(s: &mut Workspace, c: &rune::ClipboardContent) -> bool
         handled = true;
     }
     #[cfg(target_arch = "wasm32")]
-    for file in c.web_files().iter().filter(|f| limit(f.name()) > MAX_DRAFT) {
+    for file in c
+        .web_files()
+        .iter()
+        .filter(|f| limit(f.name()) > MAX_ATTACHMENT_BYTES)
+    {
         let destination = Destination::current(s);
         let Some(finish) = callback(s, destination) else {
             break;

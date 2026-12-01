@@ -11,7 +11,7 @@ use rune::{
 };
 use rune_theme_opencode::icons;
 const FONT: TextStyle = TextStyle::new(13., 440.).lh(20.);
-use code_one_protocol::mentions::MAX_BYTES as MAX_DRAFT;
+use code_one_protocol::pastes::MAX_DRAFT_BYTES as MAX_DRAFT;
 
 pub fn spans(s: &Workspace) -> Vec<Span> {
     let mut spans = Vec::new();

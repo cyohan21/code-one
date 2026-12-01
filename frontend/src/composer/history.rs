@@ -30,6 +30,9 @@ fn project(s: &Workspace) -> Option<String> {
 fn folder(s: &Workspace) -> Option<(String, usize)> {
     s.editor.grant().map(|(id, n)| (id.to_owned(), n))
 }
+pub(crate) fn previewing(s: &Workspace) -> bool {
+    s.prompt_history.preview.is_some()
+}
 pub(crate) fn field(s: &Workspace) -> &TextEdit {
     s.prompt_history.preview.as_ref().unwrap_or(&s.composer)
 }

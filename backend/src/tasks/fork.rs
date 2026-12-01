@@ -69,9 +69,9 @@ pub(super) fn create(
         return Err(invalid("This fork ID belongs to a different session."));
     }
     let (name,draft):(String,String)=tx.query_row("SELECT t.title,m.body FROM task t JOIN message m ON m.task_id=t.id WHERE t.id=?1 AND t.archived=0 AND m.sequence=?2 AND m.role='user' AND trim(m.body)!=''",params![source,point],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(db_error)?.ok_or_else(missing)?;
-    if draft.len() > 256 * 1024 {
+    if draft.len() > code_one_protocol::pastes::MAX_DRAFT_BYTES {
         return Err(invalid(
-            "This message exceeds the 256 KiB editable draft limit.",
+            "This message exceeds the 1.25 MiB editable draft limit.",
         ));
     }
     tx.execute(

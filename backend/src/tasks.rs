@@ -206,10 +206,13 @@ impl Store {
                 .map_err(|e| invalid(&e)),
             Command::PromptHistory { project, .. } => {
                 let mut q = db.prepare("SELECT m.body FROM message m LEFT JOIN task_project p ON p.task=m.task_id
-                    LEFT JOIN fork_request f ON f.id=m.task_id WHERE m.role='user' AND m.sequence>coalesce(f.copied_through,0) AND p.project IS ?1 AND length(CAST(m.body AS BLOB)) BETWEEN 1 AND 262144
+                    LEFT JOIN fork_request f ON f.id=m.task_id WHERE m.role='user' AND m.sequence>coalesce(f.copied_through,0) AND p.project IS ?1 AND length(CAST(m.body AS BLOB)) BETWEEN 1 AND ?2
                     ORDER BY m.sequence DESC LIMIT 200").map_err(db_error)?;
                 let rows = q
-                    .query_map([project], |r| r.get::<_, String>(0))
+                    .query_map(
+                        params![project, code_one_protocol::pastes::MAX_DRAFT_BYTES as i64],
+                        |r| r.get::<_, String>(0),
+                    )
                     .map_err(db_error)?;
                 let mut prompts = Vec::new();
                 let mut bytes = 0;
@@ -219,7 +222,7 @@ impl Store {
                         continue;
                     }
                     bytes += body.len();
-                    if bytes > 1024 * 1024 {
+                    if bytes > code_one_protocol::pastes::MAX_DRAFT_BYTES {
                         break;
                     }
                     prompts.push(body);
@@ -572,7 +575,7 @@ impl Store {
                 }
                 if uuid::Uuid::parse_str(&id).is_err()
                     || prompt.trim().is_empty()
-                    || prompt.len() > 256 * 1024
+                    || prompt.len() > code_one_protocol::pastes::MAX_DRAFT_BYTES
                 {
                     return Err(invalid("Invalid task ID or prompt"));
                 }
@@ -660,7 +663,7 @@ impl Store {
                 text,
                 parked,
             } => {
-                if text.len() > 256 * 1024 {
+                if !code_one_protocol::pastes::draft_fits(&text) {
                     return Err(invalid("Draft is too large"));
                 }
                 if db

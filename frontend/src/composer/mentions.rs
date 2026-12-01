@@ -248,8 +248,8 @@ pub(crate) fn receive(
         };
         let name = format!("{path}{}", lines.map_or_else(String::new, Lines::suffix));
         let block = context::block(&name, bytes)?;
-        if s.composer.text.len() - (s.composer.focus - selected.start) + block.len() > MAX_DRAFT {
-            return Err("The file and prompt exceed the 256 KiB draft limit.".into());
+        if s.wire().len() - (s.composer.focus - selected.start) + block.len() > MAX_DRAFT {
+            return Err("The file and prompt exceed the 1.25 MiB draft limit.".into());
         }
         Ok(block)
     })();

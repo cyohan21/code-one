@@ -45,7 +45,7 @@ pub(super) fn park(
 ) -> Result<Reply, Failure> {
     if uuid::Uuid::parse_str(id).is_err()
         || text.is_empty()
-        || text.len() > 256 * 1024
+        || !code_one_protocol::pastes::draft_fits(text)
         || !matches!(mode, "manual" | "plan" | "build")
     {
         return Err(invalid("Invalid new session draft"));
@@ -100,7 +100,7 @@ pub(super) fn promote(
     previous: &str,
     text: &str,
 ) -> Result<Reply, Failure> {
-    if text.trim().is_empty() || text.len() > 256 * 1024 {
+    if text.trim().is_empty() || !code_one_protocol::pastes::draft_fits(text) {
         return Err(invalid("Invalid first message"));
     }
     let tx = db.transaction().map_err(db_error)?;

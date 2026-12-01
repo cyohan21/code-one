@@ -74,13 +74,13 @@ pub(super) fn perform(
         }
         "chat" => {
             if let Some(text) = s.editor.context_text(path) {
-                if text.len() <= 256 * 1024 {
+                if text.len() <= code_one_protocol::pastes::MAX_ATTACHMENT_BYTES {
                     let text = text.to_owned();
                     s.attach_workspace_text(path, &text);
                     s.show_panel(true);
                     s.remember();
                 } else {
-                    s.editor.status = "This file exceeds the 256 KiB draft limit.".into();
+                    s.editor.status = "This file exceeds the 1 MiB text attachment limit.".into();
                 }
             } else {
                 request(

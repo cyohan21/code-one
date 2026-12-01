@@ -1,6 +1,6 @@
 //! Snapshot editor ranges into the current draft without reading or saving the backing file.
 use super::{Editor, Workspace, buffer::Buffer};
-use code_one_protocol::mentions::MAX_BYTES;
+use code_one_protocol::pastes::{MAX_ATTACHMENT_BYTES, MAX_DRAFT_BYTES};
 use rune::{El, Tx};
 
 fn selected(b: &Buffer) -> bool {
@@ -61,7 +61,7 @@ pub(super) fn button(b: &Buffer, side: bool) -> Option<El> {
 }
 
 fn excerpts(b: &Buffer, draft: &str) -> Result<String, &'static str> {
-    let limit = "The selection and prompt exceed the 256 KiB draft limit.";
+    let limit = "Selections can be up to 1 MiB each. The full draft can be up to 1.25 MiB.";
     let mut output = String::new();
     let mut ranges = b
         .edit
@@ -78,7 +78,7 @@ fn excerpts(b: &Buffer, draft: &str) -> Result<String, &'static str> {
             .text
             .get(start..end)
             .ok_or("Select text in the editor again.")?;
-        if value.len() > MAX_BYTES {
+        if value.len() > MAX_ATTACHMENT_BYTES {
             return Err(limit);
         }
         let (sl, sc) = b.viewport.position(&b.edit.text, start);
@@ -86,7 +86,7 @@ fn excerpts(b: &Buffer, draft: &str) -> Result<String, &'static str> {
         // A selection may contain Markdown itself. Close only after its longest backtick run.
         let n = 1 + value.split(|c| c != '`').map(str::len).max().unwrap_or(0);
         let n = n.max(3);
-        if n * 2 + value.len() > MAX_BYTES {
+        if n * 2 + value.len() > MAX_DRAFT_BYTES {
             return Err(limit);
         }
         let fence = "`".repeat(n);
@@ -97,7 +97,7 @@ fn excerpts(b: &Buffer, draft: &str) -> Result<String, &'static str> {
         if draft.contains(&entry) {
             continue;
         }
-        if draft.len() + output.len() + entry.len() > MAX_BYTES {
+        if draft.len() + output.len() + entry.len() > MAX_DRAFT_BYTES {
             return Err(limit);
         }
         output.push_str(&entry);
@@ -106,10 +106,14 @@ fn excerpts(b: &Buffer, draft: &str) -> Result<String, &'static str> {
 }
 pub(crate) fn attach(s: &mut Workspace, tx: &mut Tx) -> bool {
     let Some(b) = current(s) else { return false };
-    let draft = code_one_protocol::images::wire(
-        &crate::composer::history::field(s).text,
-        crate::composer::history::images(s),
-    );
+    let draft = if crate::composer::history::previewing(s) {
+        code_one_protocol::images::wire(
+            &crate::composer::history::field(s).text,
+            crate::composer::history::images(s),
+        )
+    } else {
+        s.wire()
+    };
     let content = match excerpts(b, &draft) {
         Ok(content) => content,
         Err(e) => {
@@ -149,6 +153,6 @@ mod tests {
             "\n\nSelection: dir/file.rs:1:2–1:3 (end exclusive)\n```\nλ\n```\n\n\nSelection: dir/file.rs:2:3–2:7 (end exclusive)\n````\n```x\n````\n"
         );
         assert!(excerpts(&b, &block).unwrap().is_empty());
-        assert!(excerpts(&b, &"x".repeat(MAX_BYTES)).is_err());
+        assert!(excerpts(&b, &"x".repeat(MAX_DRAFT_BYTES)).is_err());
     }
 }

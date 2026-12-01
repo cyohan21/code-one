@@ -292,7 +292,10 @@ fn prompt_recall_is_scoped_and_byte_bounded() {
     {
         let db = store.0.lock().unwrap();
         for n in 0..6 {
-            let full = format!("{n}{}", "a".repeat(262143));
+            let full = format!(
+                "{n}{}",
+                "a".repeat(code_one_protocol::pastes::MAX_DRAFT_BYTES / 4 - 1)
+            );
             db.execute(
                 "INSERT INTO message(task_id,role,body) VALUES(?1,'user',?2)",
                 params![personal, full],

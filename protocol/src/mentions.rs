@@ -45,7 +45,7 @@ pub enum Result {
         text: Option<String>,
     },
 }
-pub const MAX_BYTES: usize = 256 * 1024;
+pub const MAX_BYTES: usize = crate::pastes::MAX_ATTACHMENT_BYTES;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lines {
@@ -76,7 +76,7 @@ impl Lines {
                 .ok_or("The selected line range extends past the end of the file.")?;
             end += line.len();
             if end - start > MAX_BYTES {
-                return Err("The selected range exceeds the 256 KiB prompt limit.");
+                return Err("The selected range exceeds the 1 MiB attachment limit.");
             }
         }
         Ok(&text[start..end])

@@ -192,7 +192,11 @@ impl EditorApi {
                 Ok(pair)
             }
             "timeline" => Ok(json!(workspace.timeline(root, path)?)),
-            "fileContext" => Ok(json!(workspace.read_bounded(root, path, 256 * 1024)?)),
+            "fileContext" => Ok(json!(workspace.read_bounded(
+                root,
+                path,
+                code_one_protocol::pastes::MAX_ATTACHMENT_BYTES as u64
+            )?)),
             "readDisk" => Ok(json!(workspace.read(root, path)?)),
             "draftPart" | "draftPut" => recovery::put(
                 project
