@@ -2,6 +2,7 @@ mod changes;
 mod deletion;
 mod find;
 mod fork;
+mod markdown_import;
 mod parked;
 mod review;
 #[cfg(test)]
@@ -184,6 +185,12 @@ impl Store {
             )
         })?;
         match command {
+            Command::ImportMarkdown {
+                id,
+                name,
+                markdown,
+                project,
+            } => markdown_import::save(&mut db, &id, &name, &markdown, project.as_deref()),
             Command::ForkPoints {
                 source,
                 query,

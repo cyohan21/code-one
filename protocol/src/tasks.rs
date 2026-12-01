@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+pub const MAX_MARKDOWN_IMPORT: usize = 8 * 1024 * 1024;
 pub const COMMAND: &str = "/api/command";
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -84,6 +85,12 @@ pub enum Command {
     Home,
     Activity {
         id: String,
+    },
+    ImportMarkdown {
+        id: String,
+        name: String,
+        markdown: String,
+        project: Option<String>,
     },
     ExportSession {
         id: String,
