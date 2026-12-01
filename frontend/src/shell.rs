@@ -945,6 +945,52 @@ fn conversation_message(role: &str, source: &str, hit: Option<std::ops::Range<us
     }
 }
 
+fn sent_parts(
+    text: &str,
+    parts: &[code_one_protocol::pastes::SentAttachment],
+    index: usize,
+    hit: Option<std::ops::Range<usize>>,
+) -> El {
+    let mut group = col().w_full().items_end();
+    for (i, part) in parts.iter().enumerate() {
+        let Some(original) = part.original(text) else {
+            return conversation_message("user", text, None);
+        };
+        let (title, kind) = part
+            .name
+            .as_deref()
+            .map_or((original.as_ref(), "Pasted text"), |name| (name, "File"));
+        group = group.child(crate::pasted_text::sent_card(
+            title,
+            &original,
+            kind,
+            &format!("sent-attachment-{index}-{i}"),
+        ));
+        if let Some(m) = &hit
+            && m.start >= part.start
+            && m.end <= part.end
+        {
+            group = group.child(conversation_message(
+                "user",
+                &text[part.start..part.end],
+                Some(m.start - part.start..m.end - part.start),
+            ));
+        }
+    }
+    if let Some(caption) = parts
+        .last()
+        .and_then(|p| text.get(p.end..))
+        .and_then(|tail| tail.strip_prefix("\n\n"))
+        .filter(|s| !s.is_empty())
+    {
+        let offset = text.len() - caption.len();
+        let found = hit
+            .filter(|r| r.start >= offset)
+            .map(|r| r.start - offset..r.end - offset);
+        group = group.child(conversation_message("user", caption, found));
+    }
+    group
+}
 fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     let p = palette();
     let compose = crate::composer::view(s, _cx);
@@ -997,7 +1043,23 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                         let hit = s.transcript_find.range_for_row(index);
                         if message.role == "user" {
                             let (text, ids) = code_one_protocol::images::split(&message.text);
-                            if hit.is_none() && crate::pasted_text::long(text) {
+                            if let Some(parts) =
+                                message.attachments.as_ref().filter(|v| !v.is_empty())
+                            {
+                                let content = rune::memo(
+                                    format!("sent-parts-{index}"),
+                                    (kit().dark, text, parts, &hit),
+                                    || sent_parts(text, parts, index, hit.clone()),
+                                );
+                                return col().w_full().child(content).children(
+                                    (!ids.is_empty())
+                                        .then(|| crate::pictures::gallery(s, &ids, false)),
+                                );
+                            }
+                            if message.attachments.is_none()
+                                && hit.is_none()
+                                && crate::pasted_text::long(text)
+                            {
                                 let preview = rune::memo(
                                     format!("long-message-{index}"),
                                     (kit().dark, text),

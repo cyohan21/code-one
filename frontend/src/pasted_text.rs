@@ -188,7 +188,16 @@ pub(super) fn tray(s: &Workspace) -> El {
 }
 
 pub(super) fn sent(body: &str, index: usize) -> El {
-    let open = card(body, "Message text", &format!("open-long-message-{index}"));
+    sent_card(
+        body,
+        body,
+        "Message text",
+        &format!("open-long-message-{index}"),
+    )
+}
+
+pub(super) fn sent_card(title: &str, body: &str, kind: &str, key: &str) -> El {
+    let open = card(title, kind, key);
     let body = body.to_owned();
     col().w_full().items_end().pt(8.).child(
         open.w(226.)

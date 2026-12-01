@@ -482,9 +482,11 @@ impl Workspace {
                                     if c.draft == *sent {
                                         c.draft.clear();
                                     }
+                                    let (text, parts) = code_one_protocol::pastes::render(sent);
                                     c.messages.push(code_one_protocol::tasks::Message {
+                                        attachments: Some(parts),
                                         role: "user".into(),
-                                        text: code_one_protocol::pastes::message(sent).into_owned(),
+                                        text: text.into_owned(),
                                     });
                                 }
                             }
