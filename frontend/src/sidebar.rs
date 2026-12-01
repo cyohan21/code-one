@@ -6,6 +6,8 @@ use crate::{
 };
 use rune::{Cursor, El, Key, Phase, el};
 
+pub(super) const EXPLORER_CONTENT_WIDTH: f32 = 209.;
+
 #[derive(Clone, Copy)]
 pub(super) enum Side {
     Inbox,
@@ -16,7 +18,11 @@ impl Side {
     fn settings(self) -> (&'static str, &'static str, f32) {
         match self {
             Self::Inbox => ("inbox-width", "Resize session sidebar", 248.),
-            Self::Explorer => ("explorer-width", "Resize file explorer", 209.),
+            Self::Explorer => (
+                "explorer-width",
+                "Resize file explorer",
+                EXPLORER_CONTENT_WIDTH,
+            ),
         }
     }
 

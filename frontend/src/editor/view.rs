@@ -153,12 +153,14 @@ pub(super) fn editor(e: &Editor, preferred_width: f32, footer: Option<El>) -> El
         );
     let max = e.explorer.available_width - 300.;
     let width = crate::sidebar::Side::Explorer.width(preferred_width, max);
-    let mut side = col()
-        .key("editor-tree")
-        .w(width)
+    let content_width = if e.explorer.narrow {
+        e.explorer.available_width
+    } else {
+        width.min(crate::sidebar::EXPLORER_CONTENT_WIDTH)
+    };
+    let mut content = col()
+        .w(content_width)
         .h_full()
-        .border_sides([0., 1., 0., 0.], tone("border-border-base"))
-        .fill(tone("background-bg-deep"))
         .child(head)
         .child(super::explorer::filter(e));
     let mut tree = col().w_full().items_center().px(8.).pt(4.);
@@ -172,16 +174,11 @@ pub(super) fn editor(e: &Editor, preferred_width: f32, footer: Option<El>) -> El
         );
     }
     if e.explorer.filter.text.trim().is_empty() {
-        let tree_width = if e.explorer.narrow {
-            e.explorer.available_width
-        } else {
-            width
-        };
-        tree = folder(e, tree, "", 0, tree_width);
+        tree = folder(e, tree, "", 0, content_width);
     } else {
         tree = tree.children(super::explorer::matches(e));
     }
-    side = side.child(
+    content = content.child(
         col()
             .grow(1.)
             .min_h(0.)
@@ -191,11 +188,11 @@ pub(super) fn editor(e: &Editor, preferred_width: f32, footer: Option<El>) -> El
     );
     if let Some(path) = &e.selected {
         if let Some(form) = super::explorer::form(e) {
-            side = side.child(form);
+            content = content.child(form);
         }
         if let Some(input) = &e.target {
             let src = path.clone();
-            side = side
+            content = content
                 .child(
                     text_input(input, tok::type_::BODY)
                         .key("editor-move-target")
@@ -213,13 +210,27 @@ pub(super) fn editor(e: &Editor, preferred_width: f32, footer: Option<El>) -> El
         }
         if e.confirm_trash {
             let src = path.clone();
-            side =
-                side.child(button("Move to Trash", "editor-confirm-trash").on_press(
+            content =
+                content.child(button("Move to Trash", "editor-confirm-trash").on_press(
                     move |s: &mut Workspace| request(s, json!({"op":"trash","path":src})),
                 ));
         }
     }
-    side = side.children(footer.map(|controls| controls.w_full().center()));
+    if e.explorer.narrow {
+        content = content.child(
+            button("Back to editor", "editor-close-tree")
+                .on_press(|s: &mut Workspace| s.editor.explorer.narrow_tree = false),
+        );
+    }
+    content = content.children(footer.map(|controls| controls.w_full().pl(4.).justify_start()));
+    let side = col()
+        .key("editor-tree")
+        .w(width)
+        .h_full()
+        .items_start()
+        .border_sides([0., 1., 0., 0.], tone("border-border-base"))
+        .fill(tone("background-bg-deep"))
+        .child(content);
     let mut pane = col()
         .grow(1.)
         .shrink()
@@ -278,12 +289,7 @@ pub(super) fn editor(e: &Editor, preferred_width: f32, footer: Option<El>) -> El
         });
     if e.explorer.narrow {
         if e.explorer.narrow_tree {
-            body.child(
-                side.w_full().child(
-                    button("Back to editor", "editor-close-tree")
-                        .on_press(|s: &mut Workspace| s.editor.explorer.narrow_tree = false),
-                ),
-            )
+            body.child(side.w_full())
         } else {
             body.child(pane)
         }
