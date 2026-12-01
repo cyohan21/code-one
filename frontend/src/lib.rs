@@ -963,7 +963,7 @@ pub fn run_desktop() {
         native::prefetch();
     }
     rune_app()
-        .titlebar(rune::Titlebar::new(44.))
+        .titlebar(rune::Titlebar::new(shell::TITLEBAR_HEIGHT))
         .chrome(rune::Chrome {
             full_size_content: true,
             traffic_lights: Some((20., 25.)),

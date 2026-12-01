@@ -33,6 +33,8 @@ pub(super) fn button(label: &str, key: &str) -> El {
         .child(text(label.to_owned()).font(tok::type_::LABEL).color(p.text))
 }
 
+pub(super) const TITLEBAR_HEIGHT: f32 = 44.;
+
 pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     crate::appearance::set_dark(s.appearance.dark.unwrap_or_else(|| _cx.system_dark()));
     _cx.reduced_motion(
@@ -43,9 +45,11 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     let p = palette();
     let insets = _cx.chrome_insets();
     let mac = cfg!(target_os = "macos") && insets.leading > 0.;
+    // The Mac traffic lights begin 25 points down and are 14 points tall.
+    let top_pad = if mac { 20. } else { 4. };
     let mut bar = WindowTitlebar::from_insets(insets)
-        .height(36.)
-        .top_padding(if mac { 8. } else { 0. })
+        .height(TITLEBAR_HEIGHT)
+        .top_padding(top_pad)
         .leading_padding(if mac {
             (74. - insets.leading).max(0.) + 4.
         } else {
@@ -61,12 +65,17 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     } else {
         "Switch to Editor"
     };
-    if s.settings.is_none() {
-        bar = bar.trailing(ghost(switch, "layout").on_press(|s: &mut Workspace| {
+    let layout_switch = s.settings.is_none().then(|| {
+        ghost(switch, "layout").on_press(|s: &mut Workspace| {
             s.editor_layout = !s.editor_layout;
             s.inbox_drawer = false;
             s.remember();
-        }));
+        })
+    });
+    if s.settings.is_none() {
+        if s.narrow_window {
+            bar = bar.gap(2.).trailing_padding(4.);
+        }
         if s.editor_layout {
             bar = bar.trailing(
                 picked(
@@ -104,10 +113,21 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         }
         if s.editor_layout && !s.panel_open() && s.current.as_ref().is_some_and(|c| !c.task.parked)
         {
-            bar = bar.trailing(ghost("Activity", "activity").on_press(crate::activity::open));
+            let activity = if s.narrow_window {
+                tool(&glyph::BULLET_LIST, "Activity", "activity")
+            } else {
+                ghost("Activity", "activity")
+            };
+            bar = bar.trailing(activity.on_press(crate::activity::open));
         }
     }
-    let bar = bar.build(kit());
+    let bar = row()
+        .w_full()
+        .h(TITLEBAR_HEIGHT)
+        .pt(top_pad)
+        .center()
+        .child(bar.build(kit()).pin(Some(0.), Some(0.), Some(0.), None))
+        .children(layout_switch);
     let surface = if s.settings.is_some() {
         crate::settings::view(s, _cx)
     } else if s.editor_layout {
@@ -285,14 +305,14 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     if drawer {
         root = root
             .child(
-                el().pin(Some(0.), Some(36.), Some(0.), Some(0.))
+                el().pin(Some(0.), Some(TITLEBAR_HEIGHT), Some(0.), Some(0.))
                     .fill(kit().c.scrim)
                     .on_press(|s: &mut Workspace| s.inbox_drawer = false),
             )
             .child(
                 col()
                     .w(248.)
-                    .pin(Some(0.), Some(36.), None, Some(0.))
+                    .pin(Some(0.), Some(TITLEBAR_HEIGHT), None, Some(0.))
                     .child(inbox(s)),
             );
     }
