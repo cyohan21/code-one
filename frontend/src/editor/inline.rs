@@ -4,13 +4,14 @@ use super::{
 };
 use crate::providers::{Providers, provider_name};
 use rune::time::Instant;
-use rune::{El, Tx, col};
+use rune::{El, Tx, col, row};
 use serde_json::{Value, json};
 use std::time::Duration;
 
 #[derive(Default)]
 pub(super) struct Suggestions {
     loaded: bool,
+    enabled: bool,
     pub(super) model: String,
     origin: String,
     provider: String,
@@ -37,7 +38,7 @@ impl Suggestions {
     }
     pub(super) fn edited(&mut self) {
         self.stop();
-        if !self.model.is_empty() {
+        if self.enabled && !self.model.is_empty() {
             self.due = Some(Instant::now() + Duration::from_millis(650));
         }
     }
@@ -49,30 +50,54 @@ impl Editor {
     pub fn settings(&self, providers: &Providers) -> El {
         let i = &self.inline;
         let saving = self.pending.values().any(|r| r["op"] == "inlineSet");
+        let toggle = rune_kit::Switch::new(i.enabled)
+            .label("Inline suggestions")
+            .hide_label()
+            .control_size(rune_kit::ControlSize::Regular)
+            .disabled(
+                saving || !i.loaded || self.pending.values().any(|r| r["op"] == "inlineSettings"),
+            )
+            .on_toggle(|s: &mut Workspace| {
+                s.editor.inline.stop();
+                request(
+                    s,
+                    json!({"op":"inlineSet","enabled":!s.editor.inline.enabled}),
+                );
+            })
+            .build(crate::appearance::kit())
+            .key("editor-inline-toggle");
         let mut out = col()
             .key("editor-inline-models")
             .focusable(true)
             .w_full()
             .items_start()
             .gap(8.)
-            .child(crate::settings::page_title("Inline suggestions"));
-        if i.model.is_empty() {
-            out = out.child(small("Off"));
-        } else {
-            out = out
-                .child(
-                    small(&format!("{} · {}", provider_name(&i.provider), i.model))
-                        .w_full()
-                        .wrap(),
-                )
-                .child(
-                    button("Turn off", "editor-inline-off")
-                        .disabled(saving)
-                        .on_press(|s: &mut Workspace| {
-                            s.editor.inline.stop();
-                            request(s, json!({"op":"inlineSet","enabled":false}));
-                        }),
-                );
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(12.)
+                    .child(
+                        crate::settings::page_title("Inline suggestions")
+                            .grow(1.)
+                            .shrink()
+                            .min_w(0.)
+                            .wrap(),
+                    )
+                    .child(toggle),
+            );
+        if !i.enabled {
+            if !i.error.is_empty() {
+                out = out.child(small(&i.error));
+            }
+            return out;
+        }
+        if !i.model.is_empty() {
+            out = out.child(
+                small(&format!("{} · {}", provider_name(&i.provider), i.model))
+                    .w_full()
+                    .wrap(),
+            );
         }
         out = out.child(small(
             "Choose which provider receives the code around your cursor. Press Tab to accept a suggestion.",
@@ -165,6 +190,7 @@ impl Editor {
             if !b.edit.focused
                 || b.preview
                 || b.edit.focus != b.edit.anchor
+                || !self.inline.enabled
                 || self.inline.model.is_empty()
                 || rune_kit::syntax::lang_for_path(path).is_none()
             {
@@ -238,6 +264,9 @@ impl Editor {
                     self.inline.browsing = None;
                 }
                 self.inline.model = super::string(value, "model");
+                self.inline.enabled = value["enabled"]
+                    .as_bool()
+                    .unwrap_or(!self.inline.model.is_empty());
                 self.inline.choices.clear();
                 self.inline.choice_origin.clear();
             }

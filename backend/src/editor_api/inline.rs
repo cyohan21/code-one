@@ -15,6 +15,8 @@ use uuid::Uuid;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Choice {
+    #[serde(default)]
+    enabled: bool,
     #[serde(default = "legacy_provider")]
     provider: String,
     origin: String,
@@ -56,7 +58,14 @@ impl Inline {
     fn choice(&self) -> io::Result<Choice> {
         let path = code_one_protocol::profile()?.join("editor-inline.json");
         match fs::File::open(path) {
-            Ok(file) => Ok(serde_json::from_reader(file)?),
+            Ok(file) => {
+                let mut saved: Value = serde_json::from_reader(file)?;
+                if saved.get("enabled").is_none() && saved.is_object() {
+                    saved["enabled"] =
+                        json!(saved["model"].as_str().is_some_and(|m| !m.is_empty()));
+                }
+                Ok(serde_json::from_value(saved)?)
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Choice::default()),
             Err(e) => Err(e),
         }
@@ -71,8 +80,11 @@ impl Inline {
             }
             "inlineSet" => {
                 let _guard = lock(&self.settings)?;
-                let mut choice = Choice::default();
-                if r["enabled"] == true {
+                let mut choice = self.choice()?;
+                choice.enabled = r["enabled"]
+                    .as_bool()
+                    .ok_or_else(|| bad("Missing inline suggestion state"))?;
+                if choice.enabled && r.get("model").is_some() {
                     choice.origin = field(r, "origin")?.into();
                     choice.model = field(r, "model")?.into();
                     choice.provider = r["provider"].as_str().unwrap_or("ollama").into();
@@ -123,7 +135,10 @@ impl Inline {
             choice = self.choice()?;
         }
         let result = (|| {
-            if choice.model.is_empty() || origin(&choice.provider)? != choice.origin {
+            if !choice.enabled
+                || choice.model.is_empty()
+                || origin(&choice.provider)? != choice.origin
+            {
                 return Err(bad("Inline suggestions are off for this connection"));
             }
             let before = field(r, "before")?;
