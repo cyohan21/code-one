@@ -193,9 +193,12 @@ pub(super) fn gallery(s: &Workspace, ids: &[String], editable: bool) -> El {
         );
         if editable {
             let id = id.clone();
-            item = item.child(
-                crate::shell::button("Remove", &format!("remove-image-{id}"))
-                    .on_press(move |s: &mut Workspace| s.pictures.draft.retain(|v| v != &id)),
+            item = item.hover_group_focus().min_h(30.).child(
+                crate::pasted_text::remove_button(
+                    &format!("Remove image: {name}"),
+                    &format!("remove-image-{id}"),
+                )
+                .on_press(move |s: &mut Workspace| s.pictures.draft.retain(|v| v != &id)),
             );
         }
         tray = tray.child(item);

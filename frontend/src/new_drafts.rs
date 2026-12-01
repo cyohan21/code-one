@@ -100,10 +100,10 @@ pub(super) fn cards(s: &Workspace, mut items: El) -> El {
                 .take_while(|c| *c != '\n')
                 .take(80)
                 .collect::<String>();
-            if preview.is_empty() && !s.pasted.items.is_empty() {
-                "Pasted text"
-            } else if preview.is_empty() {
-                "New session"
+            if preview.is_empty() {
+                s.pasted.items.first().map_or("New session", |item| {
+                    item.name.as_deref().unwrap_or("Pasted text")
+                })
             } else {
                 &preview
             }

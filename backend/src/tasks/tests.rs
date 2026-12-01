@@ -801,7 +801,10 @@ fn promoting_paste_draft_stores_complete_plain_text_once() {
     let body = "Example text\n".repeat(180);
     let wire = format!(
         "{}Discuss",
-        code_one_protocol::pastes::prefix(std::slice::from_ref(&body))
+        code_one_protocol::pastes::prefix(&[code_one_protocol::pastes::Attachment {
+            name: None,
+            body: body.clone()
+        }])
     );
     open(
         &store,

@@ -1,18 +1,27 @@
 use crate::{Workspace, appearance::kit};
-use code_one_protocol::{mentions::MAX_BYTES, pastes};
+use code_one_protocol::{
+    mentions::MAX_BYTES,
+    pastes::{self, Attachment},
+};
 use rune::{El, ScrollSpec, TextStyle, col, icon, row, text};
 use rune_theme_opencode::icons;
 
 #[derive(Default)]
 pub(super) struct Pastes {
-    pub items: Vec<String>,
+    pub items: Vec<Attachment<String>>,
     pub prefix: String,
     preview: Option<String>,
 }
 
 impl Pastes {
-    pub(super) fn restore(&mut self, items: Vec<&str>) {
-        self.items = items.into_iter().map(str::to_owned).collect();
+    pub(super) fn restore(&mut self, items: Vec<Attachment<&str>>) {
+        self.items = items
+            .into_iter()
+            .map(|item| Attachment {
+                name: item.name.map(str::to_owned),
+                body: item.body.to_owned(),
+            })
+            .collect();
         self.prefix = pastes::prefix(&self.items);
         self.preview = None;
     }
@@ -27,23 +36,63 @@ pub(super) fn paste(s: &mut Workspace, body: &str) -> bool {
         return false;
     }
     crate::composer::history::accept(s);
-    let selected = s.composer.focus.abs_diff(s.composer.anchor);
-    let other_bytes = s.wire().len() - s.pasted.prefix.len() - selected;
     if body.len() > MAX_BYTES {
-        s.status = "The paste and prompt exceed the 256 KiB draft limit.".into();
+        s.status = "The attachment and prompt exceed the 256 KiB draft limit.".into();
         return true;
     }
-    s.pasted.items.push(body.to_owned());
-    let prefix = pastes::prefix(&s.pasted.items);
-    if other_bytes + prefix.len() > MAX_BYTES {
-        s.pasted.items.pop();
-        s.status = "The paste and prompt exceed the 256 KiB draft limit.".into();
-    } else {
-        s.pasted.prefix = prefix;
+    let selected = s.composer.focus.abs_diff(s.composer.anchor);
+    if attach(
+        s,
+        Attachment {
+            name: None,
+            body: body.to_owned(),
+        },
+        selected,
+    ) {
         s.composer.insert("");
         s.composer_options = Default::default();
     }
     true
+}
+
+pub(super) fn file(s: &mut Workspace, name: &str, body: String) {
+    crate::composer::history::accept(s);
+    attach(
+        s,
+        Attachment {
+            name: Some(name.to_owned()),
+            body,
+        },
+        0,
+    );
+}
+
+fn attach(s: &mut Workspace, item: Attachment<String>, replaced: usize) -> bool {
+    let other_bytes = s.wire().len() - s.pasted.prefix.len() - replaced;
+    if other_bytes + item.body.len() <= MAX_BYTES {
+        s.pasted.items.push(item);
+        let prefix = pastes::prefix(&s.pasted.items);
+        if other_bytes + prefix.len() <= MAX_BYTES {
+            s.pasted.prefix = prefix;
+            return true;
+        }
+        s.pasted.items.pop();
+    }
+    s.status = "The attachment and prompt exceed the 256 KiB draft limit.".into();
+    false
+}
+
+pub(super) fn remove_button(label: &str, key: &str) -> El {
+    let c = &kit().c;
+    crate::shell::tool(&icons::CLOSE_SMALL, label, key)
+        .size(22., 22.)
+        .radius(11.)
+        .fill(c.layer_02)
+        .border(1., c.border_muted)
+        .pin(None, Some(3.), Some(3.), None)
+        .group_opacity(0., 1.)
+        .focus_ring(1., -1., c.border_focus)
+        .press_on_return()
 }
 
 fn card(body: &str, kind: &str, key: &str) -> El {
@@ -100,27 +149,30 @@ fn card(body: &str, kind: &str, key: &str) -> El {
 pub(super) fn tray(s: &Workspace) -> El {
     let c = &kit().c;
     let mut tray = row().w_full().pt(10.).px(12.).gap(6.).scroll_x();
-    for (i, body) in s.pasted.items.iter().enumerate() {
-        let open = card(body, "Pasted text", &format!("open-paste-{i}"))
+    for (i, item) in s.pasted.items.iter().enumerate() {
+        let (title, kind, label) = match &item.name {
+            Some(name) => (name, "File", format!("Remove file: {name}")),
+            None => (&item.body, "Pasted text", "Remove pasted text".into()),
+        };
+        let open = card(title, kind, &format!("open-paste-{i}"))
+            .pr(27.)
             .grow(1.)
             .shrink()
-            .on_press(move |s: &mut Workspace| s.pasted.preview = s.pasted.items.get(i).cloned());
-        let remove = crate::shell::tool(
-            &icons::CLOSE_SMALL,
-            "Remove pasted text",
-            &format!("remove-paste-{i}"),
-        )
-        .size(22., 22.)
-        .on_press(move |s: &mut Workspace| {
-            if i < s.pasted.items.len() {
-                s.pasted.items.remove(i);
-                s.pasted.prefix = pastes::prefix(&s.pasted.items);
-            }
-        });
+            .on_press(move |s: &mut Workspace| {
+                s.pasted.preview = s.pasted.items.get(i).map(|item| item.body.clone())
+            });
+        let remove = remove_button(&label, &format!("remove-paste-{i}")).on_press(
+            move |s: &mut Workspace| {
+                if i < s.pasted.items.len() {
+                    s.pasted.items.remove(i);
+                    s.pasted.prefix = pastes::prefix(&s.pasted.items);
+                }
+            },
+        );
         tray = tray.child(
             row()
                 .w(226.)
-                .pr(4.)
+                .hover_group_focus()
                 .center_y()
                 .radius(9.)
                 .fill(c.layer_02)
@@ -189,7 +241,8 @@ mod tests {
         let wire = s.wire().into_owned();
         s.restore_wire("");
         s.restore_wire(&wire);
-        assert_eq!(s.pasted.items, [body.as_str()]);
+        assert_eq!(s.pasted.items.len(), 1);
+        assert_eq!(s.pasted.items[0].body, body);
         assert_eq!(s.composer.text, " me");
         assert_eq!(pastes::message(&wire), format!("{body}\n\n me"));
     }

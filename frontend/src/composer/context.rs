@@ -25,7 +25,7 @@ pub(crate) struct PickedText {
 }
 
 enum Picked {
-    Text(String),
+    Text(String, String),
     Image(String, Vec<u8>),
 }
 impl PickedText {
@@ -36,7 +36,7 @@ impl PickedText {
         }
         match self.content {
             Ok(Picked::Image(name, bytes)) => crate::pictures::upload(s, &name, &bytes),
-            Ok(Picked::Text(block)) => s.append_context(Ok(block)),
+            Ok(Picked::Text(name, body)) => crate::pasted_text::file(s, &name, body),
             Err(e) => s.status = e,
         }
     }
@@ -44,17 +44,10 @@ impl PickedText {
 
 impl Workspace {
     pub(crate) fn attach_workspace_text(&mut self, name: &str, text: &str) {
-        self.append_context(block(name, text));
-    }
-    fn append_context(&mut self, block: Result<String, String>) {
-        match block {
-            Ok(block) if block.len() + self.composer.text.len() <= MAX_DRAFT => {
-                let end = self.composer.text.len();
-                self.composer.set_selection(end, end);
-                self.composer.insert(&block);
-            }
-            Ok(_) => self.status = "The file and prompt exceed the 256 KiB draft limit.".into(),
-            Err(error) => self.status = error,
+        if text.contains('\0') {
+            self.status = "Choose a UTF-8 text file to add to the prompt.".into();
+        } else {
+            crate::pasted_text::file(self, name, text.to_owned());
         }
     }
 }
@@ -126,7 +119,10 @@ fn from_bytes(name: &str, bytes: Vec<u8>) -> Result<Picked, String> {
     }
     let text = std::str::from_utf8(&bytes)
         .map_err(|_| "Choose a UTF-8 text, PNG, JPEG, GIF or WebP file.")?;
-    block(name, text).map(Picked::Text)
+    if text.contains('\0') {
+        return Err("Choose a UTF-8 text file to add to the prompt.".into());
+    }
+    Ok(Picked::Text(name.to_owned(), text.to_owned()))
 }
 
 fn callback(
