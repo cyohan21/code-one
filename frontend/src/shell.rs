@@ -34,7 +34,7 @@ pub(super) fn button(label: &str, key: &str) -> El {
 }
 
 pub(super) const TITLEBAR_HEIGHT: f32 = if cfg!(target_arch = "wasm32") {
-    32.
+    24.
 } else {
     44.
 };
@@ -66,9 +66,15 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             8.
         })
         .fill(kit().c.bg_deep);
+    if cfg!(target_arch = "wasm32") {
+        bar = bar.leading(brand::wordmark(brand::Size::Compact));
+        if s.narrow_window {
+            bar = bar.gap(2.);
+        }
+    }
     let drawer = !s.editor_layout && s.narrow_window && s.inbox_drawer;
     if !s.editor_layout && s.narrow_window && !drawer {
-        bar = bar.leading(inbox_toggle(false));
+        bar = bar.leading(inbox_toggle(false).max_h(TITLEBAR_HEIGHT));
     }
     let switch = if s.editor_layout {
         "Switch to Agent"
@@ -95,6 +101,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     ),
                     s.terminal_panel,
                 )
+                .max_h(TITLEBAR_HEIGHT)
                 .on_press(|s: &mut Workspace| s.terminal_panel = !s.terminal_panel),
             );
             bar = bar.trailing(
@@ -110,6 +117,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     ),
                     s.panel_open(),
                 )
+                .max_h(TITLEBAR_HEIGHT)
                 .on_press(|s: &mut Workspace| {
                     s.show_panel(!s.panel_open());
                     s.remember();
@@ -118,7 +126,12 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         }
         if s.editor_layout && !s.panel_open() && s.current.as_ref().is_some_and(|c| !c.task.parked)
         {
-            bar = bar.trailing(ghost("Activity", "activity").on_press(crate::activity::open));
+            let activity = if cfg!(target_arch = "wasm32") && s.narrow_window {
+                tool(&glyph::BULLET_LIST, "Activity", "activity").size(24., 24.)
+            } else {
+                ghost("Activity", "activity")
+            };
+            bar = bar.trailing(activity.on_press(crate::activity::open));
         }
     }
     let bar = bar.build(kit());
@@ -271,7 +284,13 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         .grow(1.)
         .shrink()
         .min_h(0.)
-        .pt(if s.settings.is_some() { 24. } else { 8. })
+        .pt(if s.settings.is_some() {
+            24.
+        } else if cfg!(target_arch = "wasm32") {
+            4.
+        } else {
+            8.
+        })
         .pb(8.)
         .pr(8.)
         .pl(if show_inbox { 0. } else { 8. })
@@ -476,13 +495,16 @@ fn sidebar_rail(s: &Workspace) -> El {
 
 fn inbox(s: &Workspace) -> El {
     let c = &kit().c;
-    let header = row()
-        .key("inbox-header")
-        .w_full()
-        .h(28.)
-        .center()
-        .child(brand::wordmark(brand::Size::Compact))
-        .child(inbox_toggle(true).pin(None, Some(0.), Some(19.), None));
+    let new = inbox_action(&glyph::EDIT, "New session", "new").on_press(new_session);
+    let new = if cfg!(target_arch = "wasm32") {
+        row()
+            .w_full()
+            .center_y()
+            .child(new.grow(1.).shrink().min_w(0.))
+            .child(inbox_toggle(true))
+    } else {
+        new
+    };
     let mut inbox = col()
         .w_full()
         .grow(1.)
@@ -491,7 +513,7 @@ fn inbox(s: &Workspace) -> El {
         .pl(11.)
         .pr(19.)
         .gap(3.)
-        .child(inbox_action(&glyph::EDIT, "New session", "new").on_press(new_session))
+        .child(new)
         .child(
             inbox_action(
                 &glyph::ARROW_DOWN_TO_LINE,
@@ -532,7 +554,15 @@ fn inbox(s: &Workspace) -> El {
         .pt(16.)
         .gap(3.)
         .fill(c.bg_deep)
-        .child(header)
+        .children((!cfg!(target_arch = "wasm32")).then(|| {
+            row()
+                .key("inbox-header")
+                .w_full()
+                .h(28.)
+                .center()
+                .child(brand::wordmark(brand::Size::Compact))
+                .child(inbox_toggle(true).pin(None, Some(0.), Some(19.), None))
+        }))
         .child(
             inbox
                 .child(session_list(s, items, None))
