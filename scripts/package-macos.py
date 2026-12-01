@@ -22,6 +22,19 @@ def run(*args):
     subprocess.run(args, cwd=ROOT, check=True)
 
 
+def build_icon(stage, resources):
+    iconset = stage / "CodeOne.iconset"
+    iconset.mkdir()
+    master = stage / "colon.png"
+    run("/usr/bin/sips", "-s", "format", "png", ROOT / "frontend/assets/code-one.svg", "--out", master)
+    for points in (16, 32, 128, 256, 512):
+        for scale, suffix in ((1, ""), (2, "@2x")):
+            pixels = str(points * scale)
+            run("/usr/bin/sips", "-z", pixels, pixels, master, "--out",
+                iconset / f"icon_{points}x{points}{suffix}.png")
+    run("/usr/bin/iconutil", "-c", "icns", iconset, "-o", resources / "CodeOne.icns")
+
+
 def signing_flags(identity, parser):
     if identity is None:
         return ["--sign", "-", "--timestamp=none"]
@@ -93,11 +106,13 @@ def main():
         host = subprocess.check_output(["rustc", "-vV"], cwd=ROOT, text=True)
         triple = next(row.removeprefix("host: ") for row in host.splitlines() if row.startswith("host: "))
         write_notices(bundle / "Contents/Resources/Third-party notices.txt", triple)
+        build_icon(stage, bundle / "Contents/Resources")
         plist = {
             "CFBundleDevelopmentRegion": "en",
             "CFBundleDisplayName": "Code: One",
             "CFBundleExecutable": FRONTEND,
             "CFBundleIdentifier": IDENTIFIER,
+            "CFBundleIconFile": "CodeOne.icns",
             "CFBundleInfoDictionaryVersion": "6.0",
             "CFBundleName": "Code One",
             "CFBundlePackageType": "APPL",
