@@ -1046,7 +1046,30 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     reply_markdown(&run.text, true, None)
                 });
             } else if !run.error.is_empty() {
-                messages = messages.child(text(&run.error).role("alert").color(p.text_secondary));
+                messages = messages.child(
+                    text(&run.error)
+                        .role("alert")
+                        .w_full()
+                        .wrap()
+                        .color(p.text_secondary),
+                );
+                if run.state == "failed" && task.messages.last().is_some_and(|m| m.role == "user") {
+                    let task_id = task.task.id.clone();
+                    messages = messages.child(
+                        button("Retry reply", "retry-reply")
+                            .self_start()
+                            .disabled(s.busy || !s.connected)
+                            .on_press(move |s: &mut Workspace| {
+                                if !s.busy && !s.running() {
+                                    s.start_run(
+                                        task_id.clone(),
+                                        None,
+                                        uuid::Uuid::new_v4().to_string(),
+                                    );
+                                }
+                            }),
+                    );
+                }
             }
         }
         let project = s

@@ -146,15 +146,12 @@ impl SampleThread {
             .zip(workspace)
             .map(|(u, w)| super::scope(&["codex", u, w]));
         bind(scope).map_err(Error::Failed)?;
-        if !pictures.is_empty() {
-            let content: Vec<_> = pictures
-                .iter()
-                .map(|p| json!({"type":"input_image","image_url":p.url()}))
-                .collect();
+        let (instruction, content) = sample_input(prompt, pictures);
+        if !content.is_empty() {
             self.rpc.call("thread/inject_items",json!({"threadId":self.id,"items":[{"type":"message","role":"user","content":content}]}),cancel)?;
         }
         let id = self.rpc.start("thread/sample",json!({
-            "threadId":self.id,"expectedTurnId":turn,"prompt":prompt,"disableMcp":true,"interruptOnCancel":true
+            "threadId":self.id,"expectedTurnId":turn,"prompt":instruction,"disableMcp":true,"interruptOnCancel":true
         }))?;
         let deadline = Instant::now() + Duration::from_secs(180);
         loop {
@@ -171,7 +168,7 @@ impl SampleThread {
                 continue;
             }
             if reply.get("error").is_some() {
-                return Err("Codex could not complete the tool-free sample. Check the selected model, connection and plan limits.".into());
+                return Err(sample_error(&reply["error"]));
             }
             let mut usage = super::receipt::sample(&reply["result"]);
             usage.model = self.model.clone();
@@ -188,6 +185,44 @@ impl SampleThread {
                 .map(|s| (s.to_owned(), usage))
                 .ok_or("Codex returned no text for this tool-free request.".into());
         }
+    }
+}
+// thread/sample limits its prompt field to 4,000 UTF-8 bytes. Put larger
+// conversations in the private thread as user content before asking for a reply.
+fn sample_input<'a>(
+    prompt: &'a str,
+    pictures: &[code_one_protocol::images::Picture],
+) -> (&'a str, Vec<serde_json::Value>) {
+    let mut content = Vec::new();
+    let instruction = if prompt.len() > 4000 {
+        content.push(json!({"type":"input_text","text":prompt}));
+        "Respond to the preceding user message."
+    } else {
+        prompt
+    };
+    content.extend(
+        pictures
+            .iter()
+            .map(|p| json!({"type":"input_image","image_url":p.url()})),
+    );
+    (instruction, content)
+}
+
+// Provider errors may include account information and request bodies. Show only
+// recognized causes and a numeric diagnostic for other errors.
+fn sample_error(error: &serde_json::Value) -> Error {
+    let message = error["message"].as_str().unwrap_or("").to_ascii_lowercase();
+    if message.contains("at capacity") {
+        "Codex is at capacity. Retry in a moment or choose another model.".into()
+    } else if message.contains("429") || message.contains("rate_limit") {
+        "Codex reached a usage or rate limit. Check Settings → Usage before retrying.".into()
+    } else if message.contains("context_length_exceeded") || message.contains("context window") {
+        "This conversation exceeds the model’s context window. Choose a model with a larger window or shorten the input.".into()
+    } else {
+        Error::Failed(format!(
+            "Codex could not generate a reply (RPC {}). Retry or choose another model.",
+            error["code"].as_i64().unwrap_or_default()
+        ))
     }
 }
 impl Drop for SampleThread {
@@ -233,4 +268,18 @@ pub(super) fn stream_bound(
     }
     on_text(&reply);
     Ok(usage)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn sample_prompt_limit_counts_bytes_and_preserves_the_entire_user_message() {
+        let mut prompt = "é".repeat(2000);
+        assert_eq!(sample_input(&prompt, &[]), (prompt.as_str(), vec![]));
+        prompt.push('!');
+        let (instruction, content) = sample_input(&prompt, &[]);
+        assert!(instruction.len() <= 4000);
+        assert_eq!(content, [json!({"type":"input_text","text":prompt})]);
+    }
 }

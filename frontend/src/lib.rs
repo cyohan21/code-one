@@ -134,7 +134,7 @@ impl Workspace {
                 && self.current.as_ref().is_some_and(|c| c.task.id == r.task)
         })
     }
-    fn start_run(&mut self, task: String, message: Option<String>) {
+    fn start_run(&mut self, task: String, message: Option<String>, id: String) {
         let Some((provider, model)) = self.providers.selection() else {
             self.status = "Choose a connected model to send this task.".into();
             return;
@@ -142,18 +142,14 @@ impl Workspace {
         let observed = self
             .current
             .as_ref()
-            .filter(|c| c.task.id == task && message.is_some())
+            .filter(|c| c.task.id == task && (message.is_some() || id != task))
             .map(|c| code_one_protocol::tasks::DraftVersion {
                 draft: c.draft.clone(),
                 last_user: c.last_user,
             });
         let request = code_one_protocol::tasks::RunRequest {
             observed,
-            id: if message.is_none() {
-                task.clone()
-            } else {
-                uuid::Uuid::new_v4().to_string()
-            },
+            id,
             task,
             message,
             provider: Some(provider.into()),
@@ -240,7 +236,11 @@ impl Workspace {
                 });
                 return;
             }
-            self.start_run(task.task.id.clone(), Some(self.wire().into_owned()));
+            self.start_run(
+                task.task.id.clone(),
+                Some(self.wire().into_owned()),
+                uuid::Uuid::new_v4().to_string(),
+            );
             return;
         }
         self.defer_new_send();
@@ -647,7 +647,7 @@ impl Workspace {
                             self.remember();
                         }
                         if created {
-                            self.start_run(task, None);
+                            self.start_run(task.clone(), None, task);
                         } else if let Some(id) = latest
                             && self.run.as_ref().is_none_or(|r| r.id != id)
                         {

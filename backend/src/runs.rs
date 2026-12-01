@@ -268,16 +268,15 @@ impl Jobs {
             }
             return Ok(existing);
         }
-        if let (Some(observed), Some(text)) = (observed, message) {
-            let matches: bool = tx
-                .query_row(
-                    "SELECT (draft=?2 OR draft=?3) AND
-                (SELECT max(sequence) FROM message WHERE task_id=?1 AND role='user') IS ?4
-                FROM task WHERE id=?1",
-                    params![task, observed.draft, text, observed.last_user],
-                    |r| r.get(0),
-                )
-                .map_err(|e| e.to_string())?;
+        if let Some(observed) = observed {
+            // A retry refers to the latest failed reply and never consumes the draft.
+            let matches: bool = tx.query_row(
+                "SELECT (SELECT max(sequence) FROM message WHERE task_id=?1 AND role='user') IS ?4
+                 AND CASE WHEN ?3 IS NULL THEN coalesce((SELECT state='failed' FROM agent_run
+                    WHERE task_id=?1 ORDER BY rowid DESC LIMIT 1),0)
+                 ELSE draft IN (?2,?3) END FROM task WHERE id=?1",
+                params![task, observed.draft, message, observed.last_user], |r| r.get(0),
+            ).map_err(|e| e.to_string())?;
             if !matches {
                 return Err(code_one_protocol::tasks::STALE_SEND.into());
             }
