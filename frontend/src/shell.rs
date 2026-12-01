@@ -33,8 +33,9 @@ pub(super) fn button(label: &str, key: &str) -> El {
         .child(text(label.to_owned()).font(tok::type_::LABEL).color(p.text))
 }
 
+const INBOX_WIDTH: f32 = 248.;
 pub(super) const TITLEBAR_HEIGHT: f32 = if cfg!(target_arch = "wasm32") {
-    24.
+    30.
 } else {
     44.
 };
@@ -60,21 +61,33 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     let mut bar = WindowTitlebar::from_insets(insets)
         .height(TITLEBAR_HEIGHT)
         .top_padding(top_pad)
-        .leading_padding(if mac {
+        .leading_padding(if cfg!(target_arch = "wasm32") {
+            0.
+        } else if mac {
             (74. - insets.leading).max(0.) + 4.
         } else {
             8.
         })
         .fill(kit().c.bg_deep);
+    let drawer = !s.editor_layout && s.narrow_window && s.inbox_drawer;
+    let show_inbox_toggle = !s.editor_layout && s.narrow_window && !drawer;
     if cfg!(target_arch = "wasm32") {
-        bar = bar.leading(brand::wordmark(brand::Size::Compact));
+        let brand_slot = row()
+            .w(INBOX_WIDTH)
+            .shrink()
+            .min_w(0.)
+            .h_full()
+            .center()
+            .child(brand::wordmark(brand::Size::Compact))
+            .children(
+                show_inbox_toggle.then(|| inbox_toggle(false).pin(None, Some(1.), Some(2.), None)),
+            );
+        bar = bar.leading(brand_slot);
         if s.narrow_window {
             bar = bar.gap(2.);
         }
-    }
-    let drawer = !s.editor_layout && s.narrow_window && s.inbox_drawer;
-    if !s.editor_layout && s.narrow_window && !drawer {
-        bar = bar.leading(inbox_toggle(false).max_h(TITLEBAR_HEIGHT));
+    } else if show_inbox_toggle {
+        bar = bar.leading(inbox_toggle(false));
     }
     let switch = if s.editor_layout {
         "Switch to Agent"
@@ -88,6 +101,11 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             s.remember();
         }));
         if s.editor_layout {
+            let icon_width = if cfg!(target_arch = "wasm32") && s.narrow_window {
+                24.
+            } else {
+                36.
+            };
             bar = bar.trailing(
                 picked(
                     tool(
@@ -101,6 +119,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     ),
                     s.terminal_panel,
                 )
+                .max_w(icon_width)
                 .max_h(TITLEBAR_HEIGHT)
                 .on_press(|s: &mut Workspace| s.terminal_panel = !s.terminal_panel),
             );
@@ -117,6 +136,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     ),
                     s.panel_open(),
                 )
+                .max_w(icon_width)
                 .max_h(TITLEBAR_HEIGHT)
                 .on_press(|s: &mut Workspace| {
                     s.show_panel(!s.panel_open());
@@ -324,7 +344,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             )
             .child(
                 col()
-                    .w(248.)
+                    .w(INBOX_WIDTH)
                     .pin(Some(0.), Some(TITLEBAR_HEIGHT), None, Some(0.))
                     .child(inbox(s)),
             );
@@ -549,7 +569,7 @@ fn inbox(s: &Workspace) -> El {
         .grow(1.);
     let items = crate::new_drafts::cards(s, items.child(s.projects.sidebar(s)));
     col()
-        .w(248.)
+        .w(INBOX_WIDTH)
         .h_full()
         .pt(16.)
         .gap(3.)
