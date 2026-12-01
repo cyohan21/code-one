@@ -2,6 +2,14 @@
 
 Code: One is a native Rust workspace and editor. Its empty workspace opens with the animated Code: One wordmark and a short Openly credit. macOS builds use the bundled Code: One app icon.
 
+## Screenshots
+
+| Agent workspace | Code editor |
+| --- | --- |
+| [![Empty agent workspace with a new session prompt](docs/screenshots/blank-agent.png)](docs/screenshots/blank-agent.png) | [![Dark editor with a Python file open and the project tree on the left](docs/screenshots/editor.png)](docs/screenshots/editor.png) |
+| **Light mode** | **Session activity** |
+| [![The same Python file in the light editor theme](docs/screenshots/light-mode.png)](docs/screenshots/light-mode.png) | [![Activity page showing context usage, response tokens, and session totals](docs/screenshots/activity.png)](docs/screenshots/activity.png) |
+
 ## Run from a terminal
 
 Install the pinned Rust toolchain from `rust-toolchain.toml`, then run:
