@@ -6,7 +6,7 @@ use super::{
 use rune::{El, Tx, col, row};
 #[derive(Default)]
 pub(super) struct Exit {
-    requested: Option<bool>, // true for app quit; false for current window
+    pub(super) requested: Option<bool>, // true for app quit; false for current window
     saving: bool,
     discarding: bool,
     #[cfg(target_arch = "wasm32")]

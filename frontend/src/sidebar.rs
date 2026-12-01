@@ -33,7 +33,15 @@ impl Side {
         } else {
             self.settings().2
         };
-        width.clamp(176., available.max(176.))
+        self.clamp(width, available)
+    }
+
+    fn clamp(self, width: f32, available: f32) -> f32 {
+        let min = match self {
+            Self::Inbox => 176.,
+            Self::Explorer => 96.,
+        };
+        width.clamp(min, available.max(min))
     }
 
     fn update(self, s: &mut Workspace, width: f32) {
@@ -85,7 +93,7 @@ impl Side {
                     self.update(s, s.resize_start);
                     return;
                 }
-                let resized = (s.resize_start + drag.dx).clamp(176., max.max(176.));
+                let resized = self.clamp(s.resize_start + drag.dx, max);
                 match drag.phase {
                     Phase::Down => s.resize_start = width,
                     Phase::Move => self.update(s, resized),

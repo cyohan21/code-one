@@ -303,7 +303,7 @@ impl Explorer {
 }
 pub fn filter(e: &Editor) -> El {
     use rune::{row, text_input, tok};
-    row().w_full().h(32.).center_y().px(12.).child(
+    row().w_full().h(32.).center_y().px(8.).child(
         text_input(&e.explorer.filter, tok::type_::LABEL)
             .key("explorer-filter")
             .label("Filter files")
@@ -354,7 +354,7 @@ pub fn matches(e: &Editor) -> Vec<El> {
                 .radius(6.)
                 .hover(super::view::tone("overlay-simple-overlay-hover"))
                 .child(super::view::file_icon(path))
-                .child(super::view::small(path).truncate_fade())
+                .child(super::view::small(path).min_w(0.).shrink().truncate_fade())
                 .on_secondary_press(move |s: &mut Workspace, pt, _| show(s, &menu, false, pt))
                 .on_press(move |s: &mut Workspace| open_file(s, &id)),
         );

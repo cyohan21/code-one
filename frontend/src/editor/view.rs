@@ -69,7 +69,7 @@ pub(super) fn choose(s: &mut Workspace, tx: &mut Tx) {
     }
 }
 
-pub(super) fn editor(e: &Editor, preferred_width: f32) -> El {
+pub(super) fn editor(e: &Editor, preferred_width: f32, footer: Option<El>) -> El {
     if let Some(dialog) = e.exit_dialog() {
         return dialog;
     }
@@ -116,7 +116,7 @@ pub(super) fn editor(e: &Editor, preferred_width: f32) -> El {
         .on_secondary_press(|s: &mut Workspace, at, _| super::explorer::show(s, "", true, at))
         .w_full()
         .h(48.)
-        .pl(12.)
+        .pl(8.)
         .pr(8.)
         .center_y()
         .child(
@@ -150,12 +150,17 @@ pub(super) fn editor(e: &Editor, preferred_width: f32) -> El {
         .fill(tone("background-bg-deep"))
         .child(head)
         .child(super::explorer::filter(e));
-    let mut tree = col().w_full().px(8.).pt(4.);
+    let mut tree = col().w_full().pl(4.).pr(7.).pt(4.);
     if e.folders.get("").is_some_and(Vec::is_empty) {
         tree = tree.child(small("No files to show in this folder.").px(4.).pt(8.));
     }
     if e.explorer.filter.text.trim().is_empty() {
-        tree = folder(e, tree, "", 0);
+        let tree_width = if e.explorer.narrow {
+            e.explorer.available_width
+        } else {
+            width
+        };
+        tree = folder(e, tree, "", 0, tree_width);
     } else {
         tree = tree.children(super::explorer::matches(e));
     }
@@ -197,6 +202,7 @@ pub(super) fn editor(e: &Editor, preferred_width: f32) -> El {
                 ));
         }
     }
+    side = side.children(footer);
     let mut pane = col()
         .grow(1.)
         .shrink()
@@ -292,7 +298,7 @@ pub(super) fn file_icon(path: &str) -> El {
     icon(glyph, 16.).color(kind.color(crate::appearance::kit().dark))
 }
 
-fn folder(e: &Editor, mut out: El, dir: &str, depth: usize) -> El {
+fn folder(e: &Editor, mut out: El, dir: &str, depth: usize, width: f32) -> El {
     if let Some(entries) = e.folders.get(dir) {
         for item in entries {
             let Some(path) = item["path"].as_str() else {
@@ -334,15 +340,17 @@ fn folder(e: &Editor, mut out: El, dir: &str, depth: usize) -> El {
                 .h(28.)
                 .w_full()
                 .center_y()
-                .pl(8. + depth as f32 * 21.5)
-                .pr(8.)
-                .gap(6.)
+                .pl(2. + (depth as f32 * 12.).min((width - 80.).max(0.)))
+                .pr(2.)
+                .gap(3.)
                 .radius(6.)
                 .hover(tone("overlay-simple-overlay-hover"))
                 .child(disclosure.a11y_hidden())
                 .child(badge.a11y_hidden())
                 .child(
                     text(leaf)
+                        .min_w(0.)
+                        .shrink()
                         .font(TextStyle::new(12., 500.).lh(16.))
                         .color(tone(if selected {
                             "text-text-base"
@@ -390,7 +398,7 @@ fn folder(e: &Editor, mut out: El, dir: &str, depth: usize) -> El {
                     }),
             );
             if is_dir && open {
-                out = folder(e, out, path, depth + 1);
+                out = folder(e, out, path, depth + 1, width);
             }
         }
     }

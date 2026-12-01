@@ -95,8 +95,14 @@ impl Editor {
         (!self.workspace.is_empty()).then_some((self.workspace.as_str(), self.root))
     }
 
-    pub fn view(&self, width: f32) -> El {
-        view::editor(self, width)
+    pub fn shows_tree(&self) -> bool {
+        !self.workspace.is_empty()
+            && self.exit.requested.is_none()
+            && (!self.explorer.narrow || self.explorer.narrow_tree)
+    }
+
+    pub fn view(&self, width: f32, footer: Option<El>) -> El {
+        view::editor(self, width, footer)
     }
 
     pub fn receive(&mut self, response: Value) {

@@ -161,6 +161,11 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         }
     }
     let bar = bar.build(kit());
+    let explorer_footer = s.editor_layout
+        && s.settings.is_none()
+        && s.editor.shows_tree()
+        && !(s.narrow_window && s.panel_open())
+        && (s.panel_open() || s.activity.is_none());
     let surface = if s.settings.is_some() {
         crate::settings::view(s, _cx)
     } else if s.editor_layout {
@@ -170,7 +175,10 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 .shrink()
                 .min_h(0.)
                 .w_full()
-                .child(s.editor.view(s.explorer_width)),
+                .child(s.editor.view(
+                    s.explorer_width,
+                    explorer_footer.then(|| settings_controls(s, false)),
+                )),
         );
         if s.terminal_panel {
             primary = primary.child(col().h(224.).w_full().child(s.terminal.view(_cx)));
@@ -303,7 +311,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             &kit().elevation.raised,
         )
     };
-    let show_rail = !show_inbox && (s.editor_layout || !s.narrow_window);
+    let show_rail = !explorer_footer && !show_inbox && (s.editor_layout || !s.narrow_window);
     let main = row()
         .w_full()
         .grow(1.)
@@ -312,7 +320,11 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         .pt(if cfg!(target_arch = "wasm32") { 4. } else { 8. })
         .pb(8.)
         .pr(8.)
-        .pl(if show_inbox { 0. } else { 8. })
+        .pl(if show_inbox || explorer_footer {
+            0.
+        } else {
+            8.
+        })
         .children(show_inbox.then(|| inbox(s, inbox_width, inbox_max)))
         .children(show_rail.then(|| sidebar_rail(s)))
         .child(panel);
