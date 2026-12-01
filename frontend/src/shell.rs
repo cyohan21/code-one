@@ -77,6 +77,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             .shrink()
             .min_w(0.)
             .h_full()
+            .pt(8.)
             .center()
             .child(brand::wordmark(brand::Size::Compact))
             .children(
