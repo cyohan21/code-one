@@ -862,7 +862,7 @@ fn reply_markdown(source: &str, streaming: bool, hit: Option<std::ops::Range<usi
             if (url.starts_with("https://") || url.starts_with("http://"))
                 && let Err(error) = tx.open_url(url)
             {
-                s.status = error.to_string();
+                s.status = error.to_string().into();
             }
         })
         .build(k)
@@ -1179,7 +1179,8 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     }
     if !s.status.is_empty() {
         body = body.child(
-            text(s.status.clone())
+            text(s.status.to_string())
+                .opacity(s.status.opacity())
                 .font(tok::type_::LABEL)
                 .color(p.text_secondary),
         );

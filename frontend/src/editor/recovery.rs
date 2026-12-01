@@ -194,7 +194,7 @@ impl Editor {
         if let Some(err) = r["error"].as_str() {
             b.draft.parts.clear();
             b.draft.retry = Some(Instant::now() + Duration::from_secs(5));
-            self.status = format!("Could not update recovery copy: {err}");
+            self.status = format!("Could not update recovery copy: {err}").into();
             return;
         }
         match r["op"].as_str() {

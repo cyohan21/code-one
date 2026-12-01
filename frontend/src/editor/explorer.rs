@@ -471,7 +471,7 @@ impl Workspace {
             return;
         }
         if let Some(error) = value["error"].as_str() {
-            self.editor.status = error.to_owned();
+            self.editor.status = error.to_owned().into();
         } else if let (Some(name), Some(text)) =
             (req["path"].as_str(), value["value"]["text"].as_str())
         {

@@ -97,7 +97,7 @@ pub(super) fn receive(s: &mut Workspace, cmd: &Command, result: Result<Reply, St
         }
         (_, Err(e)) => {
             s.deletion.asked = None;
-            s.status = e;
+            s.status = e.into();
         }
         _ => {}
     }

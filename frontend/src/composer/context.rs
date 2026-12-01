@@ -38,7 +38,7 @@ impl PickedText {
         match self.content {
             Ok(Picked::Image(name, bytes)) => crate::pictures::upload(s, &name, &bytes),
             Ok(Picked::Text(name, body)) => crate::pasted_text::file(s, &name, body),
-            Err(e) => s.status = e,
+            Err(e) => s.status = e.into(),
         }
     }
 }
@@ -79,7 +79,7 @@ pub(super) fn pick(s: &mut Workspace, tx: &mut Tx) {
                 Ok(Some(file)) => file,
                 Ok(None) => return,
                 Err(error) => {
-                    s.status = error.to_string();
+                    s.status = error.to_string().into();
                     return;
                 }
             };

@@ -216,7 +216,11 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         if s.status.is_empty() {
             body
         } else {
-            body.child(text(s.status.clone()).color(p.text_secondary))
+            body.child(
+                text(s.status.to_string())
+                    .opacity(s.status.opacity())
+                    .color(p.text_secondary),
+            )
         }
     } else {
         body

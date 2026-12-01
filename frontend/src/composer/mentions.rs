@@ -197,7 +197,7 @@ pub(crate) fn receive(
                 s.file_mentions.limited = limited || files.len() > 10;
                 s.file_mentions.files = files;
             }
-            Err(error) => s.status = error,
+            Err(error) => s.status = error.into(),
             _ => {}
         }
         if let Some((session, start, word)) = s.file_mentions.deferred.take()
@@ -259,6 +259,6 @@ pub(crate) fn receive(
             s.composer.insert(&block);
             s.composer_options = Suggestions::default();
         }
-        Err(error) => s.status = error,
+        Err(error) => s.status = error.into(),
     }
 }

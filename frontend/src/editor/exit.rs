@@ -55,7 +55,7 @@ impl Editor {
                     self.dirty(),
                     if self.dirty() == 1 { "file" } else { "files" }
                 )))
-                .child(small(&self.status))
+                .child(small(&self.status).opacity(self.status.opacity()))
                 .child(
                     row()
                         .gap(6.)

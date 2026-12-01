@@ -153,7 +153,7 @@ impl Editor {
         if let Some(rx) = &self.copy_result
             && let Ok(result) = rx.try_recv()
         {
-            self.status = result.unwrap_or_else(|e| e);
+            self.status = result.unwrap_or_else(|e| e).into();
             self.copy_result = None;
         }
         if let Some(due) = self.explorer.due {

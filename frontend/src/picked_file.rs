@@ -24,7 +24,10 @@ fn read(file: &FileHandle, limit: usize) -> Result<Vec<u8>, String> {
         .and_then(|r| r.take(limit as u64 + 1).read_to_end(&mut bytes))
         .map_err(|e| format!("Could not read {}: {e}", file.name()))?;
     if bytes.len() > limit {
-        return Err("The selected file exceeds the size limit.".into());
+        return Err(format!(
+            "The selected file exceeds the {} MiB limit.",
+            limit / (1024 * 1024)
+        ));
     }
     Ok(bytes)
 }
@@ -50,7 +53,10 @@ async fn read(file: &FileHandle, limit: usize) -> Result<Vec<u8>, String> {
         }
     };
     if blob.size() > limit as f64 {
-        return Err("The selected file exceeds the size limit.".into());
+        return Err(format!(
+            "The selected file exceeds the {} MiB limit.",
+            limit / (1024 * 1024)
+        ));
     }
     let bytes = JsFuture::from(blob.array_buffer())
         .await

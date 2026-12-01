@@ -21,7 +21,7 @@ pub(super) fn choose(s: &mut Workspace, path: &str, tx: &mut Tx) {
             Ok(Some(h)) => h,
             Ok(None) => return,
             Err(e) => {
-                s.editor.status = e.to_string();
+                s.editor.status = e.to_string().into();
                 return;
             }
         };
@@ -120,7 +120,8 @@ pub(super) fn choose(s: &mut Workspace, path: &str, _: &mut Tx) {
         s.editor.status = match crate::session_export::download(&name, buf.edit.text.as_bytes()) {
             Ok(()) => format!("Downloaded copy of {name}"),
             Err(e) => e,
-        };
+        }
+        .into();
         return;
     };
     let opts = Object::new();

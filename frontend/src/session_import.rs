@@ -26,7 +26,7 @@ pub(super) fn pick(s: &mut Workspace, tx: &mut Tx) {
                 }
                 Err(e) => {
                     s.importing = false;
-                    s.status = e.to_string();
+                    s.status = e.to_string().into();
                     return;
                 }
             };

@@ -9,6 +9,7 @@ mod management;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 mod new_drafts;
+mod notice;
 mod pasted_text;
 mod permissions;
 mod picked_file;
@@ -46,7 +47,7 @@ enum Event {
 }
 #[derive(Default)]
 pub struct Workspace {
-    status: String,
+    status: notice::Notice,
     sender: Option<Sender<Event>>,
     inbox: Option<Receiver<Event>>,
     wake: Option<Waker>,
@@ -291,7 +292,7 @@ impl Workspace {
         self.request(view);
         #[cfg(target_arch = "wasm32")]
         if let Err(error) = web::remember_view(&view) {
-            self.status = error;
+            self.status = error.into();
         }
     }
     fn handle(&mut self, msg: Event) {
@@ -305,17 +306,17 @@ impl Workspace {
                 Ok(command) => self.send_command(command, false),
                 Err(error) => {
                     self.importing = false;
-                    self.status = error;
+                    self.status = error.into();
                 }
             },
             Event::ExportResult(outcome) => {
                 self.exporting = false;
                 if let Err(error) = outcome {
-                    self.status = error;
+                    self.status = error.into();
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Event::PreviewError(msg) => self.status = msg,
+            Event::PreviewError(msg) => self.status = msg.into(),
             Event::Connected(Ok(initial)) => {
                 self.connected = true;
                 self.status.clear();
@@ -328,7 +329,7 @@ impl Workspace {
                 let request = self.providers.refresh();
                 self.providers_request(request);
             }
-            Event::Connected(Err(e)) => self.status = e,
+            Event::Connected(Err(e)) => self.status = e.into(),
             Event::Reply(cmd, reply, serial) => {
                 if let Command::WatchRun { id, revision } = cmd.as_ref()
                     && self
@@ -352,7 +353,7 @@ impl Workspace {
                             self.navigate(Some(id.clone()));
                             self.request(Command::List { archived: false });
                         }
-                        Err(error) => self.status = error,
+                        Err(error) => self.status = error.into(),
                         _ => self.status = "Unexpected import response".into(),
                     }
                     return;
@@ -743,7 +744,7 @@ impl Workspace {
                         if matches!(cmd.as_ref(), Command::Management { .. }) {
                             self.management.receive(serde_json::json!({"error":e}));
                         }
-                        self.status = e;
+                        self.status = e.into();
                         self.navigation = None;
                         self.pending_archive = None;
                     }
@@ -813,6 +814,8 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
         s.handle(event);
         changed = true;
     }
+    changed |= s.status.tick(tx);
+    changed |= s.editor.tick_notice(tx);
     if s.connected {
         changed |= projects::Projects::save_title(s);
     }

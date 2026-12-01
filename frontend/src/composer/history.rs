@@ -145,7 +145,7 @@ pub(crate) fn receive(s: &mut Workspace, ticket: u64, result: Result<Vec<String>
         }
         Ok(_) => reset(s),
         Err(e) => {
-            s.status = e;
+            s.status = e.into();
             reset(s);
         }
     }

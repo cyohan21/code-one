@@ -41,7 +41,7 @@ pub struct Editor {
     expanded: BTreeSet<String>,
     files: BTreeMap<String, Buffer>,
     active: Option<String>,
-    status: String,
+    status: crate::notice::Notice,
     selected: Option<String>,
     target: Option<TextEdit>,
     confirm_trash: bool,
@@ -71,6 +71,10 @@ pub(crate) fn quick_open(s: &mut Workspace, tx: &mut rune::Tx) {
     tx.focus_when_shown("explorer-filter", true);
 }
 impl Editor {
+    pub(super) fn tick_notice(&mut self, tx: &mut rune::Tx) -> bool {
+        self.status.tick(tx)
+    }
+
     pub(super) fn primary_source_visible(&self) -> bool {
         self.explorer.comparison.is_none()
             && self
@@ -247,7 +251,7 @@ impl Editor {
                         } else if value["recovery"].is_object() {
                             "Recovered unsaved changes".into()
                         } else {
-                            String::new()
+                            String::new().into()
                         };
                         if let Some(preview) = request["preferredPreview"].as_bool() {
                             self.choose_view(path, preview);
@@ -299,7 +303,7 @@ impl Editor {
                             "Cell results arrived after another edit. Run again to update outputs."
                                 .into();
                     } else if let Err(e) = buf.apply_results(value) {
-                        self.status = e;
+                        self.status = e.into();
                     } else {
                         if let (Some(origin), Some(insert)) =
                             (request["cell"].as_u64(), request["insertBelow"].as_bool())
@@ -313,7 +317,7 @@ impl Editor {
             }
             "export" => {
                 self.export_menu = false;
-                self.status = format!("Exported {}", string(value, "path"));
+                self.status = format!("Exported {}", string(value, "path")).into();
                 if let Some(rows) = value["entries"].as_array() {
                     self.folders.insert(string(value, "parent"), rows.clone());
                 }
@@ -360,7 +364,8 @@ impl Editor {
                     self.status = buffer
                         .select_kernel(spec)
                         .map(|()| "Kernel selected".to_owned())
-                        .unwrap_or_else(|e| e);
+                        .unwrap_or_else(|e| e)
+                        .into();
                 }
             }
             "move" | "trash" => {
@@ -381,7 +386,8 @@ impl Editor {
                 }
                 if let Some(warning) = value["recoveryWarning"].as_str() {
                     self.status =
-                        format!("File moved. Its recovery copy could not be moved: {warning}");
+                        format!("File moved. Its recovery copy could not be moved: {warning}")
+                            .into();
                 }
                 self.target = None;
                 self.selected = None;
@@ -502,7 +508,7 @@ impl Editor {
         if b.preview != preview
             && let Err(e) = b.toggle()
         {
-            self.status = e;
+            self.status = e.into();
             return;
         }
         b.review = None;

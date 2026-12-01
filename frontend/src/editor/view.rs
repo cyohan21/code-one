@@ -58,7 +58,7 @@ pub(super) fn choose(s: &mut Workspace, tx: &mut Tx) {
                 request(s, json!({"op":"grant","roots":[p]}));
             }
             Ok(None) => (),
-            Err(e) => s.editor.status = e.to_string(),
+            Err(e) => s.editor.status = e.to_string().into(),
         },
     );
     #[cfg(target_arch = "wasm32")]
@@ -106,7 +106,7 @@ pub(super) fn editor(e: &Editor) -> El {
             );
         let mut empty = col().grow(1.).w_full().h_full().center().child(action);
         if !e.status.is_empty() {
-            empty = empty.child(small(&e.status));
+            empty = empty.child(small(&e.status).opacity(e.status.opacity()));
         }
         return empty;
     }
@@ -234,7 +234,7 @@ pub(super) fn editor(e: &Editor) -> El {
         );
     }
     if !e.status.is_empty() {
-        pane = pane.child(small(&e.status).px(10.).py(4.));
+        pane = pane.child(small(&e.status).opacity(e.status.opacity()).px(10.).py(4.));
     }
     let pane = super::side::view(e, pane);
     let body = row()
@@ -394,7 +394,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             )
             .on_press(move |s: &mut Workspace| {
                 if let Err(err) = s.editor.files.get_mut(&t).unwrap().toggle() {
-                    s.editor.status = err;
+                    s.editor.status = err.into();
                 }
             }),
         );
@@ -917,7 +917,7 @@ fn notebook_bar(e: &Editor, path: &str, b: &Buffer) -> El {
         extra = extra.child(button("Open JupyterLab", "editor-open-lab").on_press_tx(
             move |s: &mut Workspace, tx| {
                 if let Err(err) = tx.open_url(&url) {
-                    s.editor.status = err.to_string();
+                    s.editor.status = err.to_string().into();
                 }
             },
         ));

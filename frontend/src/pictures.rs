@@ -102,7 +102,7 @@ pub(super) fn receive(s: &mut Workspace, cmd: &Command, r: Result<Reply, String>
             }
             match r {
                 Ok(Reply::PictureSaved) => s.pictures.draft.push(picture.id.clone()),
-                Err(e) => s.status = e,
+                Err(e) => s.status = e.into(),
                 _ => {}
             }
         }
