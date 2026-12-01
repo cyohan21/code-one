@@ -23,6 +23,14 @@ pub struct Terminal {
     status: String,
 }
 impl Terminal {
+    pub(crate) fn expects(&self, v: &Value) -> bool {
+        v["ticket"]
+            .as_str()
+            .is_some_and(|t| self.pending.contains_key(t))
+    }
+    pub(crate) fn attached(&self) -> bool {
+        !self.id.is_empty() || !self.pending.is_empty()
+    }
     pub fn view(&self, _: &mut Cx<Workspace>) -> El {
         let mut pane = col()
             .grow(1.)

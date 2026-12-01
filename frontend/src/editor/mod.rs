@@ -5,6 +5,7 @@ mod drag;
 mod exit;
 mod explorer;
 mod find;
+pub(crate) mod folders;
 mod history;
 mod image;
 mod inline;
@@ -33,6 +34,7 @@ pub struct Editor {
     exit: exit::Exit,
     wake: Option<rune::Waker>,
     images: std::cell::OnceCell<rune::ImageCache>,
+    folder_checked: bool,
     workspace: String,
     name: String,
     primary_path: String,
@@ -167,11 +169,12 @@ impl Editor {
         let path = response["path"].as_str().unwrap_or_default();
         let value = &response["value"];
         match op {
-            "grant" | "pick" if !value.is_null() => {
+            "grant" | "pick" | "restoreFolder" if !value.is_null() => {
                 self.inline.stop();
                 let inline = std::mem::take(&mut self.inline);
                 let wake = self.wake.clone();
                 *self = Self {
+                    folder_checked: true,
                     inline,
                     wake,
                     ..Default::default()

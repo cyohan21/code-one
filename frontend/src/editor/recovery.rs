@@ -74,6 +74,9 @@ impl Buffer {
             self.draft.due = None;
         }
     }
+    pub(super) fn awaiting_checkpoint(&self) -> bool {
+        self.dirty && self.draft.saved_version != Some(self.version)
+    }
     fn checkpoint(&mut self) {
         if self.draft.id.is_empty() {
             self.draft.id = Uuid::new_v4().to_string();

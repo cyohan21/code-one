@@ -49,14 +49,18 @@ pub(super) fn choose(s: &mut Workspace, tx: &mut Tx) {
         return;
     }
     #[cfg(not(target_arch = "wasm32"))]
+    let owner = s.folders.owner().to_owned();
+    #[cfg(not(target_arch = "wasm32"))]
     tx.open_folder(
         FileDialogOptions {
             title: "Open a folder in Code: One".into(),
             ..Default::default()
         },
-        |s: &mut Workspace, answer, _| match answer {
+        move |s: &mut Workspace, answer, _| match answer {
             Ok(Some(p)) => {
-                request(s, json!({"op":"grant","roots":[p]}));
+                if s.folders.owner() == owner {
+                    s.editor_folder_request(json!({"op":"grant","roots":[p]}));
+                }
             }
             Ok(None) => (),
             Err(e) => s.editor.status = e.to_string().into(),
@@ -65,13 +69,19 @@ pub(super) fn choose(s: &mut Workspace, tx: &mut Tx) {
     #[cfg(target_arch = "wasm32")]
     {
         let _ = tx;
-        request(s, json!({"op":"pick"}));
+        s.editor_folder_request(json!({"op":"pick"}));
     }
 }
 
 pub(super) fn editor(e: &Editor, preferred_width: f32, footer: Option<El>) -> El {
     if let Some(dialog) = e.exit_dialog() {
         return dialog;
+    }
+    if e.workspace.is_empty() && e.pending.values().any(|r| r["op"] == "restoreFolder") {
+        return col()
+            .grow(1.)
+            .center()
+            .child(small("Opening saved folder…"));
     }
     if e.workspace.is_empty() {
         let action = col()

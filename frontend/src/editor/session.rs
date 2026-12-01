@@ -1,4 +1,4 @@
-//! Reopen workspace tabs only after the user has granted that directory again.
+//! Restore tab positions after opening the session’s verified directory.
 use super::{Editor, Workspace, open_file, view::button_with_text_color};
 use rune::{El, Tx, row, time::Instant};
 use serde_json::{Value, json};
@@ -9,6 +9,11 @@ pub(super) struct SessionState {
     first: Option<String>,
     sent: Value,
     dirty_since: Option<Instant>,
+}
+impl SessionState {
+    pub(super) fn saving_view(&self) -> bool {
+        self.dirty_since.is_some()
+    }
 }
 impl Editor {
     pub(super) fn restore_tabs(&mut self, previous: &Value) {

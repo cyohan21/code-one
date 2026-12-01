@@ -105,6 +105,7 @@ pub struct Workspace {
     next_session_check: f64,
     editor_layout: bool,
     editor: editor::Editor,
+    folders: editor::folders::Folders,
     terminal: terminal::Terminal,
     terminal_panel: bool,
     projects: projects::Projects,
@@ -462,7 +463,7 @@ impl Workspace {
                         self.unread = unread;
                     }
                     Ok(Reply::Editor(value)) if value["domain"] == "terminal" => {
-                        self.terminal.receive(value)
+                        self.receive_terminal(value)
                     }
                     Ok(Reply::Editor(value)) => self.receive_editor(value),
                     Ok(Reply::Providers(value)) => self.providers.receive(value),
@@ -632,6 +633,7 @@ impl Workspace {
                             self.saved_alternative = None;
                             self.run = None;
                         }
+                        self.folders.materialized(&conversation.task.id);
                         self.reset_new_id();
                         let latest = conversation.latest_run.clone();
                         let task = conversation.task.id.clone();
@@ -739,9 +741,9 @@ impl Workspace {
                             };
                             failure["error"] = serde_json::json!(e);
                             if request["op"] == "terminal" {
-                                self.terminal.receive(failure);
+                                self.receive_terminal(failure);
                             } else {
-                                self.editor.receive(failure);
+                                self.receive_editor(failure);
                             }
                         }
                         if matches!(cmd.as_ref(), Command::Providers { .. }) {
@@ -834,6 +836,7 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
         pictures::refresh(s);
     }
     if s.connected {
+        changed |= s.sync_editor_folder(tx);
         location::tick(s);
         transcript_find::tick(s, tx);
         composer::history::tick(s, tx);
@@ -844,12 +847,17 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     let pending_pictures = pictures::uploading(s);
     #[cfg(target_arch = "wasm32")]
     s.draft_exit
-        .update(dirty || pending_pictures || s.deletion.sending);
+        .update(dirty || pending_pictures || s.deletion.sending || s.folders.checkpoint_pending());
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(quit) = s.closing_for_draft {
         if s.saved_alternative.is_some() || s.draft_retry_at > now {
             s.closing_for_draft = None;
-        } else if !dirty && !s.busy && !pictures::uploading(s) && !s.deletion.sending {
+        } else if !dirty
+            && !s.busy
+            && !pictures::uploading(s)
+            && !s.deletion.sending
+            && !s.folders.checkpoint_pending()
+        {
             s.closing_for_draft = None;
             if !s.editor.defer_exit(quit) {
                 if quit {
@@ -946,7 +954,7 @@ pub fn rune_app() -> rune::App<Workspace> {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_desktop() {
     fn defer(s: &mut Workspace, quit: bool) -> bool {
-        if s.deletion.sending {
+        if s.deletion.sending || s.folders.checkpoint_pending() {
             s.closing_for_draft = Some(quit);
             return true;
         }

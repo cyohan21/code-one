@@ -455,6 +455,9 @@ impl Workspace {
     }
 
     pub(crate) fn receive_editor(&mut self, value: serde_json::Value) {
+        if value["op"] == "release" || self.receive_parked_editor(&value) {
+            return;
+        }
         if value["op"] != "fileContext" {
             self.editor.receive(value);
             return;

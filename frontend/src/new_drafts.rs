@@ -25,7 +25,7 @@ impl Workspace {
         }
         self.new_drafts
             .identity
-            .get_or_insert_with(|| (uuid::Uuid::new_v4().to_string(), self.projects.selected()))
+            .get_or_insert_with(|| (self.folders.blank_id().to_owned(), self.projects.selected()))
             .0
             .clone()
     }
