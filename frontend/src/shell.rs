@@ -320,8 +320,10 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         .pt(if cfg!(target_arch = "wasm32") { 4. } else { 8. })
         .pb(8.)
         .pr(8.)
-        .pl(if show_inbox || explorer_footer {
+        .pl(if show_inbox {
             0.
+        } else if explorer_footer {
+            4.
         } else {
             8.
         })

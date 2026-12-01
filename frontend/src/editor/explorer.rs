@@ -303,33 +303,49 @@ impl Explorer {
 }
 pub fn filter(e: &Editor) -> El {
     use rune::{row, text_input, tok};
-    row().w_full().h(32.).center_y().px(8.).child(
-        text_input(&e.explorer.filter, tok::type_::LABEL)
-            .key("explorer-filter")
-            .label("Filter files")
-            .placeholder("Filter files", super::view::tone("text-text-faint"))
-            .single_line()
-            .grow(1.)
-            .min_w(0.)
-            .spellcheck(false)
-            .color(super::view::tone("text-text-base"))
-            .on_edit(|s: &mut Workspace| &mut s.editor.explorer.filter)
-            .on_input_change(|s: &mut Workspace, _| s.editor.explorer.refresh())
-            .on_key_preview(|s: &mut Workspace, ev, _| match ev.key {
-                rune::Key::Escape if !s.editor.explorer.filter.text.is_empty() => {
-                    s.editor.explorer.filter = TextEdit::new("");
-                    s.editor.explorer.refresh();
-                    true
-                }
-                rune::Key::Enter if !s.editor.explorer.filter.is_composing() => {
-                    if let Some(path) = s.editor.explorer.results.first().cloned() {
-                        open_file(s, &path);
+    row()
+        .w_full()
+        .h(32.)
+        .center_y()
+        .px(8.)
+        .child(
+            text_input(&e.explorer.filter, tok::type_::LABEL)
+                .key("explorer-filter")
+                .label("Filter files")
+                .align(rune::Align::Center)
+                .single_line()
+                .grow(1.)
+                .min_w(0.)
+                .spellcheck(false)
+                .color(super::view::tone("text-text-base"))
+                .on_edit(|s: &mut Workspace| &mut s.editor.explorer.filter)
+                .on_input_change(|s: &mut Workspace, _| s.editor.explorer.refresh())
+                .on_key_preview(|s: &mut Workspace, ev, _| match ev.key {
+                    rune::Key::Escape if !s.editor.explorer.filter.text.is_empty() => {
+                        s.editor.explorer.filter = TextEdit::new("");
+                        s.editor.explorer.refresh();
+                        true
                     }
-                    true
-                }
-                _ => false,
+                    rune::Key::Enter if !s.editor.explorer.filter.is_composing() => {
+                        if let Some(path) = s.editor.explorer.results.first().cloned() {
+                            open_file(s, &path);
+                        }
+                        true
+                    }
+                    _ => false,
+                }),
+        )
+        .children(
+            (e.explorer.filter.text.is_empty() && !e.explorer.filter.focused).then(|| {
+                rune::text("Filter files")
+                    .font(tok::type_::LABEL)
+                    .color(super::view::tone("text-text-faint"))
+                    .pin(Some(8.), Some(0.), Some(8.), Some(0.))
+                    .align(rune::Align::Center)
+                    .align_y(rune::Align::Center)
+                    .a11y_hidden()
             }),
-    )
+        )
 }
 
 pub fn matches(e: &Editor) -> Vec<El> {
@@ -349,8 +365,8 @@ pub fn matches(e: &Editor) -> Vec<El> {
                 .h(28.)
                 .w_full()
                 .gap(6.)
-                .px(8.)
-                .center_y()
+                .px(2.)
+                .center()
                 .radius(6.)
                 .hover(super::view::tone("overlay-simple-overlay-hover"))
                 .child(super::view::file_icon(path))
@@ -404,10 +420,12 @@ pub fn form(e: &Editor) -> Option<El> {
             .w_full()
             .gap(4.)
             .padding(8.)
+            .items_center()
             .child(super::view::small(caption))
             .child(
                 rune::text_input(&form.input, rune::tok::type_::BODY)
                     .key("explorer-name")
+                    .align(rune::Align::Center)
                     .label("Name")
                     .single_line()
                     .w_full()
@@ -435,6 +453,9 @@ pub fn form(e: &Editor) -> Option<El> {
             )
             .child(
                 rune::row()
+                    .w_full()
+                    .center()
+                    .flex_wrap()
                     .gap(4.)
                     .child(super::view::button(confirm, "explorer-confirm-name").on_press(submit))
                     .child(

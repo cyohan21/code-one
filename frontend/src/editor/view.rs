@@ -126,11 +126,11 @@ pub(super) fn editor(e: &Editor, preferred_width: f32, footer: Option<El>) -> El
         .on_secondary_press(|s: &mut Workspace, at, _| super::explorer::show(s, "", true, at))
         .w_full()
         .h(48.)
-        .pl(8.)
-        .pr(8.)
-        .center_y()
+        .px(36.)
+        .center()
         .child(
             text(&e.name)
+                .align(rune::Align::Center)
                 .font(UI)
                 .color(tone("text-text-base"))
                 .grow(1.)
@@ -144,6 +144,7 @@ pub(super) fn editor(e: &Editor, preferred_width: f32, footer: Option<El>) -> El
                 .help("Change folder")
                 .focusable(true)
                 .size(28., 28.)
+                .pin(None, Some(10.), Some(8.), None)
                 .center()
                 .radius(5.)
                 .hover(tone("overlay-simple-overlay-hover"))
@@ -160,9 +161,15 @@ pub(super) fn editor(e: &Editor, preferred_width: f32, footer: Option<El>) -> El
         .fill(tone("background-bg-deep"))
         .child(head)
         .child(super::explorer::filter(e));
-    let mut tree = col().w_full().pl(4.).pr(7.).pt(4.);
+    let mut tree = col().w_full().items_center().px(8.).pt(4.);
     if e.folders.get("").is_some_and(Vec::is_empty) {
-        tree = tree.child(small("No files to show in this folder.").px(4.).pt(8.));
+        tree = tree.child(
+            small("No files to show in this folder.")
+                .w_full()
+                .align(rune::Align::Center)
+                .wrap()
+                .pt(8.),
+        );
     }
     if e.explorer.filter.text.trim().is_empty() {
         let tree_width = if e.explorer.narrow {
@@ -212,7 +219,7 @@ pub(super) fn editor(e: &Editor, preferred_width: f32, footer: Option<El>) -> El
                 ));
         }
     }
-    side = side.children(footer);
+    side = side.children(footer.map(|controls| controls.w_full().center()));
     let mut pane = col()
         .grow(1.)
         .shrink()
@@ -321,7 +328,8 @@ fn folder(e: &Editor, mut out: El, dir: &str, depth: usize, width: f32) -> El {
             } else {
                 file_icon(path)
             };
-            let disclosure = if is_dir {
+            let indent = (depth as f32 * 12.).min((width - 80.).max(0.));
+            let disclosure = is_dir.then(|| {
                 icon(
                     if open {
                         &icons::CHEVRON_DOWN
@@ -331,10 +339,9 @@ fn folder(e: &Editor, mut out: El, dir: &str, depth: usize, width: f32) -> El {
                     14.,
                 )
                 .color(tone("icon-icon-muted"))
-                .offset(0., 1.)
-            } else {
-                el().size(14., 14.)
-            };
+                .pin(Some(2. + indent), Some(8.), None, None)
+                .a11y_hidden()
+            });
             let leaf = item["name"].as_str().unwrap_or(path);
             let leaf = if e.files.get(path).is_some_and(|f| f.dirty) {
                 format!("{leaf} •")
@@ -349,13 +356,13 @@ fn folder(e: &Editor, mut out: El, dir: &str, depth: usize, width: f32) -> El {
                 .focusable(true)
                 .h(28.)
                 .w_full()
-                .center_y()
-                .pl(2. + (depth as f32 * 12.).min((width - 80.).max(0.)))
-                .pr(2.)
+                .center()
+                .pl(if is_dir { 16. } else { 2. } + indent)
+                .pr(if is_dir { 16. } else { 2. })
                 .gap(3.)
                 .radius(6.)
                 .hover(tone("overlay-simple-overlay-hover"))
-                .child(disclosure.a11y_hidden())
+                .children(disclosure)
                 .child(badge.a11y_hidden())
                 .child(
                     text(leaf)
