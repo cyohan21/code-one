@@ -49,6 +49,7 @@ fn reset(s: &mut Workspace) {
 pub(crate) fn accept(s: &mut Workspace) {
     if active(s) {
         if let Some(preview) = s.prompt_history.preview.take() {
+            s.pasted.restore(vec![]);
             s.composer = preview;
             s.pictures.draft = std::mem::take(&mut s.prompt_history.images);
         }

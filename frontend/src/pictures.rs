@@ -23,11 +23,21 @@ impl Pictures {
 }
 impl Workspace {
     pub(super) fn wire(&self) -> std::borrow::Cow<'_, str> {
-        images::wire(&self.composer.text, &self.pictures.draft)
+        if self.pasted.prefix.is_empty() {
+            return images::wire(&self.composer.text, &self.pictures.draft);
+        }
+        if self.composer.text.is_empty() {
+            return images::wire(&self.pasted.prefix, &self.pictures.draft);
+        }
+        let mut wire = images::wire(&self.pasted.prefix, &self.pictures.draft).into_owned();
+        wire.push_str(&self.composer.text);
+        wire.into()
     }
     pub(super) fn restore_wire(&mut self, wire: &str) {
         let (text, ids) = images::split(wire);
-        self.composer = TextEdit::new(text);
+        let (caption, items) = code_one_protocol::pastes::split(text);
+        self.pasted.restore(items);
+        self.composer = TextEdit::new(caption);
         self.pictures.draft = ids;
     }
 }
@@ -63,7 +73,7 @@ pub(super) fn paste(s: &mut Workspace, c: &rune::ClipboardContent, _: &mut Tx) -
         return true;
     }
     let Some(img) = c.image() else {
-        return false;
+        return crate::pasted_text::paste(s, c.text());
     };
     upload(s, "Pasted image.png", img.png());
     true

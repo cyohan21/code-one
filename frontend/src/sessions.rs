@@ -23,13 +23,13 @@ impl Workspace {
         self.finish_navigation();
     }
     pub(super) fn resolve_draft(&mut self, keep_local: bool) {
-        if let (Some(saved), Some(task)) = (self.saved_alternative.take(), self.current.as_mut()) {
+        if let Some(saved) = self.saved_alternative.take()
+            && self.current.is_some()
+        {
             if !keep_local {
-                let (plain, ids) = code_one_protocol::images::split(&saved);
-                self.composer = TextEdit::new(plain);
-                self.pictures.draft = ids;
+                self.restore_wire(&saved);
             }
-            task.draft = saved;
+            self.current.as_mut().unwrap().draft = saved;
             self.status.clear();
             self.save_draft();
             self.finish_navigation();

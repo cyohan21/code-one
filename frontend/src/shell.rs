@@ -304,6 +304,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         root = root.children(s.editor.context_layers());
     }
     let root = session_actions::layer(s, root.children(crate::new_drafts::menu(s)));
+    let root = crate::pasted_text::dialog(s, root);
     crate::fork::view(
         s,
         crate::composer::commands::palette(
@@ -929,6 +930,17 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                         let hit = s.transcript_find.range_for_row(index);
                         if message.role == "user" {
                             let (text, ids) = code_one_protocol::images::split(&message.text);
+                            if hit.is_none() && crate::pasted_text::long(text) {
+                                let preview = rune::memo(
+                                    format!("long-message-{index}"),
+                                    (kit().dark, text),
+                                    || crate::pasted_text::sent(text, index),
+                                );
+                                return col().w_full().child(preview).children(
+                                    (!ids.is_empty())
+                                        .then(|| crate::pictures::gallery(s, &ids, false)),
+                                );
+                            }
                             if !ids.is_empty() {
                                 return col()
                                     .w_full()

@@ -58,7 +58,9 @@ pub(super) fn submit(s: &mut Workspace, tx: &mut Tx) {
     if s.saved_alternative.is_some() || super::mentions::pending(s) {
         return;
     }
-    if !s.pictures.draft.is_empty() && !matches!(s.composer.text.trim(), "/fork" | "/find") {
+    if (!s.pictures.draft.is_empty() || !s.pasted.items.is_empty())
+        && !matches!(s.composer.text.trim(), "/fork" | "/find")
+    {
         s.create();
         return;
     }

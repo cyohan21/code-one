@@ -281,6 +281,10 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             (!history::images(s).is_empty())
                 .then(|| crate::pictures::gallery(s, history::images(s), !history::active(s))),
         )
+        .children(
+            (!history::active(s) && !s.pasted.items.is_empty())
+                .then(|| crate::pasted_text::tray(s)),
+        )
         .child(rune::auto_grow(field, 1, 9));
     let mut form = k.elevate(form, &k.elevation.raised);
     if s.saved_alternative.is_some() {
@@ -307,7 +311,9 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         || (s.connected
             && (!s.busy || s.starting())
             && s.saved_alternative.is_none()
-            && (!history::field(s).text.trim().is_empty() || !history::images(s).is_empty()));
+            && (!history::field(s).text.trim().is_empty()
+                || !history::images(s).is_empty()
+                || (!history::active(s) && !s.pasted.items.is_empty())));
     let (action, label, glyph) = if running {
         ("stop-run", "Stop", &icons::STOP)
     } else {

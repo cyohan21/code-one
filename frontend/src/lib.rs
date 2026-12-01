@@ -9,6 +9,7 @@ mod management;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 mod new_drafts;
+mod pasted_text;
 mod permissions;
 mod picked_file;
 mod pictures;
@@ -88,6 +89,7 @@ pub struct Workspace {
     prompt_history: composer::history::History,
     fork: Option<fork::Fork>,
     pictures: pictures::Pictures,
+    pasted: pasted_text::Pastes,
     saved_alternative: Option<String>,
     pending_archive: Option<String>,
     draft_retry_at: f64,
@@ -480,7 +482,7 @@ impl Workspace {
                                     }
                                     c.messages.push(code_one_protocol::tasks::Message {
                                         role: "user".into(),
-                                        text: sent.clone(),
+                                        text: code_one_protocol::pastes::message(sent).into_owned(),
                                     });
                                 }
                             }
