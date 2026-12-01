@@ -31,6 +31,7 @@ pub fn profile() -> std::io::Result<std::path::PathBuf> {
         .ok_or_else(|| std::io::Error::other("Cannot locate the current user's application data"))
 }
 pub mod mentions;
+pub mod pastes;
 pub mod tasks;
 
 /// File types the desktop opens with the operating system's document association.

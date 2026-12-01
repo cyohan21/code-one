@@ -792,3 +792,37 @@ fn project_creation_consumes_picked_sources_only_on_commit() {
     );
     assert!(dispatch(&mut db, create(json!([id]))).is_err());
 }
+
+#[test]
+fn promoting_paste_draft_stores_complete_plain_text_once() {
+    let home = tempfile::tempdir().unwrap();
+    let store = Store::open(home.path()).unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let body = "Example text\n".repeat(180);
+    let wire = format!(
+        "{}Discuss",
+        code_one_protocol::pastes::prefix(std::slice::from_ref(&body))
+    );
+    open(
+        &store,
+        Command::Park {
+            id: id.clone(),
+            text: wire.clone(),
+            mode: "build".into(),
+            project: None,
+            folder: None,
+        },
+    );
+    for _ in 0..2 {
+        let task = open(
+            &store,
+            Command::Promote {
+                id: id.clone(),
+                previous: wire.clone(),
+                text: wire.clone(),
+            },
+        );
+        assert_eq!(task.messages.len(), 1);
+        assert_eq!(task.messages[0].text, format!("{body}\n\nDiscuss"));
+    }
+}

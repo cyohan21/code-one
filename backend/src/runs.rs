@@ -306,7 +306,7 @@ impl Jobs {
         if let Some(text) = message {
             tx.execute(
                 "INSERT INTO message(task_id,role,body) VALUES(?1,'user',?2)",
-                params![task, text],
+                params![task, code_one_protocol::pastes::message(text).as_ref()],
             )
             .map_err(|e| e.to_string())?;
             tx.execute(
