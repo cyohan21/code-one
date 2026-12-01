@@ -33,7 +33,11 @@ pub(super) fn button(label: &str, key: &str) -> El {
         .child(text(label.to_owned()).font(tok::type_::LABEL).color(p.text))
 }
 
-pub(super) const TITLEBAR_HEIGHT: f32 = 44.;
+pub(super) const TITLEBAR_HEIGHT: f32 = if cfg!(target_arch = "wasm32") {
+    32.
+} else {
+    44.
+};
 
 pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     crate::appearance::set_dark(s.appearance.dark.unwrap_or_else(|| _cx.system_dark()));
@@ -46,7 +50,13 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     let insets = _cx.chrome_insets();
     let mac = cfg!(target_os = "macos") && insets.leading > 0.;
     // The Mac traffic lights begin 25 points down and are 14 points tall.
-    let top_pad = if mac { 20. } else { 4. };
+    let top_pad = if mac {
+        20.
+    } else if cfg!(target_arch = "wasm32") {
+        0.
+    } else {
+        4.
+    };
     let mut bar = WindowTitlebar::from_insets(insets)
         .height(TITLEBAR_HEIGHT)
         .top_padding(top_pad)
