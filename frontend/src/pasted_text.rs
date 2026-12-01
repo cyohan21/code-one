@@ -1,6 +1,7 @@
 use crate::{Workspace, appearance::kit};
 use code_one_protocol::pastes::{self, Attachment};
 use rune::{El, ScrollSpec, TextStyle, col, icon, row, text};
+use rune_kit::{ScrollBar, ScrollBarStyle};
 use rune_theme_opencode::icons;
 
 #[derive(Default)]
@@ -207,6 +208,7 @@ pub(super) fn dialog(s: &Workspace, root: El) -> El {
         .on_close(|s: &mut Workspace| s.pasted.preview = None)
         .child(
             col()
+                .key("text-attachment-scroll")
                 .w_full()
                 .grow(1.)
                 .shrink()
@@ -218,11 +220,12 @@ pub(super) fn dialog(s: &Workspace, root: El) -> El {
                     text(body.clone())
                         .key("text-attachment-content")
                         .w_full()
-                        .wrap()
+                        .wrap_anywhere()
                         .selectable(true)
                         .font(rune::tok::type_::BODY)
                         .color(kit().c.text_base),
-                ),
+                )
+                .scroll_bar_styled(ScrollBarStyle::from_kit(kit()).inside().always_visible()),
         )
         .build(kit(), &mut layers);
     root.children(layers)
