@@ -2,9 +2,9 @@
 use super::inline::Surface;
 use super::{
     Editor, Workspace, request, save,
-    view::{button, code_style, small, tone},
+    view::{button, code_field, code_style, small, tone},
 };
-use rune::{El, col, row, text_input};
+use rune::{El, col, row};
 use serde_json::json;
 
 pub(super) fn open(s: &mut Workspace, path: &str) {
@@ -94,7 +94,7 @@ pub(super) fn view(e: &Editor, main: El) -> El {
         let blur = edit.clone();
         let keys = edit.clone();
         let saving = edit.clone();
-        let field = text_input(&buf.edit, code_style())
+        let field = code_field(&buf.edit)
             .key("explorer-side-source")
             .label(format!("Edit {path} in side editor"))
             .w_full()
@@ -104,12 +104,7 @@ pub(super) fn view(e: &Editor, main: El) -> El {
             .wrap()
             .by_line()
             .spellcheck(false)
-            .color(tone("text-text-base"))
-            .spans(if buf.viewport.large() {
-                buf.viewport.paint(path, &buf.edit.text)
-            } else {
-                buf.syntax.clone()
-            })
+            .spans(buf.viewport.paint(path, &buf.edit.text))
             .on_edit(move |s: &mut Workspace| s.editor.files.get_mut(&edit).unwrap().editing())
             .on_input_change(move |s: &mut Workspace, _| {
                 if let Some(b) = s.editor.files.get_mut(&change) {

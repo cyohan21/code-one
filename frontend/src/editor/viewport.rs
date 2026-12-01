@@ -8,6 +8,12 @@ use std::{
 const LARGE: usize = 96 * 1024;
 const BAND: usize = 24;
 pub(super) const LINE_HEIGHT: f32 = 20.;
+struct HighlightCache {
+    band: usize,
+    dark: bool,
+    spans: Vec<Span>,
+}
+
 #[derive(Default)]
 pub(super) struct Viewport {
     starts: Vec<usize>,
@@ -16,7 +22,7 @@ pub(super) struct Viewport {
     size: Rc<Cell<[f32; 2]>>,
     longest: usize,
     band: Rc<Cell<usize>>,
-    cache: RefCell<Option<(usize, Vec<Span>)>>,
+    cache: RefCell<Option<HighlightCache>>,
     pub scroll: Rc<Cell<[f32; 2]>>,
     pub restore: Cell<bool>,
 }
@@ -45,9 +51,6 @@ impl Viewport {
     }
     pub fn height(&self) -> f32 {
         (self.starts.len() as f32 * LINE_HEIGHT + 20.).max(140.)
-    }
-    pub fn large(&self) -> bool {
-        self.large
     }
     pub fn position(&self, source: &str, byte: usize) -> (usize, usize) {
         let at = source.floor_char_boundary(byte.min(source.len()));
@@ -129,25 +132,33 @@ impl Viewport {
         let Some(lang) = rune_kit::syntax::lang_for_path(path) else {
             return vec![];
         };
-        let band = self.band.get();
-        if let Some((key, spans)) = &*self.cache.borrow()
-            && *key == band
+        let band = if self.large { self.band.get() } else { 0 };
+        let dark = crate::appearance::kit().dark;
+        if let Some(cache) = &*self.cache.borrow()
+            && cache.band == band
+            && cache.dark == dark
         {
-            return spans.clone();
+            return cache.spans.clone();
         }
-        let line = band.saturating_mul(BAND);
-        let begin = *self.starts.get(line.saturating_sub(BAND)).unwrap_or(&0);
-        let end = self
-            .starts
-            .get(line.saturating_add(2 * BAND + 128))
-            .copied()
-            .unwrap_or(text.len())
-            .min(text.floor_char_boundary(begin.saturating_add(LARGE).min(text.len())));
-        let spans = rune_kit::syntax::SyntaxTheme::neutral(true).spans(
-            &rune_kit::syntax::highlight(Some(lang), &text[begin..end]),
-            begin,
-        );
-        *self.cache.borrow_mut() = Some((band, spans.clone()));
+        let range = if self.large {
+            let line = band.saturating_mul(BAND);
+            let begin = *self.starts.get(line.saturating_sub(BAND)).unwrap_or(&0);
+            let end = self
+                .starts
+                .get(line.saturating_add(2 * BAND + 128))
+                .copied()
+                .unwrap_or(text.len())
+                .min(text.floor_char_boundary(begin.saturating_add(LARGE).min(text.len())));
+            begin..end
+        } else {
+            0..text.len()
+        };
+        let spans = super::buffer::syntax_spans(lang, &text[range.clone()], range.start);
+        *self.cache.borrow_mut() = Some(HighlightCache {
+            band,
+            dark,
+            spans: spans.clone(),
+        });
         spans
     }
 }

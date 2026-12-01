@@ -18,7 +18,6 @@ pub(super) struct Buffer {
     pub(super) data: Option<super::data::Preview>,
     pub(super) find: Option<super::find::Find>,
     pub(super) viewport: super::viewport::Viewport,
-    pub(super) syntax: Vec<rune::Span>,
     pub(super) path: String,
 }
 pub(super) struct Book {
@@ -106,28 +105,18 @@ impl Buffer {
             image: None,
             find: None,
             viewport: Default::default(),
-            syntax: vec![],
             path: path.into(),
         };
-        buf.highlight();
+        buf.reindex();
         buf
     }
     pub(super) fn changed(&mut self) {
         self.version = self.version.wrapping_add(1);
         self.dirty = self.saved != self.edit.text;
-        self.highlight();
+        self.reindex();
     }
-    pub(super) fn highlight(&mut self) {
+    pub(super) fn reindex(&mut self) {
         self.viewport.index(&self.edit.text);
-        if self.viewport.large() {
-            self.syntax.clear();
-            return;
-        }
-        self.syntax = spans(
-            rune_kit::syntax::lang_for_path(&self.path),
-            &self.edit.text,
-            self.edit.focus,
-        );
     }
     pub(super) fn toggle(&mut self) -> Result<(), String> {
         if !self.preview && self.path.to_ascii_lowercase().ends_with(".ipynb") {
@@ -141,7 +130,7 @@ impl Buffer {
         }
         self.preview = !self.preview;
         if !self.preview {
-            self.highlight();
+            self.reindex();
         }
         Ok(())
     }
@@ -176,7 +165,7 @@ impl Buffer {
             dst["execution_count"] = cell["execution_count"].clone();
         }
         self.sync();
-        self.highlight();
+        self.reindex();
         Ok(())
     }
 }
@@ -186,8 +175,18 @@ pub(super) fn spans(lang: Option<&str>, src: &str, caret: usize) -> Vec<rune::Sp
     const WINDOW: usize = 96 * 1024;
     let begin = src.ceil_char_boundary(caret.min(src.len()).saturating_sub(WINDOW / 2));
     let end = src.floor_char_boundary(begin.saturating_add(WINDOW).min(src.len()));
-    rune_kit::syntax::SyntaxTheme::neutral(true).spans(
-        &rune_kit::syntax::highlight(Some(lang), &src[begin..end]),
-        begin,
-    )
+    syntax_spans(lang, &src[begin..end], begin)
+}
+
+pub(super) fn syntax_spans(lang: &str, source: &str, offset: usize) -> Vec<rune::Span> {
+    use rune_kit::syntax::{Syntax, SyntaxTheme, highlight};
+    let kit = crate::appearance::kit();
+    let theme = if kit.dark {
+        SyntaxTheme::neutral(true)
+    } else {
+        SyntaxTheme::from_kit(kit)
+            .with(Syntax::Comment, kit.c.text_muted)
+            .with(Syntax::Variable, kit.c.text_base)
+    };
+    theme.spans(&highlight(Some(lang), source), offset)
 }

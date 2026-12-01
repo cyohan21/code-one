@@ -441,7 +441,7 @@ impl Editor {
             if let Some(k) = mapped(&key) {
                 buf.path.clone_from(&k);
                 buf.rebase_pending_checkpoint();
-                buf.highlight();
+                buf.reindex();
                 self.files.insert(k, buf);
             }
         }

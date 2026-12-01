@@ -6,7 +6,7 @@ use super::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rune::{El, ImageLimits, SurfaceFit, TextStyle, el, text};
-use rune_kit::{Kit, Markdown};
+use rune_kit::Markdown;
 use serde_json::Value;
 pub(super) fn render(
     e: &Editor,
@@ -19,6 +19,7 @@ pub(super) fn render(
     let plain = |s: String| {
         (!s.is_empty()).then(|| {
             text(s)
+                .color(crate::appearance::kit().c.text_base)
                 .font(TextStyle::new(13., 430.).lh(19.).mono())
                 .wrap()
         })
@@ -95,7 +96,7 @@ pub(super) fn render(
         }
     }
     if let Some(md) = data.get("text/markdown") {
-        return Some(Markdown::new(multiline(md)).build(&Kit::neutral(true)));
+        return Some(Markdown::new(multiline(md)).build(crate::appearance::kit()));
     }
     if let Some(value) = data.get("application/json") {
         return plain(serde_json::to_string_pretty(value).ok()?);

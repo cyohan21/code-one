@@ -9,7 +9,7 @@ use rune::FileDialogOptions;
 use rune::{
     El, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, icon, row, text, text_input, tok,
 };
-use rune_kit::{Kit, Markdown};
+use rune_kit::Markdown;
 use rune_theme_opencode::{file_icons, icons, tree_icons};
 
 const UI: TextStyle = TextStyle::new(13., 440.).lh(16.).tracking(-0.04);
@@ -651,7 +651,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                 let preview = if content.is_empty() {
                     small("Edit Markdown cell")
                 } else {
-                    Markdown::new(&content).build(&Kit::neutral(true))
+                    Markdown::new(&content).build(crate::appearance::kit())
                 };
                 cells = cells.child(
                     block.child(
@@ -681,7 +681,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             let completion_path = edit.clone();
             let surface = Surface::Cell(i);
             let code = cell["cell_type"] == "code";
-            let mut field = text_input(&book.cells[i], code_style())
+            let mut field = code_field(&book.cells[i])
                 .key(format!("cell/{i}"))
                 .label(format!("Edit cell {}", i + 1))
                 .w_full()
@@ -764,17 +764,15 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                 .min_h(0.)
                 .padding(14.)
                 .scroll(ScrollSpec::default())
-                .child(Markdown::new(&b.edit.text).build(&Kit::neutral(true))),
+                .child(Markdown::new(&b.edit.text).build(crate::appearance::kit())),
         );
     }
     let k = path.to_owned();
     let c = k.clone();
     let focus = k.clone();
     let key = k.clone();
-    let large = b.viewport.large();
-    let field = text_input(&b.edit, code_style())
+    let field = code_field(&b.edit)
         .wrap()
-        .color(tone("text-text-base"))
         .min_w(b.viewport.width(code_style()))
         .key("editor-source")
         .label(format!("Edit {path}"))
@@ -784,11 +782,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
         .padding(10.)
         .by_line()
         .spellcheck(false)
-        .spans(if large {
-            b.viewport.paint(path, &b.edit.text)
-        } else {
-            b.syntax.clone()
-        })
+        .spans(b.viewport.paint(path, &b.edit.text))
         .on_edit(move |s: &mut Workspace| s.editor.files.get_mut(&k).unwrap().editing())
         .on_input_change(move |s: &mut Workspace, _| {
             let b = s.editor.files.get_mut(&c).unwrap();
@@ -993,6 +987,19 @@ fn notebook_bar(e: &Editor, path: &str, b: &Buffer) -> El {
     }
     area
 }
+pub(super) fn code_field(edit: &rune::TextEdit) -> El {
+    let kit = crate::appearance::kit();
+    let field = text_input(edit, code_style()).color(kit.c.text_base);
+    if kit.dark {
+        return field;
+    }
+    field.selection_style(
+        rune::SelectionStyle::new(rune::color::hex("#a8cdf4").unwrap())
+            .ink(rune::color::hex("#172a43").unwrap())
+            .inactive(kit.c.layer_03, Some(kit.c.text_base)),
+    )
+}
+
 pub(super) fn code_style() -> TextStyle {
     TextStyle::new(13., 440.)
         .lh(super::viewport::LINE_HEIGHT)
