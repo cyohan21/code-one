@@ -22,15 +22,7 @@ impl OptionKind {
         }
     }
     fn read(self) -> Option<bool> {
-        #[cfg(target_arch = "wasm32")]
-        let choice = web_sys::window()?
-            .local_storage()
-            .ok()??
-            .get_item(self.key())
-            .ok()??;
-        #[cfg(not(target_arch = "wasm32"))]
-        let choice =
-            std::fs::read_to_string(code_one_protocol::profile().ok()?.join(self.key())).ok()?;
+        let choice = read_preference(self.key())?;
         self.parse(&choice)
     }
     fn parse(self, choice: &str) -> Option<bool> {
@@ -44,30 +36,50 @@ impl OptionKind {
         }
     }
     fn save(self, choice: &str) -> Result<(), String> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let storage = web_sys::window()
-                .and_then(|w| w.local_storage().ok().flatten())
-                .ok_or("Browser preference storage is unavailable.")?;
-            storage
-                .set_item(self.key(), choice)
-                .map_err(|_| "Could not save the appearance preference.".into())
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            use std::io::Write;
-            let write = || -> std::io::Result<()> {
-                let root = code_one_protocol::profile()?;
-                std::fs::create_dir_all(&root)?;
-                let mut file = tempfile::NamedTempFile::new_in(&root)?;
-                file.write_all(choice.as_bytes())?;
-                file.persist(root.join(self.key()))?;
-                Ok(())
-            };
-            write().map_err(|e| e.to_string())
-        }
+        save_preference(self.key(), choice)
     }
 }
+pub(super) fn read_preference(key: &str) -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window()?
+            .local_storage()
+            .ok()??
+            .get_item(key)
+            .ok()
+            .flatten()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::fs::read_to_string(code_one_protocol::profile().ok()?.join(key)).ok()
+    }
+}
+
+pub(super) fn save_preference(key: &str, choice: &str) -> Result<(), String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let storage = web_sys::window()
+            .and_then(|w| w.local_storage().ok().flatten())
+            .ok_or("Browser preference storage is unavailable.")?;
+        storage
+            .set_item(key, choice)
+            .map_err(|_| "Could not save this preference.".into())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::io::Write;
+        let write = || -> std::io::Result<()> {
+            let root = code_one_protocol::profile()?;
+            std::fs::create_dir_all(&root)?;
+            let mut file = tempfile::NamedTempFile::new_in(&root)?;
+            file.write_all(choice.as_bytes())?;
+            file.persist(root.join(key))?;
+            Ok(())
+        };
+        write().map_err(|e| e.to_string())
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Preferences {
     pub dark: Option<bool>,

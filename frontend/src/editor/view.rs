@@ -68,7 +68,7 @@ pub(super) fn choose(s: &mut Workspace, tx: &mut Tx) {
     }
 }
 
-pub(super) fn editor(e: &Editor) -> El {
+pub(super) fn editor(e: &Editor, preferred_width: f32) -> El {
     if let Some(dialog) = e.exit_dialog() {
         return dialog;
     }
@@ -139,9 +139,11 @@ pub(super) fn editor(e: &Editor) -> El {
                 .child(icon(&icons::FILE_TREE_ACTIVE, 16.).color(tone("icon-icon-muted")))
                 .on_press_tx(choose),
         );
+    let max = e.explorer.available_width - 300.;
+    let width = crate::sidebar::Side::Explorer.width(preferred_width, max);
     let mut side = col()
         .key("editor-tree")
-        .w(209.)
+        .w(width)
         .h_full()
         .border_sides([0., 1., 0., 0.], tone("border-border-base"))
         .fill(tone("background-bg-deep"))
@@ -242,7 +244,14 @@ pub(super) fn editor(e: &Editor) -> El {
         .grow(1.)
         .h_full()
         .min_w(0.)
-        .on_layout_tx(|s: &mut Workspace, r, _| s.editor.explorer.narrow = r[2] < 535.);
+        .on_layout_tx(|s: &mut Workspace, r, tx| {
+            if s.editor.explorer.available_width != r[2] {
+                s.editor.explorer.available_width = r[2];
+                s.editor.explorer.narrow = r[2] < 535.;
+            } else {
+                tx.live_only();
+            }
+        });
     if e.explorer.narrow {
         if e.explorer.narrow_tree {
             body.child(
@@ -255,8 +264,31 @@ pub(super) fn editor(e: &Editor) -> El {
             body.child(pane)
         }
     } else {
-        body.child(side).child(pane)
+        body.child(side.child(crate::sidebar::Side::Explorer.divider(width, max)))
+            .child(pane)
     }
+}
+
+pub(super) fn file_icon(path: &str) -> El {
+    if path
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("ipynb"))
+    {
+        static NOTEBOOK: rune::Icon = rune::Icon {
+            name: "jupyter-notebook",
+            view: 24.,
+            body: r#"<path fill="currentColor" d="M2 9c2-8 18-8 20 0C17 4.8 7 4.8 2 9Zm0 6c5 4.2 15 4.2 20 0-2 8-18 8-20 0Z"/><circle cx="18.8" cy="2.2" r="1.6" fill="currentColor"/><circle cx="5" cy="21.5" r="1.7" fill="currentColor"/>"#,
+        };
+        return icon(&NOTEBOOK, 16.).color(rune::color::hex("#e07a32").unwrap());
+    }
+    let kind = tree_icons::file(path);
+    let badge = file_icons::file(path);
+    let glyph = if badge.name == "document" {
+        kind.icon()
+    } else {
+        badge
+    };
+    icon(glyph, 16.).color(kind.color(crate::appearance::kit().dark))
 }
 
 fn folder(e: &Editor, mut out: El, dir: &str, depth: usize) -> El {
@@ -268,15 +300,9 @@ fn folder(e: &Editor, mut out: El, dir: &str, depth: usize) -> El {
             let is_dir = item["kind"] == "directory";
             let open = e.expanded.contains(path);
             let badge = if is_dir {
-                icon(file_icons::folder(path, open), 16.).color(tone("icon-icon-muted"))
+                icon(file_icons::folder(path, open), 16.)
             } else {
-                let badge = file_icons::file(path);
-                if badge.name == "document" {
-                    let kind = tree_icons::file(path);
-                    icon(kind.icon(), 16.).color(kind.color(crate::appearance::kit().dark))
-                } else {
-                    icon(badge, 16.).color(tone("icon-icon-muted"))
-                }
+                file_icon(path)
             };
             let disclosure = if is_dir {
                 icon(

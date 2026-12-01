@@ -33,7 +33,7 @@ pub(super) fn button(label: &str, key: &str) -> El {
         .child(text(label.to_owned()).font(tok::type_::LABEL).color(p.text))
 }
 
-const INBOX_WIDTH: f32 = 248.;
+use crate::sidebar::Side;
 pub(super) const TITLEBAR_HEIGHT: f32 = if cfg!(target_arch = "wasm32") {
     30.
 } else {
@@ -69,6 +69,8 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             8.
         })
         .fill(kit().c.bg_deep);
+    let inbox_max = s.window_width - if s.narrow_window { 40. } else { 328. };
+    let inbox_width = Side::Inbox.width(s.inbox_width, inbox_max);
     let show_inbox = !s.editor_layout && !s.narrow_window && !s.inbox_hidden;
     let drawer = !s.editor_layout && s.narrow_window && s.inbox_drawer;
     let show_inbox_toggle = !s.editor_layout && s.narrow_window && !drawer;
@@ -76,7 +78,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         if show_inbox || drawer {
             bar = bar.leading(
                 row()
-                    .w(INBOX_WIDTH)
+                    .w(inbox_width)
                     .shrink()
                     .min_w(0.)
                     .h_full()
@@ -168,7 +170,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 .shrink()
                 .min_h(0.)
                 .w_full()
-                .child(s.editor.view(_cx)),
+                .child(s.editor.view(s.explorer_width)),
         );
         if s.terminal_panel {
             primary = primary.child(col().h(224.).w_full().child(s.terminal.view(_cx)));
@@ -311,7 +313,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         .pb(8.)
         .pr(8.)
         .pl(if show_inbox { 0. } else { 8. })
-        .children(show_inbox.then(|| inbox(s)))
+        .children(show_inbox.then(|| inbox(s, inbox_width, inbox_max)))
         .children(show_rail.then(|| sidebar_rail(s)))
         .child(panel);
     let mut root = col()
@@ -341,9 +343,9 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             )
             .child(
                 col()
-                    .w(INBOX_WIDTH)
+                    .w(inbox_width)
                     .pin(Some(0.), Some(TITLEBAR_HEIGHT), None, Some(0.))
-                    .child(inbox(s)),
+                    .child(inbox(s, inbox_width, inbox_max)),
             );
     }
     if s.editor_layout && s.settings.is_none() {
@@ -510,7 +512,7 @@ fn sidebar_rail(s: &Workspace) -> El {
         .child(settings_controls(s, true))
 }
 
-fn inbox(s: &Workspace) -> El {
+fn inbox(s: &Workspace, inbox_width: f32, inbox_max: f32) -> El {
     let c = &kit().c;
     let new = inbox_action(&glyph::EDIT, "New session", "new").on_press(new_session);
     let new = if cfg!(target_arch = "wasm32") {
@@ -556,7 +558,7 @@ fn inbox(s: &Workspace) -> El {
         .grow(1.);
     let items = crate::new_drafts::cards(s, items.child(s.projects.sidebar(s)));
     col()
-        .w(INBOX_WIDTH)
+        .w(inbox_width)
         .h_full()
         .pt(16.)
         .gap(3.)
@@ -575,6 +577,7 @@ fn inbox(s: &Workspace) -> El {
                 .child(session_list(s, items, None))
                 .child(settings_controls(s, false)),
         )
+        .child(Side::Inbox.divider(inbox_width, inbox_max))
 }
 
 pub(super) fn session_list(s: &Workspace, mut items: El, project: Option<&str>) -> El {

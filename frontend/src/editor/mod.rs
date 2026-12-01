@@ -20,7 +20,7 @@ mod view;
 mod viewport;
 use crate::Workspace;
 use buffer::Buffer;
-use rune::{Cx, El, TextEdit};
+use rune::{El, TextEdit};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -95,8 +95,8 @@ impl Editor {
         (!self.workspace.is_empty()).then_some((self.workspace.as_str(), self.root))
     }
 
-    pub fn view(&self, _cx: &mut Cx<Workspace>) -> El {
-        view::editor(self)
+    pub fn view(&self, width: f32) -> El {
+        view::editor(self, width)
     }
 
     pub fn receive(&mut self, response: Value) {

@@ -20,6 +20,7 @@ pub(super) struct Explorer {
     pub history: Option<(String, String)>,
     pub narrow_tree: bool,
     pub narrow: bool,
+    pub available_width: f32,
     pub due: Option<rune::time::Instant>,
     pub queried: String,
 }
@@ -352,7 +353,7 @@ pub fn matches(e: &Editor) -> Vec<El> {
                 .center_y()
                 .radius(6.)
                 .hover(super::view::tone("overlay-simple-overlay-hover"))
-                .child(rune::icon(rune_theme_opencode::file_icons::file(path), 16.))
+                .child(super::view::file_icon(path))
                 .child(super::view::small(path).truncate_fade())
                 .on_secondary_press(move |s: &mut Workspace, pt, _| show(s, &menu, false, pt))
                 .on_press(move |s: &mut Workspace| open_file(s, &id)),
