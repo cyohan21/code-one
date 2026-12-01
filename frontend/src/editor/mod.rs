@@ -47,7 +47,7 @@ pub struct Editor {
     selected: Option<String>,
     target: Option<TextEdit>,
     confirm_trash: bool,
-    discard: bool,
+    discard: Option<String>,
     close_on_save: Option<String>,
     drop_dir: Option<String>,
     pending: HashMap<String, Value>,
@@ -466,6 +466,7 @@ impl Editor {
     }
 
     fn close_file(&mut self, path: &str) {
+        self.forget_tab(path);
         self.files.remove(path);
         if self.explorer.side.as_deref() == Some(path) {
             self.explorer.side = None;
@@ -473,10 +474,15 @@ impl Editor {
         if self.active.as_deref() == Some(path) {
             self.select_remaining_tab();
             self.selected = self.active.clone();
+            self.lab = None;
+            self.status.clear();
         }
-        self.discard = false;
-        self.lab = None;
-        self.status.clear();
+        if self.selection_file.as_deref() == Some(path) {
+            self.selection_file = self.active.clone();
+        }
+        if self.discard.as_deref() == Some(path) {
+            self.discard = None;
+        }
     }
 
     fn dirty(&self) -> usize {
@@ -540,7 +546,7 @@ fn open_file_as(s: &mut Workspace, path: &str, preview: Option<bool>) {
         request(s, json!({"op":"kernelStatus","path":path}));
     }
 
-    s.editor.discard = false;
+    s.editor.discard = None;
     s.editor.status.clear();
     s.editor.lab = None;
     if let Some(buf) = s.editor.files.get(path) {

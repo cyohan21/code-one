@@ -21,10 +21,6 @@ pub(super) fn tone(name: &str) -> rune::Color {
 use serde_json::json;
 
 pub(super) fn button(label: &str, key: &str) -> El {
-    button_with_text_color(label, key, tone("text-text-base"))
-}
-
-pub(super) fn button_with_text_color(label: &str, key: &str, color: rune::Color) -> El {
     el().key(key)
         .role("button")
         .label(label)
@@ -36,7 +32,11 @@ pub(super) fn button_with_text_color(label: &str, key: &str, color: rune::Color)
         .fill(tone("background-bg-base"))
         .hover(tone("overlay-simple-overlay-hover"))
         .press(tone("overlay-simple-overlay-pressed"))
-        .child(text(label.to_owned()).font(UI_SMALL).color(color))
+        .child(
+            text(label.to_owned())
+                .font(UI_SMALL)
+                .color(tone("text-text-base")),
+        )
 }
 pub(super) fn small(label: &str) -> El {
     text(label.to_owned())
@@ -498,31 +498,11 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             .disabled(!b.dirty || e.busy(path, "save"))
             .on_press(move |s: &mut Workspace| save(s, &a)),
     );
-    let close = path.to_owned();
-    bar = bar.child(
-        button("Close", "editor-close-file")
-            .disabled(e.busy(path, "save") || e.busy(path, "run"))
-            .on_press(move |s: &mut Workspace| {
-                if s.editor.files.get(&close).is_some_and(|b| b.dirty) {
-                    s.editor.discard = true;
-                } else if s
-                    .editor
-                    .files
-                    .get(&close)
-                    .is_some_and(|b| !b.draft.id.is_empty())
-                {
-                    s.editor
-                        .request_action(&close, super::recovery::Action::Close);
-                } else {
-                    s.editor.close_file(&close);
-                }
-            }),
-    );
     pane = pane.child(bar.scroll_x());
     if !b.preview && b.review.is_none() {
         pane = pane.children(super::find::bar(b, path));
     }
-    if e.discard {
+    if e.discard.as_deref() == Some(path) {
         let close = path.to_owned();
         let saving = close.clone();
         pane = pane.child(
@@ -546,7 +526,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                 ))
                 .child(
                     button("Keep editing", "editor-keep-file")
-                        .on_press(|s: &mut Workspace| s.editor.discard = false),
+                        .on_press(|s: &mut Workspace| s.editor.discard = None),
                 ),
         );
     }

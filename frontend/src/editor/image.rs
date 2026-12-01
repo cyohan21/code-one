@@ -74,13 +74,6 @@ impl Preview {
                 }
             }),
         );
-        if !side {
-            let path = path.to_owned();
-            bar = bar.child(
-                button("Close", "editor-close-file")
-                    .on_press(move |s: &mut Workspace| s.editor.close_file(&path)),
-            );
-        }
         let body = col().w_full().grow(1.).min_h(0.).min_w(0.);
         let content = if self.pixels.error().is_some() {
             body.center().child(small("Could not decode this image."))

@@ -1,6 +1,7 @@
 //! Restore tab positions after opening the session’s verified directory.
-use super::{Editor, Workspace, open_file, view::button_with_text_color};
-use rune::{El, Tx, row, time::Instant};
+use super::{Editor, Workspace, open_file, recovery::Action, view::file_icon};
+use rune::{El, TextStyle, Tx, el, icon, row, text, time::Instant};
+use rune_theme_opencode::icons;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, time::Duration};
 #[derive(Default)]
@@ -36,7 +37,8 @@ impl Editor {
             .flatten()
             .filter_map(Value::as_str)
         {
-            self.session.lazy.entry(path.into()).or_insert_with(||json!({"path":path,"scroll":[0,0],"caret":0,"anchor":0,"preview":path.ends_with(".ipynb")}));
+            let tab = self.session.lazy.entry(path.into()).or_insert_with(||json!({"path":path,"scroll":[0,0],"caret":0,"anchor":0,"preview":path.ends_with(".ipynb")}));
+            tab["recovered"] = json!(true);
             if self.session.first.is_none() {
                 self.session.first = Some(path.into());
             }
@@ -138,46 +140,105 @@ impl Editor {
         Some(self.track(json!({"op":"viewSet","layout":layout})))
     }
     pub(super) fn tabs(&self) -> Option<El> {
-        if self.files.len() + self.session.lazy.len() < 2 {
+        if self.files.is_empty() && self.session.lazy.is_empty() {
             return None;
         }
-        let mut line = row().w_full().gap(4.).scroll_x();
+        let mut line = row().w_full().h(34.).px(6.).gap(4.).center_y().scroll_x();
         let mut paths = self
             .files
             .keys()
             .chain(self.session.lazy.keys())
             .collect::<Vec<_>>();
         paths.sort();
-        for path in paths.into_iter().take(64) {
-            let title = path.rsplit('/').next().unwrap_or(path);
-            let dirty = self.files.get(path).is_some_and(|b| b.dirty);
-            let title = if dirty {
-                format!("• {title}")
-            } else {
-                title.into()
-            };
-            let selected = Some(path) == self.active.as_ref();
-            let colors = &crate::appearance::kit().c;
-            let color = if selected {
-                colors.text_accent
-            } else {
-                colors.text_base
-            };
-            let path = path.clone();
-            let mut tab = button_with_text_color(&title, &format!("file-tab/{path}"), color)
-                .label(path.clone())
+        let c = &crate::appearance::kit().c;
+        for path in paths {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            let selected = self.active.as_ref() == Some(path);
+            let dirty = self.tab_dirty(path);
+            let target = path.clone();
+            let mut select = row()
+                .key(format!("file-tab/{path}"))
+                .role("button")
+                .label(path)
+                .help(path)
+                .focusable(true)
+                .h(26.)
+                .pl(8.)
+                .pr(3.)
+                .gap(5.)
+                .center_y()
+                .radius(4.)
+                .hover(c.hover)
+                .child(file_icon(path).a11y_hidden())
+                .child(
+                    text(if dirty {
+                        format!("• {name}")
+                    } else {
+                        name.into()
+                    })
+                    .font(TextStyle::new(13., 500.).lh(16.))
+                    .max_w(200.)
+                    .truncate_fade()
+                    .color(if selected { c.text_base } else { c.text_muted }),
+                )
                 .on_press(move |s: &mut Workspace| {
-                    if s.editor.active.as_ref() != Some(&path) {
-                        open_file(s, &path);
+                    if s.editor.active.as_ref() != Some(&target) {
+                        open_file(s, &target);
                     }
                 });
             if selected {
-                tab = tab.current(rune::Current::True);
+                select = select.current(rune::Current::True);
             }
-            line = line.child(tab);
+            let target = path.clone();
+            let label = format!("Close {path}");
+            let close = el()
+                .key(format!("close-tab/{path}"))
+                .role("button")
+                .label(&label)
+                .help(label)
+                .focusable(true)
+                .size(22., 24.)
+                .radius(4.)
+                .center()
+                .hover(c.hover)
+                .disabled(
+                    self.busy(path, "save") || self.busy(path, "run") || self.busy(path, "read"),
+                )
+                .child(
+                    icon(&icons::CLOSE_SMALL, 14.)
+                        .color(c.icon_base)
+                        .a11y_hidden(),
+                )
+                .on_press(move |s: &mut Workspace| close_tab(s, &target));
+            line = line.child(
+                row()
+                    .h(26.)
+                    .pr(2.)
+                    .center_y()
+                    .radius(5.)
+                    .fill(if selected { c.layer_03 } else { c.layer_02 })
+                    .child(select)
+                    .child(close),
+            );
         }
         Some(line)
     }
+    fn tab_dirty(&self, path: &str) -> bool {
+        self.files.get(path).is_some_and(|b| b.dirty)
+            || self
+                .session
+                .lazy
+                .get(path)
+                .is_some_and(|v| v["recovered"] == true)
+    }
+
+    pub(super) fn forget_tab(&mut self, path: &str) {
+        self.session.lazy.remove(path);
+        if self.session.first.as_deref() == Some(path) {
+            self.session.first = self.session.lazy.keys().next_back().cloned();
+        }
+    }
+
     pub(super) fn move_tab_records(&mut self, map: impl Fn(&str) -> Option<String>) {
         for (path, mut view) in std::mem::take(&mut self.session.lazy) {
             if let Some(new) = map(&path) {
@@ -185,6 +246,22 @@ impl Editor {
                 self.session.lazy.insert(new, view);
             }
         }
+    }
+}
+
+fn close_tab(s: &mut Workspace, path: &str) {
+    if s.editor.tab_dirty(path) {
+        open_file(s, path);
+        s.editor.discard = Some(path.to_owned());
+    } else if s
+        .editor
+        .files
+        .get(path)
+        .is_some_and(|b| !b.draft.id.is_empty())
+    {
+        s.editor.request_action(path, Action::Close);
+    } else {
+        s.editor.close_file(path);
     }
 }
 
