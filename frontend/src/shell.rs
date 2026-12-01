@@ -69,21 +69,24 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             8.
         })
         .fill(kit().c.bg_deep);
+    let show_inbox = !s.editor_layout && !s.narrow_window && !s.inbox_hidden;
     let drawer = !s.editor_layout && s.narrow_window && s.inbox_drawer;
     let show_inbox_toggle = !s.editor_layout && s.narrow_window && !drawer;
     if cfg!(target_arch = "wasm32") {
-        let brand_slot = row()
-            .w(INBOX_WIDTH)
-            .shrink()
-            .min_w(0.)
-            .h_full()
-            .pt(8.)
-            .center()
-            .child(brand::wordmark(brand::Size::Compact))
-            .children(
-                show_inbox_toggle.then(|| inbox_toggle(false).pin(None, Some(1.), Some(2.), None)),
+        if show_inbox || drawer {
+            bar = bar.leading(
+                row()
+                    .w(INBOX_WIDTH)
+                    .shrink()
+                    .min_w(0.)
+                    .h_full()
+                    .pt(8.)
+                    .center()
+                    .child(brand::wordmark(brand::Size::Compact)),
             );
-        bar = bar.leading(brand_slot);
+        } else if show_inbox_toggle {
+            bar = bar.leading(inbox_toggle(false));
+        }
         if s.narrow_window {
             bar = bar.gap(2.);
         }
@@ -298,7 +301,6 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             &kit().elevation.raised,
         )
     };
-    let show_inbox = !s.editor_layout && !s.narrow_window && !s.inbox_hidden;
     let show_rail = !show_inbox && (s.editor_layout || !s.narrow_window);
     let main = row()
         .w_full()
