@@ -1268,6 +1268,11 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             body.center()
                 .gap(24.)
                 .child(brand::wordmark(brand::Size::Display))
+                .child(
+                    text("by Openly")
+                        .font(TextStyle::new(13., 440.))
+                        .color(p.text_secondary),
+                )
                 .child(draft)
         };
     }
