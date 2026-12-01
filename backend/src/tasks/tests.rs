@@ -829,6 +829,12 @@ fn promoting_paste_draft_stores_complete_plain_text_once() {
             },
         );
         assert_eq!(task.messages.len(), 1);
-        assert_eq!(task.messages[0].text, format!("{body}\n\nDiscuss"));
+        let sent = &task.messages[0];
+        assert_eq!(sent.text, format!("{body}\n\nDiscuss"));
+        assert_eq!(
+            code_one_protocol::pastes::editable(&sent.text, sent.attachments.as_ref().unwrap())
+                .as_deref(),
+            Some(wire.as_str())
+        );
     }
 }

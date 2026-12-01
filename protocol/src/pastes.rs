@@ -1,4 +1,4 @@
-//! Draft-only framing. Each size counts UTF-8 bytes, so pasted text can contain any delimiter.
+//! Draft framing and sent text attachment boundaries. Each size counts UTF-8 bytes, so pasted text can contain any delimiter.
 use std::{borrow::Cow, fmt::Write};
 
 pub const MAX_ATTACHMENT_BYTES: usize = 1024 * 1024;
@@ -105,12 +105,66 @@ pub fn push_file_text(out: &mut String, body: &str, indent_budget: &mut usize) {
 
 /// Convert an outgoing draft to an ordinary message, retaining the existing picture prefix.
 pub fn message(wire: &str) -> Cow<'_, str> {
+    render(wire).0
+}
+
+/// Byte ranges in the visible message, excluding the leading picture references.
+#[derive(Clone, Debug, Hash, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SentAttachment {
+    pub name: Option<String>,
+    pub start: usize,
+    pub end: usize,
+    pub indented: bool,
+}
+
+impl SentAttachment {
+    pub fn original<'a>(&self, text: &'a str) -> Option<Cow<'a, str>> {
+        let body = text.get(self.start..self.end)?;
+        Some(if self.indented {
+            Cow::Owned(
+                body.split_inclusive('\n')
+                    .map(|line| line.strip_prefix("    ").unwrap_or(line))
+                    .collect(),
+            )
+        } else {
+            Cow::Borrowed(body)
+        })
+    }
+}
+
+/// Recover the editable draft from a stored message that has attachment boundaries.
+pub fn editable(body: &str, parts: &[SentAttachment]) -> Option<String> {
+    let (text, ids) = crate::images::split(body);
+    let last = parts.last()?;
+    let tail = text.get(last.end..)?;
+    let caption = if tail.is_empty() {
+        ""
+    } else {
+        tail.strip_prefix("\n\n")?
+    };
+    let items = parts
+        .iter()
+        .map(|p| {
+            Some(Attachment {
+                name: p.name.clone(),
+                body: p.original(text)?.into_owned(),
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let mut draft = prefix(&items);
+    draft.push_str(caption);
+    Some(crate::images::wire(&draft, &ids).into_owned())
+}
+
+pub fn render(wire: &str) -> (Cow<'_, str>, Vec<SentAttachment>) {
     let (text, _) = crate::images::split(wire);
     let (caption, items) = split(text);
     if items.is_empty() {
-        return Cow::Borrowed(wire);
+        return (Cow::Borrowed(wire), vec![]);
     }
     let mut result = wire[..wire.len() - text.len()].to_owned();
+    let offset = result.len();
+    let mut parts = Vec::with_capacity(items.len());
     // Preserve a quoted image marker as literal text, including beside real attachments.
     if items[0].name.is_none() && !crate::images::split(items[0].body).1.is_empty() {
         result.push(' ');
@@ -123,16 +177,25 @@ pub fn message(wire: &str) -> Cow<'_, str> {
         }
         if let Some(name) = item.name {
             writeln!(result, "File: {name}\n").unwrap();
+        }
+        let start = result.len();
+        if item.name.is_some() {
             push_file_text(&mut result, item.body, &mut indent_budget);
         } else {
             result.push_str(item.body);
         }
+        parts.push(SentAttachment {
+            name: item.name.map(str::to_owned),
+            start: start - offset,
+            end: result.len() - offset,
+            indented: result.len() - start > item.body.len(),
+        });
     }
     if !caption.is_empty() {
         result.push_str("\n\n");
         result.push_str(caption);
     }
-    Cow::Owned(result)
+    (Cow::Owned(result), parts)
 }
 
 #[cfg(test)]

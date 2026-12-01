@@ -303,9 +303,10 @@ impl Jobs {
         )
         .map_err(|e| e.to_string())?;
         if let Some(text) = message {
+            let (body, parts) = code_one_protocol::pastes::render(text);
             tx.execute(
-                "INSERT INTO message(task_id,role,body) VALUES(?1,'user',?2)",
-                params![task, code_one_protocol::pastes::message(text).as_ref()],
+                "INSERT INTO message(task_id,role,body,attachments) VALUES(?1,'user',?2,?3)",
+                params![task, body.as_ref(), serde_json::json!(parts).to_string()],
             )
             .map_err(|e| e.to_string())?;
             tx.execute(

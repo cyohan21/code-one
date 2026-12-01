@@ -245,6 +245,8 @@ pub struct Task {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Message {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Vec<crate::pastes::SentAttachment>>,
     pub role: String,
     pub text: String,
 }

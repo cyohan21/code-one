@@ -5,6 +5,7 @@ mod fork;
 mod markdown_import;
 mod parked;
 mod review;
+mod sent_attachments;
 #[cfg(test)]
 mod tests;
 mod time;
@@ -51,6 +52,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS task_inbox(task TEXT PRIMARY KEY REFERENCES task(id) ON DELETE CASCADE, pinned INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0);
             CREATE INDEX IF NOT EXISTS message_task ON message(task_id,sequence);
             CREATE INDEX IF NOT EXISTS sent_message_recent ON message(sequence DESC,task_id) WHERE role='user';")?;
+        sent_attachments::upgrade(&mut db)?;
         code_one_backend::skills::init(&db)?;
         code_one_backend::automations::init(&db)?;
         code_one_backend::projects::init(&db)?;
@@ -704,9 +706,19 @@ fn export_session(path: &Path, id: &str) -> Result<Reply, Failure> {
     let tx = db.transaction().map_err(db_error)?;
     let info = tx.query_row("SELECT t.title,p.project,t.archived FROM task t LEFT JOIN task_project p ON p.task=t.id WHERE t.id=? AND t.archived<>2", [&id], |r| Ok(serde_json::json!({"id":id,"title":r.get::<_,String>(0)?,"project":r.get::<_,Option<String>>(1)?,"archived":r.get::<_,bool>(2)?}))).optional().map_err(db_error)?.ok_or_else(missing)?;
     let mut q = tx
-        .prepare("SELECT sequence,role,body FROM message WHERE task_id=? ORDER BY sequence")
+        .prepare(
+            "SELECT sequence,role,body,attachments FROM message WHERE task_id=? ORDER BY sequence",
+        )
         .map_err(db_error)?;
-    let messages = q.query_map([&id], |r| Ok(serde_json::json!({"sequence":r.get::<_,i64>(0)?,"role":r.get::<_,String>(1)?,"text":r.get::<_,String>(2)?}))).map_err(db_error)?.collect::<rusqlite::Result<Vec<_>>>().map_err(db_error)?;
+    let messages = q
+        .query_map([&id], |r| {
+            let mut message = serde_json::json!(read_message(r)?);
+            message["sequence"] = r.get::<_, i64>(0)?.into();
+            Ok(message)
+        })
+        .map_err(db_error)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(db_error)?;
     let mut images = std::collections::BTreeMap::new();
     let mut total = 0;
     for m in &messages {
@@ -731,6 +743,13 @@ fn export_session(path: &Path, id: &str) -> Result<Reply, Failure> {
         serde_json::json!({"info":info,"messages":messages,"images":images}),
     ))
 }
+fn read_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
+    Ok(Message {
+        role: row.get(1)?,
+        text: row.get(2)?,
+        attachments: sent_attachments::read(row, 3)?,
+    })
+}
 fn history_page(
     db: &Connection,
     id: &str,
@@ -738,20 +757,14 @@ fn history_page(
 ) -> Result<code_one_protocol::transcript::Page, Failure> {
     let (anchor, older_direction) = page.unwrap_or((i64::MAX, true));
     let sql = if older_direction {
-        "SELECT sequence,role,body FROM message WHERE task_id=?1 AND sequence<?2 ORDER BY sequence DESC LIMIT 60"
+        "SELECT sequence,role,body,attachments FROM message WHERE task_id=?1 AND sequence<?2 ORDER BY sequence DESC LIMIT 60"
     } else {
-        "SELECT sequence,role,body FROM message WHERE task_id=?1 AND sequence>?2 ORDER BY sequence LIMIT 60"
+        "SELECT sequence,role,body,attachments FROM message WHERE task_id=?1 AND sequence>?2 ORDER BY sequence LIMIT 60"
     };
     let mut query = db.prepare_cached(sql).map_err(db_error)?;
     let mut rows = query
         .query_map(params![id, anchor], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                Message {
-                    role: r.get(1)?,
-                    text: r.get(2)?,
-                },
-            ))
+            Ok((r.get::<_, i64>(0)?, read_message(r)?))
         })
         .map_err(db_error)?
         .collect::<rusqlite::Result<Vec<_>>>()

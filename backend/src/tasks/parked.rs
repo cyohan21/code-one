@@ -105,7 +105,7 @@ pub(super) fn promote(
     }
     let tx = db.transaction().map_err(db_error)?;
     let saved:Option<String>=tx.query_row("SELECT draft FROM task JOIN new_draft ON new_draft.task=task.id WHERE id=? AND archived=0",[id],|r|r.get(0)).optional().map_err(db_error)?;
-    let message = code_one_protocol::pastes::message(text);
+    let (message, parts) = code_one_protocol::pastes::render(text);
     if let Some(saved) = saved {
         if saved != previous && saved != text {
             return Err((
@@ -123,14 +123,15 @@ pub(super) fn promote(
         )
         .map_err(db_error)?;
         tx.execute(
-            "INSERT INTO message(task_id,role,body) VALUES(?1,'user',?2)",
-            params![id, message.as_ref()],
+            "INSERT INTO message(task_id,role,body,attachments) VALUES(?1,'user',?2,?3)",
+            params![id, message.as_ref(), serde_json::json!(parts).to_string()],
         )
         .map_err(db_error)?;
     } else {
         // A retry after an interrupted reply must resolve to the same first message.
-        let sent:Option<String>=tx.query_row("SELECT body FROM message JOIN task ON task.id=message.task_id JOIN promoted_draft p ON p.task=task.id WHERE task.id=? AND task.archived=0 AND role='user' ORDER BY sequence LIMIT 1",[id],|r|r.get(0)).optional().map_err(db_error)?;
-        if sent.as_deref() != Some(message.as_ref()) {
+        let sent=tx.query_row("SELECT body,attachments FROM message JOIN task ON task.id=message.task_id JOIN promoted_draft p ON p.task=task.id WHERE task.id=? AND task.archived=0 AND role='user' ORDER BY sequence LIMIT 1",[id],|r|Ok((r.get::<_,String>(0)?,super::sent_attachments::read(r,1)?))).optional().map_err(db_error)?;
+        if !sent.is_some_and(|(body, stored)| body == message && stored.is_none_or(|p| p == parts))
+        {
             return Err((
                 StatusCode::CONFLICT,
                 "The draft closed in another client".into(),

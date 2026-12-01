@@ -68,7 +68,11 @@ pub(super) fn create(
     if tx.query_row("SELECT EXISTS(SELECT 1 FROM task WHERE id=?1 UNION ALL SELECT 1 FROM discarded_draft WHERE id=?1)",[id],|r|r.get::<_,bool>(0)).map_err(db_error)?{
         return Err(invalid("This fork ID belongs to a different session."));
     }
-    let (name,draft):(String,String)=tx.query_row("SELECT t.title,m.body FROM task t JOIN message m ON m.task_id=t.id WHERE t.id=?1 AND t.archived=0 AND m.sequence=?2 AND m.role='user' AND trim(m.body)!=''",params![source,point],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(db_error)?.ok_or_else(missing)?;
+    let (name,body,parts)=tx.query_row("SELECT t.title,m.body,m.attachments FROM task t JOIN message m ON m.task_id=t.id WHERE t.id=?1 AND t.archived=0 AND m.sequence=?2 AND m.role='user' AND trim(m.body)!=''",params![source,point],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,super::sent_attachments::read(r,2)?))).optional().map_err(db_error)?.ok_or_else(missing)?;
+    let draft = parts
+        .as_deref()
+        .and_then(|v| code_one_protocol::pastes::editable(&body, v))
+        .unwrap_or(body);
     if draft.len() > code_one_protocol::pastes::MAX_DRAFT_BYTES {
         return Err(invalid(
             "This message exceeds the 1.25 MiB editable draft limit.",
@@ -86,7 +90,7 @@ pub(super) fn create(
     .map_err(db_error)?;
     tx.execute("INSERT INTO task_checkout(task,folder,identity) SELECT ?1,folder,identity FROM task_checkout WHERE task=?2",params![id,source]).map_err(db_error)?;
     tx.execute("INSERT INTO task_tool_mode(task,mode) SELECT ?1,CASE WHEN mode='build_unrestricted' THEN 'build' ELSE mode END FROM task_tool_mode WHERE task=?2",params![id,source]).map_err(db_error)?;
-    tx.execute("INSERT INTO message(task_id,role,body) SELECT ?1,role,body FROM message WHERE task_id=?2 AND sequence<?3 ORDER BY sequence",params![id,source,point]).map_err(db_error)?;
+    tx.execute("INSERT INTO message(task_id,role,body,attachments) SELECT ?1,role,body,attachments FROM message WHERE task_id=?2 AND sequence<?3 ORDER BY sequence",params![id,source,point]).map_err(db_error)?;
     tx.execute("INSERT INTO fork_request(id,source,point,copied_through) SELECT ?1,?2,?3,coalesce(max(sequence),0) FROM message WHERE task_id=?1",params![id,source,point]).map_err(db_error)?;
     tx.execute(
         "INSERT INTO activity(task_id,detail) VALUES(?1,?2)",
