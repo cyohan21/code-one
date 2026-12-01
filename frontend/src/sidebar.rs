@@ -45,7 +45,7 @@ impl Side {
     fn clamp(self, width: f32, available: f32) -> f32 {
         let min = match self {
             Self::Inbox => 176.,
-            Self::Explorer => 96.,
+            Self::Explorer => EXPLORER_CONTENT_WIDTH,
         };
         width.clamp(min, available.max(min))
     }

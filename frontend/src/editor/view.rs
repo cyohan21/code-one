@@ -156,7 +156,7 @@ pub(super) fn editor(e: &Editor, preferred_width: f32, footer: Option<El>) -> El
     let content_width = if e.explorer.narrow {
         e.explorer.available_width
     } else {
-        width.min(crate::sidebar::EXPLORER_CONTENT_WIDTH)
+        crate::sidebar::EXPLORER_CONTENT_WIDTH
     };
     let mut content = col()
         .w(content_width)
