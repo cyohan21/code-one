@@ -9,6 +9,7 @@ enum Action {
     Projects,
     New,
     Export,
+    Import,
     Find,
     Fork,
     Selection,
@@ -20,6 +21,7 @@ enum Action {
 }
 const COMMANDS: &[(&str, Action)] = &[
     ("/new", Action::New),
+    ("/import", Action::Import),
     ("/export", Action::Export),
     ("/fork", Action::Fork),
     ("/find", Action::Find),
@@ -37,6 +39,7 @@ const COMMANDS: &[(&str, Action)] = &[
 ];
 fn available(s: &Workspace, a: Action) -> bool {
     match a {
+        Action::Import => s.connected && !s.importing,
         Action::Export | Action::Find => !s.starting(),
         Action::Fork => s
             .current
@@ -100,6 +103,7 @@ fn run(s: &mut Workspace, action: Action, tx: &mut Tx) {
         Action::Selection => {
             crate::editor::selection::attach(s, tx);
         }
+        Action::Import => crate::session_import::pick(s, tx),
         Action::Export => {
             if let Some(c) = s.current.as_ref() {
                 crate::session_export::start(s, tx, c.task.id.clone());

@@ -478,6 +478,16 @@ fn inbox(s: &Workspace) -> El {
         .gap(3.)
         .child(inbox_action(&glyph::EDIT, "New session", "new").on_press(new_session))
         .child(
+            inbox_action(
+                &glyph::ARROW_DOWN_TO_LINE,
+                "Import conversation…",
+                "import-markdown",
+            )
+            .help("Import a Markdown conversation")
+            .disabled(!s.connected || s.importing)
+            .on_press_tx(crate::session_import::pick),
+        )
+        .child(
             inbox_action(&CLOCK, "Automations", "automations")
                 .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::Automations)),
         );

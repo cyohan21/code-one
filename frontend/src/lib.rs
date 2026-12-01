@@ -10,11 +10,13 @@ mod management;
 mod native;
 mod new_drafts;
 mod permissions;
+mod picked_file;
 mod pictures;
 mod projects;
 mod providers;
 mod session_delete;
 mod session_export;
+mod session_import;
 mod sessions;
 mod settings;
 mod shell;
@@ -34,6 +36,7 @@ use std::{
 enum Event {
     Redraw,
     FileContext(composer::PickedText),
+    MarkdownFile(Result<Command, String>),
     ExportResult(Result<(), String>),
     #[cfg(not(target_arch = "wasm32"))]
     PreviewError(String),
@@ -94,6 +97,7 @@ pub struct Workspace {
     draft_exit: web::DraftExit,
     session_revision: i64,
     exporting: bool,
+    importing: bool,
     next_session_check: f64,
     editor_layout: bool,
     editor: editor::Editor,
@@ -295,6 +299,13 @@ impl Workspace {
                 file.apply(self);
                 self.finish_navigation();
             }
+            Event::MarkdownFile(result) => match result {
+                Ok(command) => self.send_command(command, false),
+                Err(error) => {
+                    self.importing = false;
+                    self.status = error;
+                }
+            },
             Event::ExportResult(outcome) => {
                 self.exporting = false;
                 if let Err(error) = outcome {
@@ -327,6 +338,22 @@ impl Workspace {
                 }
                 if serial {
                     self.busy = false;
+                }
+                if let Command::ImportMarkdown { id, .. } = cmd.as_ref() {
+                    self.importing = false;
+                    match reply {
+                        Ok(Reply::Saved) => {
+                            self.inbox_drawer = false;
+                            if self.editor_layout {
+                                self.show_panel(true);
+                            }
+                            self.navigate(Some(id.clone()));
+                            self.request(Command::List { archived: false });
+                        }
+                        Err(error) => self.status = error,
+                        _ => self.status = "Unexpected import response".into(),
+                    }
+                    return;
                 }
                 if let Command::Checkouts { project } = cmd.as_ref() {
                     location::receive(self, project, reply);

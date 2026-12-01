@@ -1,6 +1,6 @@
 use super::{MAX_DRAFT, Workspace};
 use crate::Event;
-use rune::{FileDialogOptions, FileHandle, Tx};
+use rune::{FileDialogOptions, Tx};
 
 #[derive(PartialEq)]
 struct Destination {
@@ -98,60 +98,12 @@ pub(super) fn pick(s: &mut Workspace, tx: &mut Tx) {
                 return;
             };
             tx.focus("composer", false);
-            #[cfg(not(target_arch = "wasm32"))]
-            std::thread::spawn(move || finish(read(&file)));
-            #[cfg(target_arch = "wasm32")]
-            wasm_bindgen_futures::spawn_local(async move {
-                finish(read(&file).await);
+            let name = file.name().to_owned();
+            crate::picked_file::load(file, limit(&name), move |r| {
+                finish(r.and_then(|bytes| from_bytes(&name, bytes)));
             });
         },
     );
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn read(file: &FileHandle) -> Result<Picked, String> {
-    use std::io::Read;
-    if let Some(path) = file.path()
-        && !path.is_file()
-    {
-        return Err("Choose a regular file.".into());
-    }
-    let mut bytes = Vec::new();
-    let limit = limit(file.name());
-    file.reader()
-        .and_then(|r| r.take(limit as u64 + 1).read_to_end(&mut bytes))
-        .map_err(|e| format!("Could not read {}: {e}", file.name()))?;
-    from_bytes(file.name(), bytes)
-}
-
-#[cfg(target_arch = "wasm32")]
-async fn read(file: &FileHandle) -> Result<Picked, String> {
-    use wasm_bindgen::JsCast;
-    use wasm_bindgen_futures::JsFuture;
-    let js = file
-        .js_file()
-        .ok_or("The browser could not open this file.")?;
-    let blob = match js.dyn_into::<web_sys::Blob>() {
-        Ok(blob) => blob,
-        Err(js) => {
-            let handle = js
-                .dyn_into::<web_sys::FileSystemFileHandle>()
-                .map_err(|_| "The browser could not open this file.")?;
-            JsFuture::from(handle.get_file())
-                .await
-                .map_err(|_| "The browser could not read this file.")?
-                .dyn_into::<web_sys::Blob>()
-                .map_err(|_| "The selected item is not a file.")?
-        }
-    };
-    if blob.size() > limit(file.name()) as f64 {
-        return Err("The selected file exceeds the attachment size limit.".into());
-    }
-    let bytes = JsFuture::from(blob.array_buffer())
-        .await
-        .map_err(|_| "Could not read the file.")?;
-    let bytes = web_sys::js_sys::Uint8Array::new(&bytes).to_vec();
-    from_bytes(file.name(), bytes)
 }
 
 fn limit(name: &str) -> usize {
