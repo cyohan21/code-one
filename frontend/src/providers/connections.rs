@@ -133,7 +133,7 @@ impl Providers {
             None
         }
     }
-    pub fn chat_picker(&self) -> El {
+    pub fn chat_picker(&self, expanded_label: bool) -> El {
         let c = &self.connections;
         let selected = c.selection();
         let title = selected
@@ -146,8 +146,15 @@ impl Providers {
                 name(id)
             }
         });
-        let mut pane = col().w_fit().shrink().min_w(0.).child(
-            crate::composer::picker("chat-model", provider, title)
+        let mut pane = if expanded_label {
+            col().w_full()
+        } else {
+            col().w_fit()
+        }
+        .shrink()
+        .min_w(0.)
+        .child(
+            crate::composer::picker("chat-model", provider, title, expanded_label)
                 .label("Choose AI model")
                 .on_press(|s: &mut Workspace| {
                     s.providers.connections.picker = !s.providers.connections.picker;

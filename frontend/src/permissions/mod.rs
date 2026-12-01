@@ -84,7 +84,7 @@ impl Permissions {
     }
     pub fn mode_view(&self, _cx: &mut Cx<Workspace>) -> El {
         let mut c = col().gap(4.).child(
-            crate::composer::picker("agent-mode", None, mode_label(&self.mode))
+            crate::composer::picker("agent-mode", None, mode_label(&self.mode), false)
                 .disabled(self.busy)
                 .on_press(|s: &mut Workspace| s.permissions.expanded = !s.permissions.expanded),
         );

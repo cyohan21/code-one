@@ -190,14 +190,14 @@ pub(super) fn menu(anchor: &str, width: f32) -> El {
         &k.elevation.floating,
     )
 }
-pub(super) fn picker(key: &str, prefix: Option<&str>, title: &str) -> El {
+pub(super) fn picker(key: &str, prefix: Option<&str>, title: &str, expanded_label: bool) -> El {
     let p = &kit().c;
-    row()
+    let trigger = row()
         .key(key)
         .role("button")
         .label(title)
         .focusable(true)
-        .h(28.)
+        .min_h(28.)
         .pl(11.)
         .pr(7.)
         .gap(4.)
@@ -206,21 +206,34 @@ pub(super) fn picker(key: &str, prefix: Option<&str>, title: &str) -> El {
         .center_y()
         .radius(6.)
         .hover(p.hover)
-        .press(p.pressed)
-        .children(prefix.map(|prefix| {
-            text(format!("{prefix}  /"))
-                .font(FONT)
-                .color(p.text_faint)
-                .truncate_fade()
-        }))
-        .child(
-            text(title.to_owned())
+        .press(p.pressed);
+    let trigger = if expanded_label {
+        let caption = prefix.map_or_else(|| title.to_owned(), |p| format!("{p}  /  {title}"));
+        trigger.w_full().child(
+            text(caption)
                 .font(FONT)
                 .color(p.text_muted)
                 .shrink()
-                .truncate_fade(),
+                .min_w(0.)
+                .wrap_anywhere(),
         )
-        .child(icon(&icons::CHEVRON_DOWN, 16.).color(p.icon_muted))
+    } else {
+        trigger
+            .children(prefix.map(|prefix| {
+                text(format!("{prefix}  /"))
+                    .font(FONT)
+                    .color(p.text_faint)
+                    .truncate_fade()
+            }))
+            .child(
+                text(title.to_owned())
+                    .font(FONT)
+                    .color(p.text_muted)
+                    .shrink()
+                    .truncate_fade(),
+            )
+    };
+    trigger.child(icon(&icons::CHEVRON_DOWN, 16.).color(p.icon_muted))
 }
 fn stop(s: &mut Workspace) {
     if s.running()
@@ -233,7 +246,9 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let k = kit();
     let p = &k.c;
     let running = s.running();
-    let field = text_input(history::field(s), FONT)
+    let compact = s.compact_composer;
+    let draft = history::field(s);
+    let field = text_input(draft, FONT)
         .spans(spans(s))
         .key("composer")
         .label("Task prompt")
@@ -246,7 +261,12 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             p.text_faint,
         )
         .w_full()
-        .min_h(44.)
+        .wrap_anywhere()
+        .min_h(if compact && draft.text.is_empty() {
+            64.
+        } else {
+            44.
+        })
         .pl(16.)
         .pr(12.)
         .pt(16.)
@@ -272,6 +292,14 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         });
     let form = col()
         .key("prompt-form")
+        .on_layout_tx(|s: &mut Workspace, rect, tx| {
+            let compact = rect[2] < 520.;
+            if s.compact_composer == compact {
+                tx.live_only();
+            } else {
+                s.compact_composer = compact;
+            }
+        })
         .role("form")
         .w_full()
         .max_w(720.)
@@ -364,11 +392,14 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .child(icon(&icons::PLUS, 16.).color(p.icon_muted)),
         )
         .child(s.permissions.mode_view(cx))
-        .child(s.providers.chat_picker())
+        .children((!compact).then(|| s.providers.chat_picker(false)))
         .child(crate::activity::indicator(s))
         .child(el().grow(1.))
         .child(submit);
-    form = form.child(s.permissions.review_view(cx)).child(toolbar);
+    form = form
+        .child(s.permissions.review_view(cx))
+        .children(compact.then(|| col().w_full().px(8.).child(s.providers.chat_picker(true))))
+        .child(toolbar);
     if let Some(menu) = history::menu(s) {
         return form.child(menu);
     }

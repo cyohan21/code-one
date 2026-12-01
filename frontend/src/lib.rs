@@ -115,6 +115,7 @@ pub struct Workspace {
     compact_agent_panel: bool,
     window_width: f32,
     panel_width: f32,
+    compact_composer: bool,
     resize_start: f32,
     queue: VecDeque<Command>,
     busy: bool,

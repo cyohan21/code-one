@@ -892,6 +892,7 @@ fn conversation_message(role: &str, source: &str, hit: Option<std::ops::Range<us
                     row().w_full().justify_end().child(
                         text(source.to_owned())
                             .key("user-bubble")
+                            .wrap_anywhere()
                             .text_highlights(mark())
                             .role("note")
                             .label("Your message")
@@ -935,6 +936,7 @@ fn conversation_message(role: &str, source: &str, hit: Option<std::ops::Range<us
             .child(text(role).font(tok::type_::LABEL).color(p.text_secondary))
             .child(
                 text(source)
+                    .wrap_anywhere()
                     .text_highlights(mark())
                     .selectable(true)
                     .w_full()
@@ -946,14 +948,21 @@ fn conversation_message(role: &str, source: &str, hit: Option<std::ops::Range<us
 fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     let p = palette();
     let compose = crate::composer::view(s, _cx);
+    let gutter = if s.editor_layout { 12. } else { 24. };
     let mut body = col()
         .key("agent-conversation-panel")
+        .w_full()
+        .min_w(0.)
         .grow(1.)
         .shrink()
         .h_full()
         .fill(p.bg);
     if let Some(task) = s.current.as_ref().filter(|c| !c.task.parked) {
-        let mut messages = col().w_full().max_w(720.).px(12.).gap(10.);
+        let mut messages = col()
+            .w_full()
+            .max_w(720.)
+            .px(if s.editor_layout { 0. } else { 12. })
+            .gap(10.);
         if let Some(anchor) = task.older {
             let id = task.task.id.clone();
             messages = messages.child(button("Earlier messages", "older-messages").on_press(
@@ -1050,7 +1059,8 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     text(&run.error)
                         .role("alert")
                         .w_full()
-                        .wrap()
+                        .wrap_anywhere()
+                        .selectable(true)
                         .color(p.text_secondary),
                 );
                 if run.state == "failed" && task.messages.last().is_some_and(|m| m.role == "user") {
@@ -1139,7 +1149,7 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     .shrink()
                     .min_h(0.)
                     .w_full()
-                    .px(24.)
+                    .px(gutter)
                     .pt(8.)
                     .items_center()
                     .key("transcript-scroll")
@@ -1162,9 +1172,16 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     });
                 })
             }))
-            .child(col().w_full().items_center().px(24.).pt(12.).child(compose));
+            .child(
+                col()
+                    .w_full()
+                    .items_center()
+                    .px(gutter)
+                    .pt(12.)
+                    .child(compose),
+            );
     } else {
-        body = body.px(24.).py(12.).gap(12.);
+        body = body.px(gutter).py(12.).gap(12.);
         let draft = col()
             .w_full()
             .max_w(720.)
@@ -1203,6 +1220,9 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     if !s.status.is_empty() {
         body = body.child(
             text(s.status.to_string())
+                .w_full()
+                .px(gutter)
+                .wrap_anywhere()
                 .opacity(s.status.opacity())
                 .font(tok::type_::LABEL)
                 .color(p.text_secondary),
