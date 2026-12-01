@@ -1,15 +1,19 @@
 //! Restore tab positions after opening the session’s verified directory.
 use super::{Editor, Workspace, open_file, recovery::Action, view::file_icon};
-use rune::{El, TextStyle, Tx, el, icon, row, text, time::Instant};
+use rune::{El, ScrollPos, TextStyle, Tx, col, el, icon, row, text, time::Instant};
+use rune_kit::{ScrollBar, ScrollBarStyle};
 use rune_theme_opencode::icons;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, time::Duration};
+use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
+
+const TAB_STRIP: &str = "editor-tab-strip";
 #[derive(Default)]
 pub(super) struct SessionState {
     lazy: BTreeMap<String, Value>,
     first: Option<String>,
     sent: Value,
     dirty_since: Option<Instant>,
+    tab_scroll: Rc<Cell<ScrollPos>>,
 }
 impl SessionState {
     pub(super) fn saving_view(&self) -> bool {
@@ -143,7 +147,7 @@ impl Editor {
         if self.files.is_empty() && self.session.lazy.is_empty() {
             return None;
         }
-        let mut line = row().w_full().h(34.).px(6.).gap(4.).center_y().scroll_x();
+        let mut line = row().h(34.).px(6.).gap(4.).center_y();
         let mut paths = self
             .files
             .keys()
@@ -210,18 +214,51 @@ impl Editor {
                         .a11y_hidden(),
                 )
                 .on_press(move |s: &mut Workspace| close_tab(s, &target));
-            line = line.child(
-                row()
-                    .h(26.)
-                    .pr(2.)
-                    .center_y()
-                    .radius(5.)
-                    .fill(if selected { c.layer_03 } else { c.layer_02 })
-                    .child(select)
-                    .child(close),
-            );
+            let chip_key = format!("tab-chip/{path}");
+            let mut chip = row()
+                .key(&chip_key)
+                .h(26.)
+                .pr(2.)
+                .center_y()
+                .radius(5.)
+                .fill(if selected { c.layer_03 } else { c.layer_02 })
+                .child(select)
+                .child(close);
+            if selected {
+                chip = chip.child(el().absolute(0., 0.).a11y_hidden().on_mount(
+                    move |_: &mut Workspace, tx| tx.scroll_into_view_in(TAB_STRIP, &chip_key),
+                ));
+            }
+            line = line.child(chip);
         }
-        Some(line)
+        let position = self.session.tab_scroll.clone();
+        let strip = col()
+            .key(TAB_STRIP)
+            .w_full()
+            .h(34.)
+            .scroll_x()
+            .on_scroll_offset(move |at| position.set(at))
+            .on_wheel(|s: &mut Workspace, ev, tx| {
+                let position = &s.editor.session.tab_scroll;
+                let mut at = position.get();
+                if at.max[0] <= 0. || ev.dy.abs() <= ev.dx.abs() || ev.mods.ctrl || ev.mods.cmd {
+                    return false;
+                }
+                at.offset[0] = (at.offset[0] - ev.dy).clamp(0., at.max[0]);
+                position.set(at);
+                tx.scroll_to_x(TAB_STRIP, at.offset[0]);
+                tx.live_only();
+                true
+            })
+            .child(line)
+            .scroll_bar_styled(
+                ScrollBarStyle::native(c.border_muted, c.border_strong)
+                    .horizontal()
+                    .inside()
+                    .webkit_parts(4., 0.5, 4.)
+                    .always_visible(),
+            );
+        Some(strip)
     }
     fn tab_dirty(&self, path: &str) -> bool {
         self.files.get(path).is_some_and(|b| b.dirty)
