@@ -307,13 +307,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         .grow(1.)
         .shrink()
         .min_h(0.)
-        .pt(if s.settings.is_some() {
-            24.
-        } else if cfg!(target_arch = "wasm32") {
-            4.
-        } else {
-            8.
-        })
+        .pt(if cfg!(target_arch = "wasm32") { 4. } else { 8. })
         .pb(8.)
         .pr(8.)
         .pl(if show_inbox { 0. } else { 8. })
