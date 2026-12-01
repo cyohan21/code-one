@@ -1,8 +1,5 @@
 //! Reopen workspace tabs only after the user has granted that directory again.
-use super::{
-    Editor, Workspace, open_file,
-    view::{button, small},
-};
+use super::{Editor, Workspace, open_file, view::button_with_text_color};
 use rune::{El, Tx, row, time::Instant};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, time::Duration};
@@ -154,16 +151,25 @@ impl Editor {
             } else {
                 title.into()
             };
-            if Some(path) == self.active.as_ref() {
-                line = line.child(small(&title).px(8.));
+            let selected = Some(path) == self.active.as_ref();
+            let colors = &crate::appearance::kit().c;
+            let color = if selected {
+                colors.text_accent
             } else {
-                let path = path.clone();
-                line = line.child(
-                    button(&title, &format!("file-tab/{path}"))
-                        .label(path.clone())
-                        .on_press(move |s: &mut Workspace| open_file(s, &path)),
-                );
+                colors.text_base
+            };
+            let path = path.clone();
+            let mut tab = button_with_text_color(&title, &format!("file-tab/{path}"), color)
+                .label(path.clone())
+                .on_press(move |s: &mut Workspace| {
+                    if s.editor.active.as_ref() != Some(&path) {
+                        open_file(s, &path);
+                    }
+                });
+            if selected {
+                tab = tab.current(rune::Current::True);
             }
+            line = line.child(tab);
         }
         Some(line)
     }

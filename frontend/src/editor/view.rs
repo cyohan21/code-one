@@ -20,6 +20,10 @@ pub(super) fn tone(name: &str) -> rune::Color {
 use serde_json::json;
 
 pub(super) fn button(label: &str, key: &str) -> El {
+    button_with_text_color(label, key, tone("text-text-base"))
+}
+
+pub(super) fn button_with_text_color(label: &str, key: &str, color: rune::Color) -> El {
     el().key(key)
         .role("button")
         .label(label)
@@ -31,11 +35,7 @@ pub(super) fn button(label: &str, key: &str) -> El {
         .fill(tone("background-bg-base"))
         .hover(tone("overlay-simple-overlay-hover"))
         .press(tone("overlay-simple-overlay-pressed"))
-        .child(
-            text(label.to_owned())
-                .font(UI_SMALL)
-                .color(tone("text-text-base")),
-        )
+        .child(text(label.to_owned()).font(UI_SMALL).color(color))
 }
 pub(super) fn small(label: &str) -> El {
     text(label.to_owned())
