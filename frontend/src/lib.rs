@@ -784,6 +784,9 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
         s.handle(event);
         changed = true;
     }
+    if s.connected {
+        changed |= projects::Projects::save_title(s);
+    }
     if std::mem::take(&mut s.reveal_tail) {
         tx.scroll_to_bottom_instant("transcript-scroll");
     }

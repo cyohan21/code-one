@@ -66,13 +66,12 @@ impl Projects {
                 .group_opacity(0., 1.)
                 .child(rune::icon(&PENCIL, 15.).color(kit().c.icon_base))
                 .disabled(self.busy)
-                .on_press({
+                .on_press_tx({
                     let id = id.to_owned();
                     let name = name.to_owned();
-                    move |s: &mut Workspace| {
+                    move |s: &mut Workspace, tx| {
                         Projects::manage(s);
-                        s.projects.editing = Some(id.clone());
-                        s.projects.rename = TextEdit::new(&name);
+                        s.projects.edit(&id, &name, tx);
                     }
                 });
             let mut branch = col()

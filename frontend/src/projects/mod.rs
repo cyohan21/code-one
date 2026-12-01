@@ -17,6 +17,9 @@ pub struct Projects {
     choosing: bool,
     pub(crate) moving: Option<String>,
     rename: TextEdit,
+    saved_title: String,
+    attempted_title: Option<String>,
+    after_title: Option<dialog::AfterTitle>,
     confirm: Option<String>,
     busy: bool,
     error: String,
@@ -99,6 +102,7 @@ impl Projects {
     pub fn receive(&mut self, mut reply: Value) {
         self.busy = false;
         if let Some(error) = reply["error"].as_str() {
+            self.after_title = None;
             self.error = error.into();
             return;
         }
@@ -121,16 +125,10 @@ impl Projects {
             Some("projects.delete" | "projects.select") => self.dismiss(),
             _ => {}
         }
-        if let Some(id) = &self.editing
-            && let Some(p) = entries(&reply, "projects")
-                .iter()
-                .find(|p| p["id"].as_str() == Some(id))
-            && matches!(
-                reply["action"].as_str(),
-                Some("projects.create" | "projects.rename")
-            )
+        if reply["action"] == "projects.rename"
+            && let Some(name) = self.attempted_title.take()
         {
-            self.rename = TextEdit::new(string(p, "name"));
+            self.saved_title = name;
         }
         let explicit = matches!(
             reply["action"].as_str(),
@@ -231,10 +229,8 @@ impl Projects {
                 info = info.child(
                     button("Edit", &format!("project-edit-{id}"))
                         .disabled(self.busy)
-                        .on_press(move |s: &mut Workspace| {
-                            s.projects.editing = Some(project.clone());
-                            s.projects.rename = TextEdit::new(&name);
-                            s.projects.confirm = None;
+                        .on_press_tx(move |s: &mut Workspace, tx| {
+                            s.projects.edit(&project, &name, tx);
                         }),
                 );
             }
@@ -252,12 +248,16 @@ impl Projects {
     }
     fn details(&self, p: &Value, skills: &[String]) -> El {
         let id = string(p, "id");
-        let save_id = id.to_owned();
-        let name = row().w_full().center_y().gap(8.)
-            .child(input(&self.rename, "project-rename", "Edit project name", "Name", self.busy, |p| &mut p.rename).grow(1.).shrink().min_w(0.))
-            .child(button("Save name", &format!("rename-{id}"))
-                .disabled(self.busy || self.rename.text.trim().is_empty() || self.rename.text.trim()==string(p,"name"))
-                .on_press(move |s: &mut Workspace| send(s,json!({"action":"projects.rename","project":save_id,"name":s.projects.rename.text.trim()}))));
+        let name = input(
+            &self.rename,
+            "project-rename",
+            "Edit project name",
+            "Name",
+            false,
+            |p| &mut p.rename,
+        )
+        .single_line()
+        .on_submit(|s: &mut Workspace, _| Self::finish_title(s, dialog::AfterTitle::Close));
         let mut folders = card().child(
             row()
                 .w_full()
@@ -319,8 +319,7 @@ impl Projects {
             inherited = inherited.child(
                 button("Register a skill", "folder-register-skill").on_press(
                     |s: &mut Workspace| {
-                        s.projects.dismiss();
-                        s.open_settings(crate::settings::Page::Skills);
+                        Projects::finish_title(s, dialog::AfterTitle::RegisterSkill);
                     },
                 ),
             );
@@ -335,17 +334,9 @@ impl Projects {
                 .child(action(self,caption,format!("folder-skill-{id}-{name}"),json!({"action":"projects.skill","project":id,"name":name,"enabled":!attached}))
                     .label(format!("{caption} {name}"))));
         }
-        let target = id.to_owned();
-        let new_session = button("New session here", &format!("new-session-in-{id}"))
-            .disabled(self.busy)
-            .on_press(move |s: &mut Workspace| {
-                if s.projects.selected().as_deref() == Some(&target) {
-                    s.projects.dismiss();
-                    s.navigate(None);
-                } else {
-                    send(s, json!({"action":"projects.select","project":target}));
-                }
-            });
+        let new_session = button("New session here", &format!("new-session-in-{id}")).on_press(
+            |s: &mut Workspace| Projects::finish_title(s, dialog::AfterTitle::NewSession),
+        );
         let mut view = col()
             .w_full()
             .gap(14.)
@@ -389,9 +380,9 @@ impl Projects {
                 .child(new_session)
                 .child(
                     crate::shell::button("Done", &format!("project-done-{id}"))
-                        .disabled(self.busy)
+                        .default_button()
                         .on_press(|s: &mut Workspace| {
-                            s.projects.dismiss();
+                            Projects::finish_title(s, dialog::AfterTitle::Close)
                         }),
                 );
         }

@@ -10,12 +10,79 @@ pub(super) enum Mode {
     Manage,
 }
 
+pub(super) enum AfterTitle {
+    Close,
+    NewSession,
+    RegisterSkill,
+}
+
 impl Projects {
+    pub(super) fn edit(&mut self, id: &str, name: &str, tx: &mut Tx) {
+        self.editing = Some(id.to_owned());
+        self.rename = TextEdit::new(name);
+        self.saved_title = name.to_owned();
+        self.attempted_title = None;
+        self.after_title = None;
+        self.confirm = None;
+        tx.focus_when_shown("project-rename", true);
+    }
+
+    pub(super) fn finish_title(s: &mut Workspace, after: AfterTitle) {
+        if !s.projects.busy {
+            s.projects.attempted_title = None; // Allow an explicit retry after a failed write.
+        }
+        s.projects.after_title = Some(after);
+        Self::save_title(s);
+    }
+
+    pub(crate) fn save_title(s: &mut Workspace) -> bool {
+        let p = &mut s.projects;
+        let Some(id) = p.editing.as_deref() else {
+            return false;
+        };
+        if p.busy {
+            return false;
+        }
+        let title = p.rename.text.trim();
+        if title.is_empty() || title.len() > 256 {
+            if p.after_title.take().is_some() {
+                p.error = "Enter a project name of up to 256 bytes.".into();
+                return true;
+            }
+            return false;
+        }
+        if title != p.saved_title {
+            if p.attempted_title.as_deref() == Some(title) {
+                return false;
+            }
+            let request = json!({"action":"projects.rename","project":id,"name":title});
+            p.attempted_title = Some(title.to_owned());
+            send(s, request);
+            return true;
+        }
+        let Some(after) = p.after_title.take() else {
+            return false;
+        };
+        let id = id.to_owned();
+        p.dismiss();
+        match after {
+            AfterTitle::Close => {}
+            AfterTitle::RegisterSkill => s.open_settings(crate::settings::Page::Skills),
+            AfterTitle::NewSession if s.projects.selected().as_deref() == Some(&id) => {
+                s.navigate(None)
+            }
+            AfterTitle::NewSession => send(s, json!({"action":"projects.select","project":id})),
+        }
+        true
+    }
+
     pub(super) fn dismiss(&mut self) {
         self.dialog = None;
         self.name.clear();
         self.pending.clear();
         self.editing = None;
+        self.attempted_title = None;
+        self.after_title = None;
         self.confirm = None;
         self.error.clear();
     }
@@ -172,8 +239,15 @@ impl Projects {
             .width(520.)
             .fit()
             .open(true)
-            .close_disabled(self.busy)
-            .on_close(|s: &mut Workspace| s.projects.dismiss())
+            .close_disabled(self.busy && self.editing.is_none())
+            .on_close(|s: &mut Workspace| {
+                let title = s.projects.rename.text.trim();
+                if s.projects.editing.is_some() && !title.is_empty() && title.len() <= 256 {
+                    Self::finish_title(s, AfterTitle::Close);
+                } else {
+                    s.projects.dismiss();
+                }
+            })
             .child(body)
             .build(kit(), overlays);
     }
