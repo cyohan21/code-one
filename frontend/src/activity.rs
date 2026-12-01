@@ -75,23 +75,18 @@ pub(crate) fn view(s: &Workspace, log: &Log) -> El {
     let back = if log.traces {
         "Back to activity"
     } else {
-        "Back to task"
+        "Session"
     };
-    let mut top = row()
-        .w_full()
-        .center_y()
-        .gap(5.)
-        .flex_wrap()
-        .child(ghost(back, "close-activity").on_press(|s: &mut Workspace| {
-            if let Some(log) = &mut s.activity
-                && log.traces
-            {
-                log.traces = false;
-            } else {
-                s.activity = None;
-            }
-        }))
-        .child(el().grow(1.));
+    let mut top = row().w_full().center_y().gap(5.).flex_wrap();
+    if let Some(id) = &log.id {
+        let export = id.clone();
+        top = top.child(
+            ghost("Save a copy", "activity-save")
+                .disabled(s.exporting)
+                .on_press_tx(move |s, tx| session_export::activity(s, tx, export.clone())),
+        );
+    }
+    top = top.child(el().grow(1.));
     if let Some(id) = &log.id {
         if !log.traces {
             top = top.child(ghost("View traces", "activity-traces").on_press(
@@ -114,21 +109,21 @@ pub(crate) fn view(s: &Workspace, log: &Log) -> El {
                 },
             ));
         }
-        let export = id.clone();
         let refresh = id.clone();
-        top = top
-            .child(
-                ghost("Refresh", "activity-refresh")
-                    .on_press(move |s: &mut Workspace| refresh_if_visible(s, &refresh)),
-            )
-            .child(
-                ghost("Save a copy", "activity-save")
-                    .disabled(s.exporting)
-                    .on_press_tx(move |s, tx| {
-                        session_export::activity(s, tx, export.clone());
-                    }),
-            );
+        top = top.child(
+            ghost("Refresh", "activity-refresh")
+                .on_press(move |s: &mut Workspace| refresh_if_visible(s, &refresh)),
+        );
     }
+    top = top.child(ghost(back, "close-activity").on_press(|s: &mut Workspace| {
+        if let Some(log) = &mut s.activity
+            && log.traces
+        {
+            log.traces = false;
+        } else {
+            s.activity = None;
+        }
+    }));
     let mut body = col()
         .key("activity-log")
         .w_full()
