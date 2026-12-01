@@ -821,7 +821,7 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     }
     s.now = now;
     if s.intro {
-        let deadline = *s.intro_until.get_or_insert(now + 1.8);
+        let deadline = *s.intro_until.get_or_insert(now + 2.0);
         if now >= deadline {
             s.intro = false;
             s.intro_until = None;

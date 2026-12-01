@@ -367,6 +367,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 .center()
                 .gap(9.)
                 .fill(kit().c.bg_deep)
+                .sequence(rune::Sequence::new(INTRO_FADE_OUT).delay(1.55))
                 .child(brand::wordmark(brand::Size::Display))
                 .child(
                     text("by Openly")
@@ -388,6 +389,13 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         ),
     )
 }
+
+const INTRO_FADE_OUT: &[rune::Beat] = &[
+    rune::Beat::new(0.0).opacity(1.0),
+    rune::Beat::new(0.45)
+        .opacity(0.0)
+        .easing(rune::Easing::EASE_IN),
+];
 
 pub(super) fn ghost(label: &str, key: &str) -> El {
     rune_kit::Button::new(label)
