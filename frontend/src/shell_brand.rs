@@ -55,13 +55,13 @@ pub(super) fn wordmark(size: Size) -> El {
         oklch(0.47, 0.11, 160.0)
     };
     let cache = match size {
-        Size::Compact => "code-one-titlebar-wordmark",
+        Size::Compact => "code-one-sidebar-wordmark",
         Size::Display => "code-one-wordmark",
     };
     memo(cache, (ink, accent), || {
         let mut mark = el().role("img").label_static("Code: One");
         if matches!(size, Size::Compact) {
-            // A cached nearest-neighbour texture keeps the persistent titlebar to one quad.
+            // A cached nearest-neighbour texture draws the sidebar title in one quad.
             let width = LETTERING.iter().map(|g| g[0].len()).sum::<usize>() + LETTERING.len() + 1;
             let texture = compact_texture(width, ink, accent);
             return mark
@@ -93,7 +93,7 @@ pub(super) fn wordmark(size: Size) -> El {
 }
 
 // Rune compares image handles when it verifies a reused region. Keep a stable handle
-// for the current palette even if the titlebar subtree is independently rebuilt.
+// for the current palette even if the sidebar subtree is independently rebuilt.
 fn compact_texture(width: usize, ink_color: Color, accent: Color) -> rune::Pixels {
     type Tile = (Color, Color, rune::Pixels);
     thread_local! { static TILE: std::cell::RefCell<Option<Tile>> = const { std::cell::RefCell::new(None) }; }

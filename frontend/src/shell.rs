@@ -51,8 +51,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         } else {
             8.
         })
-        .fill(kit().c.bg_deep)
-        .leading(brand::wordmark(brand::Size::Compact));
+        .fill(kit().c.bg_deep);
     let drawer = !s.editor_layout && s.narrow_window && s.inbox_drawer;
     if !s.editor_layout && s.narrow_window && !drawer {
         bar = bar.leading(inbox_toggle(false));
@@ -462,27 +461,22 @@ fn sidebar_rail(s: &Workspace) -> El {
 
 fn inbox(s: &Workspace) -> El {
     let c = &kit().c;
+    let header = row()
+        .key("inbox-header")
+        .w_full()
+        .h(28.)
+        .center()
+        .child(brand::wordmark(brand::Size::Compact))
+        .child(inbox_toggle(true).pin(None, Some(0.), Some(19.), None));
     let mut inbox = col()
-        .w(248.)
-        .h_full()
-        .pt(16.)
+        .w_full()
+        .grow(1.)
+        .shrink()
+        .min_h(0.)
         .pl(11.)
         .pr(19.)
         .gap(3.)
-        .fill(c.bg_deep)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .child(
-                    inbox_action(&glyph::EDIT, "New session", "new")
-                        .grow(1.)
-                        .shrink()
-                        .min_w(0.)
-                        .on_press(new_session),
-                )
-                .child(inbox_toggle(true)),
-        )
+        .child(inbox_action(&glyph::EDIT, "New session", "new").on_press(new_session))
         .child(
             inbox_action(&CLOCK, "Automations", "automations")
                 .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::Automations)),
@@ -507,9 +501,18 @@ fn inbox(s: &Workspace) -> El {
         .min_h(0.)
         .grow(1.);
     let items = crate::new_drafts::cards(s, items.child(s.projects.sidebar(s)));
-    inbox
-        .child(session_list(s, items, None))
-        .child(settings_controls(s, false))
+    col()
+        .w(248.)
+        .h_full()
+        .pt(16.)
+        .gap(3.)
+        .fill(c.bg_deep)
+        .child(header)
+        .child(
+            inbox
+                .child(session_list(s, items, None))
+                .child(settings_controls(s, false)),
+        )
 }
 
 pub(super) fn session_list(s: &Workspace, mut items: El, project: Option<&str>) -> El {

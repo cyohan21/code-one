@@ -43,7 +43,6 @@ HOME = [
     ("draft", "workspace-panel"),
     ("titlebar", "titlebar"),
     ("titlebar-settings", "settings"),
-    ("code-one-titlebar-wordmark", "code-one-titlebar-wordmark"),
     ("code-one-wordmark", "code-one-wordmark"),
     ("composer", "prompt-form"),
 ]
@@ -97,7 +96,11 @@ def main():
                 a = render(reference, ["--code-one-preview"], env, args.output / "reference", "home", theme, None)
                 b = render(rebuild, [], env, args.output / "rebuild", "home", theme, None)
                 compare(a, b, HOME)
-                print(f"{theme} home matched six reference bounds and both surface fills.", flush=True)
+                x, y, w, h = b["inbox-header"]["rect"]
+                left, top, width, height = b["code-one-sidebar-wordmark"]["rect"]
+                if abs(left + width / 2 - x - w / 2) > 1 or abs(top + height / 2 - y - h / 2) > 1:
+                    raise ValueError("Wordmark is off-center in the sidebar header")
+                print(f"{theme} home matched reference bounds and fills, with a centered sidebar title.", flush=True)
             if args.fixture:
                 session = seed_reference_chat(args.fixture, root)
                 for theme in ("dark", "light"):
