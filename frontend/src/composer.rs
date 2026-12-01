@@ -173,6 +173,9 @@ pub(super) fn option(label: &str, key: &str) -> El {
                 .truncate_fade(),
         )
 }
+pub(super) fn choice(label: &str, key: &str, selected: bool) -> El {
+    crate::shell::picked(option(label, key), selected)
+}
 pub(super) fn menu(anchor: &str, width: f32) -> El {
     let k = kit();
     k.elevate(

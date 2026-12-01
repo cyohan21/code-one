@@ -169,10 +169,16 @@ impl Providers {
                 };
                 let request =
                     json!({"action":"choose","provider":id,"model":model_id,"host":row["host"]});
+                let picked = selected.is_some_and(|(provider, current)| {
+                    provider["id"] == row["id"]
+                        && provider["host"] == row["host"]
+                        && current["id"] == model["id"]
+                });
                 menu = menu.child(
-                    crate::composer::option(
+                    crate::composer::choice(
                         model["name"].as_str().unwrap_or(model_id),
                         &format!("model-{id}-{model_id}"),
+                        picked,
                     )
                     .on_press(move |s: &mut Workspace| send(s, request.clone())),
                 );

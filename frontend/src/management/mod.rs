@@ -158,6 +158,8 @@ fn button(label: &str, key: &str) -> El {
         .px(10.)
         .radius(6.)
         .fill(p.control_off)
+        .hover(crate::appearance::kit().c.hover)
+        .press(crate::appearance::kit().c.pressed)
         .child(text(label.to_owned()).font(tok::type_::LABEL).color(p.text))
 }
 fn label(value: impl Into<String>) -> El {

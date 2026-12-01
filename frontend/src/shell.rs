@@ -9,6 +9,14 @@ use rune::{Cx, El, ScrollSpec, TextStyle, col, el, icon, row, text, tok};
 use rune_kit::shell::WindowTitlebar;
 use rune_theme_opencode::icons as glyph;
 
+pub(super) fn picked(button: El, selected: bool) -> El {
+    if selected {
+        button.fill(kit().c.pressed).current(rune::Current::True)
+    } else {
+        button
+    }
+}
+
 pub(super) fn button(label: &str, key: &str) -> El {
     let p = palette();
     el().key(key)
@@ -20,6 +28,8 @@ pub(super) fn button(label: &str, key: &str) -> El {
         .h(32.)
         .radius(6.)
         .fill(p.control_off)
+        .hover(kit().c.hover)
+        .press(kit().c.pressed)
         .child(text(label.to_owned()).font(tok::type_::LABEL).color(p.text))
 }
 
@@ -60,26 +70,32 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         }));
         if s.editor_layout {
             bar = bar.trailing(
-                tool(
-                    &glyph::TERMINAL,
-                    if s.terminal_panel {
-                        "Hide terminal"
-                    } else {
-                        "Terminal"
-                    },
-                    "toggle-terminal",
+                picked(
+                    tool(
+                        &glyph::TERMINAL,
+                        if s.terminal_panel {
+                            "Hide terminal"
+                        } else {
+                            "Terminal"
+                        },
+                        "toggle-terminal",
+                    ),
+                    s.terminal_panel,
                 )
                 .on_press(|s: &mut Workspace| s.terminal_panel = !s.terminal_panel),
             );
             bar = bar.trailing(
-                tool(
-                    &glyph::LAYOUT_RIGHT,
-                    if s.panel_open() {
-                        "Hide agent"
-                    } else {
-                        "Show agent"
-                    },
-                    "toggle-agent",
+                picked(
+                    tool(
+                        &glyph::LAYOUT_RIGHT,
+                        if s.panel_open() {
+                            "Hide agent"
+                        } else {
+                            "Show agent"
+                        },
+                        "toggle-agent",
+                    ),
+                    s.panel_open(),
                 )
                 .on_press(|s: &mut Workspace| {
                     s.show_panel(!s.panel_open());
@@ -381,7 +397,7 @@ fn recents_header() -> El {
                 .size(36., 32.)
                 .hover_group()
                 .child(
-                    icon(&COMPOSE, 20.)
+                    icon(&COMPOSE, 16.)
                         .color(kit().c.icon_muted)
                         .group_color(kit().c.icon_base),
                 )
@@ -390,14 +406,17 @@ fn recents_header() -> El {
 }
 
 fn inbox_toggle(open: bool) -> El {
-    tool(
-        if open {
-            &glyph::LAYOUT_LEFT_FULL
-        } else {
-            &glyph::LAYOUT_LEFT
-        },
-        "Toggle inbox",
-        "toggle-inbox",
+    picked(
+        tool(
+            if open {
+                &glyph::LAYOUT_LEFT_FULL
+            } else {
+                &glyph::LAYOUT_LEFT
+            },
+            "Toggle inbox",
+            "toggle-inbox",
+        ),
+        open,
     )
     .expanded(open)
     .on_press(|s: &mut Workspace| {
@@ -411,15 +430,18 @@ fn inbox_toggle(open: bool) -> El {
 
 fn settings_controls(s: &Workspace, compact: bool) -> El {
     let controls = if compact { col() } else { row().center_y() };
-    let settings =
-        tool(&glyph::SETTINGS_GEAR, "Settings", "settings").on_press(|s: &mut Workspace| {
-            s.inbox_drawer = false;
-            if s.settings.is_some() {
-                s.settings = None;
-            } else {
-                s.open_settings(crate::settings::Page::General);
-            }
-        });
+    let settings = picked(
+        tool(&glyph::SETTINGS_GEAR, "Settings", "settings"),
+        s.settings.is_some(),
+    )
+    .on_press(|s: &mut Workspace| {
+        s.inbox_drawer = false;
+        if s.settings.is_some() {
+            s.settings = None;
+        } else {
+            s.open_settings(crate::settings::Page::General);
+        }
+    });
     let usage = s.providers.remaining().map(usage_ring);
     if compact {
         controls.children(usage).child(settings)

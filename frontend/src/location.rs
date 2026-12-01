@@ -174,11 +174,17 @@ fn branch(s: &Workspace, selected: Option<&str>, active: Option<&Checkout>) -> E
         for (index, folder) in s.location.folders.iter().enumerate() {
             let id = Some(folder.id.clone());
             let label = folder.branch.as_deref().unwrap_or("Project default");
+            let picked = id.as_deref() == selected || index == 0 && selected.is_none();
             menu = menu.child(
-                crate::composer::option(label, &format!("checkout-{}", folder.id))
+                crate::composer::choice(label, &format!("checkout-{}", folder.id), picked)
                     .help(folder.path.clone())
-                    .disabled(id.as_deref() == selected || index == 0 && selected.is_none())
-                    .on_press(move |s: &mut Workspace| set(s, id.clone())),
+                    .on_press(move |s: &mut Workspace| {
+                        if picked {
+                            s.location.menu = false;
+                        } else {
+                            set(s, id.clone());
+                        }
+                    }),
             );
         }
         if s.location.folders.is_empty() && selected.is_some() {

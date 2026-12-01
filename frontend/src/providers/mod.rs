@@ -311,6 +311,8 @@ fn button(title: &str, key: &str) -> El {
         .center()
         .radius(6.)
         .fill(crate::appearance::palette().control_off)
+        .hover(crate::appearance::kit().c.hover)
+        .press(crate::appearance::kit().c.pressed)
         .child(
             text(title.to_owned())
                 .font(tok::type_::LABEL)

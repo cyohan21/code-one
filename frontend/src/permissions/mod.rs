@@ -95,15 +95,18 @@ impl Permissions {
                 .focus_return("agent-mode");
             for m in ["plan", "manual", "build", "build_unrestricted"] {
                 let detail = mode_label(m);
+                let selected = self.mode == m;
                 let disabled = self.busy
-                    || self.mode == m
                     || (m == "build_unrestricted"
                         && (cfg!(target_arch = "wasm32") || self.task.is_none()));
                 menu = menu.child(
-                    crate::composer::option(detail, &format!("agent-mode-{m}"))
+                    crate::composer::choice(detail, &format!("agent-mode-{m}"), selected)
                         .disabled(disabled)
                         .on_press(move |s: &mut Workspace| {
                             s.permissions.expanded = false;
+                            if selected {
+                                return;
+                            }
                             if let Some(task) = s.permissions.task.clone() {
                                 if m == "build_unrestricted" {
                                     send(s, json!({"action":"tools.arm","task":task}));

@@ -125,11 +125,14 @@ impl Projects {
         ) {
             let current = task.project.as_deref() == target;
             options = options.child(
-                action(
-                    self,
-                    name,
-                    format!("move-folder-{}", target.unwrap_or("personal")),
-                    json!({"action":"projects.move_session","task":task.id,"project":target}),
+                shell::picked(
+                    action(
+                        self,
+                        name,
+                        format!("move-folder-{}", target.unwrap_or("personal")),
+                        json!({"action":"projects.move_session","task":task.id,"project":target}),
+                    ),
+                    current,
                 )
                 .disabled(current || self.busy),
             );

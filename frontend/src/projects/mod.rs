@@ -42,7 +42,7 @@ impl Projects {
             .as_str()
     }
     pub(super) fn selector(&self, project: Option<&str>) -> El {
-        let label = self.name_for(project).unwrap_or("Personal tasks");
+        let label = self.name_for(project).unwrap_or("No Project");
         let mut picker = col().w_fit().shrink().min_w(0.).child(
             crate::location::trigger("project-selection", "Choose project")
                 .child(crate::shell::project_badge(label))
@@ -61,7 +61,7 @@ impl Projects {
                 .role("menu")
                 .modal(true, |s: &mut Workspace| s.projects.choosing = false)
                 .focus_return("project-selection");
-            for (id, name) in std::iter::once((None, "Personal tasks")).chain(
+            for (id, name) in std::iter::once((None, "No Project")).chain(
                 entries(&self.snapshot, "projects")
                     .iter()
                     .filter_map(|p| Some((Some(p["id"].as_str()?), p["name"].as_str()?))),
@@ -70,11 +70,13 @@ impl Projects {
                 let key = format!("choose-project-{}", id.unwrap_or("personal"));
                 let id = id.map(str::to_owned);
                 menu = menu.child(
-                    crate::composer::option(name, &key)
-                        .disabled(selected || self.busy)
+                    crate::composer::choice(name, &key, selected)
+                        .disabled(self.busy)
                         .on_press(move |s: &mut Workspace| {
                             s.projects.choosing = false;
-                            send(s, json!({"action":"projects.select","project":id}));
+                            if !selected {
+                                send(s, json!({"action":"projects.select","project":id}));
+                            }
                         }),
                 );
             }
@@ -181,13 +183,16 @@ impl Projects {
         let current = self.snapshot["selected"].as_str();
         content = content.child(
             card().child(title("Personal tasks")).child(
-                button(
-                    if current.is_none() {
-                        "Selected"
-                    } else {
-                        "Select personal tasks"
-                    },
-                    "project-personal",
+                crate::shell::picked(
+                    button(
+                        if current.is_none() {
+                            "Selected"
+                        } else {
+                            "Select personal tasks"
+                        },
+                        "project-personal",
+                    ),
+                    current.is_none(),
                 )
                 .disabled(self.busy || current.is_none())
                 .on_press(|s: &mut Workspace| {
@@ -210,9 +215,12 @@ impl Projects {
                 .center_y()
                 .child(title(string(p, "name")).grow(1.))
                 .child(
-                    button(
-                        if selected { "Selected" } else { "Select" },
-                        &format!("project-select-{id}"),
+                    crate::shell::picked(
+                        button(
+                            if selected { "Selected" } else { "Select" },
+                            &format!("project-select-{id}"),
+                        ),
+                        selected,
                     )
                     .disabled(self.busy || selected)
                     .on_press({
@@ -421,6 +429,8 @@ fn button(caption: &str, key: &str) -> El {
         .px(10.)
         .radius(6.)
         .fill(p.control_off)
+        .hover(crate::appearance::kit().c.hover)
+        .press(crate::appearance::kit().c.pressed)
         .child(
             text(caption.to_owned())
                 .font(tok::type_::LABEL)
