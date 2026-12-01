@@ -33,7 +33,7 @@ pub(super) fn button(label: &str, key: &str) -> El {
         .child(text(label.to_owned()).font(tok::type_::LABEL).color(p.text))
 }
 
-use crate::sidebar::Side;
+use crate::sidebar;
 pub(super) const TITLEBAR_HEIGHT: f32 = if cfg!(target_arch = "wasm32") {
     30.
 } else {
@@ -70,7 +70,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         })
         .fill(kit().c.bg_deep);
     let inbox_max = s.window_width - if s.narrow_window { 40. } else { 328. };
-    let inbox_width = Side::Inbox.width(s.inbox_width, inbox_max);
+    let inbox_width = sidebar::width(s.inbox_width, inbox_max);
     let show_inbox = !s.editor_layout && !s.narrow_window && !s.inbox_hidden;
     let drawer = !s.editor_layout && s.narrow_window && s.inbox_drawer;
     let show_inbox_toggle = !s.editor_layout && s.narrow_window && !drawer;
@@ -170,15 +170,10 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         crate::settings::view(s, _cx)
     } else if s.editor_layout {
         let mut primary = col().grow(1.).shrink().h_full().child(
-            col()
-                .grow(1.)
-                .shrink()
-                .min_h(0.)
-                .w_full()
-                .child(s.editor.view(
-                    s.explorer_width,
-                    explorer_footer.then(|| settings_controls(s, false)),
-                )),
+            col().grow(1.).shrink().min_h(0.).w_full().child(
+                s.editor
+                    .view(explorer_footer.then(|| settings_controls(s, false))),
+            ),
         );
         if s.terminal_panel {
             primary = primary.child(col().h(224.).w_full().child(s.terminal.view(_cx)));
@@ -591,7 +586,7 @@ fn inbox(s: &Workspace, inbox_width: f32, inbox_max: f32) -> El {
                 .child(session_list(s, items, None))
                 .child(settings_controls(s, false)),
         )
-        .child(Side::Inbox.divider(inbox_width, inbox_max))
+        .child(sidebar::divider(inbox_width, inbox_max))
 }
 
 pub(super) fn session_list(s: &Workspace, mut items: El, project: Option<&str>) -> El {

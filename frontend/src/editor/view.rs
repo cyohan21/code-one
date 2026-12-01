@@ -73,7 +73,7 @@ pub(super) fn choose(s: &mut Workspace, tx: &mut Tx) {
     }
 }
 
-pub(super) fn editor(e: &Editor, preferred_width: f32, footer: Option<El>) -> El {
+pub(super) fn editor(e: &Editor, footer: Option<El>) -> El {
     if let Some(dialog) = e.exit_dialog() {
         return dialog;
     }
@@ -151,12 +151,10 @@ pub(super) fn editor(e: &Editor, preferred_width: f32, footer: Option<El>) -> El
                 .child(icon(&icons::FILE_TREE_ACTIVE, 16.).color(tone("icon-icon-muted")))
                 .on_press_tx(choose),
         );
-    let max = e.explorer.available_width - 300.;
-    let width = crate::sidebar::Side::Explorer.width(preferred_width, max);
     let content_width = if e.explorer.narrow {
         e.explorer.available_width
     } else {
-        crate::sidebar::EXPLORER_CONTENT_WIDTH
+        209.
     };
     let mut content = col()
         .w(content_width)
@@ -225,7 +223,7 @@ pub(super) fn editor(e: &Editor, preferred_width: f32, footer: Option<El>) -> El
     content = content.children(footer.map(|controls| controls.w_full().pl(4.).justify_start()));
     let side = col()
         .key("editor-tree")
-        .w(width)
+        .w(content_width)
         .h_full()
         .items_start()
         .border_sides([0., 1., 0., 0.], tone("border-border-base"))
@@ -294,8 +292,7 @@ pub(super) fn editor(e: &Editor, preferred_width: f32, footer: Option<El>) -> El
             body.child(pane)
         }
     } else {
-        body.child(side.child(crate::sidebar::Side::Explorer.divider(width, max)))
-            .child(pane)
+        body.child(side).child(pane)
     }
 }
 

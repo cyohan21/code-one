@@ -103,8 +103,8 @@ impl Editor {
             && (!self.explorer.narrow || self.explorer.narrow_tree)
     }
 
-    pub fn view(&self, width: f32, footer: Option<El>) -> El {
-        view::editor(self, width, footer)
+    pub fn view(&self, footer: Option<El>) -> El {
+        view::editor(self, footer)
     }
 
     pub fn receive(&mut self, response: Value) {
