@@ -2,8 +2,9 @@ use super::{
     Editor, Workspace, request,
     view::{button, small},
 };
+use crate::providers::{Providers, provider_name};
 use rune::time::Instant;
-use rune::{Cx, El, Tx, col};
+use rune::{El, Tx, col};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -12,6 +13,8 @@ pub(super) struct Suggestions {
     loaded: bool,
     pub(super) model: String,
     origin: String,
+    provider: String,
+    browsing: Option<String>,
     choices: Vec<String>,
     choice_origin: String,
     pub(super) error: String,
@@ -43,9 +46,12 @@ impl Editor {
     pub fn set_waker(&mut self, wake: rune::Waker) {
         self.wake = Some(wake);
     }
-    pub fn settings(&self, _: &mut Cx<Workspace>) -> El {
+    pub fn settings(&self, providers: &Providers) -> El {
         let i = &self.inline;
+        let saving = self.pending.values().any(|r| r["op"] == "inlineSet");
         let mut out = col()
+            .key("editor-inline-models")
+            .focusable(true)
             .w_full()
             .items_start()
             .gap(8.)
@@ -55,39 +61,61 @@ impl Editor {
         } else {
             out = out
                 .child(
-                    small(&format!("{} · {}", i.model, i.origin))
+                    small(&format!("{} · {}", provider_name(&i.provider), i.model))
                         .w_full()
                         .wrap(),
                 )
                 .child(
-                    button("Turn off", "editor-inline-off").on_press(|s: &mut Workspace| {
-                        s.editor.inline.stop();
-                        request(s, json!({"op":"inlineSet","enabled":false}));
-                    }),
+                    button("Turn off", "editor-inline-off")
+                        .disabled(saving)
+                        .on_press(|s: &mut Workspace| {
+                            s.editor.inline.stop();
+                            request(s, json!({"op":"inlineSet","enabled":false}));
+                        }),
                 );
         }
-        out = out
-            .child(small(
-                "Choose an Ollama model to send nearby code as you type. Tab accepts a suggestion.",
-            ).w_full().wrap())
-            .child(
-                button("Choose Ollama model", "editor-inline-models")
-                    .on_press(|s: &mut Workspace| request(s, json!({"op":"inlineModels"}))),
-            );
-        if !i.choice_origin.is_empty() {
-            out = out.child(small(&i.choice_origin).w_full().wrap());
-        }
-        for model in &i.choices {
-            let origin = i.choice_origin.clone();
-            let model = model.clone();
-            out = out.child(button(&model, &format!("inline-model/{model}")).on_press(
-                move |s: &mut Workspace| {
-                    request(
-                        s,
-                        json!({"op":"inlineSet","enabled":true,"origin":origin,"model":model}),
-                    )
-                },
+        out = out.child(small(
+            "Choose which provider receives the code around your cursor. Press Tab to accept a suggestion.",
+        ).w_full().wrap());
+        for (id, available) in providers.inline_sources() {
+            let source = id.to_owned();
+            let trigger = button(provider_name(id), &format!("inline-provider/{id}"))
+                .disabled(!available || saving)
+                .on_press(move |s: &mut Workspace| {
+                    let inline = &mut s.editor.inline;
+                    inline.choices.clear();
+                    inline.choice_origin.clear();
+                    inline.error.clear();
+                    inline.browsing = Some(source.clone());
+                    request(s, json!({"op":"inlineModels","provider":source}));
+                });
+            out = out.child(crate::shell::picked(
+                trigger,
+                i.browsing.as_deref() == Some(id),
             ));
+            if i.browsing.as_deref() != Some(id) {
+                continue;
+            }
+            if self
+                .pending
+                .values()
+                .any(|r| r["op"] == "inlineModels" && r["provider"] == id)
+            {
+                out = out.child(small("Loading models…"));
+            }
+            if !i.choice_origin.is_empty() {
+                out = out.child(small(&i.choice_origin).w_full().wrap());
+            }
+            for model in &i.choices {
+                let selection = json!({"op":"inlineSet","enabled":true,"provider":id,"origin":i.choice_origin,"model":model});
+                let option = button(model, &format!("inline-model/{id}/{model}"))
+                    .disabled(saving)
+                    .on_press(move |s: &mut Workspace| request(s, selection.clone()));
+                out = out.child(crate::shell::picked(
+                    option,
+                    i.provider == id && i.model == *model && i.origin == i.choice_origin,
+                ));
+            }
         }
         if !i.error.is_empty() {
             out = out.child(small(&i.error));
@@ -192,6 +220,9 @@ impl Editor {
             }
             return;
         }
+        if op == "inlineModels" && request["provider"].as_str() != self.inline.browsing.as_deref() {
+            return;
+        }
         if let Some(err) = r["error"].as_str() {
             self.inline.error = err.into();
             return;
@@ -202,6 +233,10 @@ impl Editor {
             "inlineSettings" | "inlineSet" => {
                 self.inline.stop();
                 self.inline.origin = super::string(value, "origin");
+                self.inline.provider = value["provider"].as_str().unwrap_or("ollama").into();
+                if op == "inlineSet" {
+                    self.inline.browsing = None;
+                }
                 self.inline.model = super::string(value, "model");
                 self.inline.choices.clear();
                 self.inline.choice_origin.clear();
@@ -216,7 +251,7 @@ impl Editor {
                     .map(str::to_string)
                     .collect();
                 if self.inline.choices.is_empty() {
-                    self.inline.error = "No Ollama models are available at this host.".into();
+                    self.inline.error = "No models are available for this connection.".into();
                 }
             }
             _ => (),

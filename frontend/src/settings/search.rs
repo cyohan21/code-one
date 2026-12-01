@@ -33,7 +33,7 @@ const ENTRIES: &[Entry] = &[
         Editor,
         "Inline suggestions",
         "editor-inline-models",
-        "completion autocomplete ollama model",
+        "completion autocomplete model ollama chatgpt claude gemini grok openai",
     ),
     Entry(Skills, "Register skill", "skill-name", "add save path"),
     Entry(

@@ -1,5 +1,5 @@
 use super::{bad, field, lock};
-use crate::provider::{ChatError, direct};
+use crate::provider::{self, ChatError, direct};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -15,8 +15,36 @@ use uuid::Uuid;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Choice {
+    #[serde(default = "legacy_provider")]
+    provider: String,
     origin: String,
     model: String,
+}
+
+fn legacy_provider() -> String {
+    "ollama".into()
+}
+
+fn origin(provider: &str) -> io::Result<String> {
+    if provider == "codex" {
+        Ok(String::new())
+    } else {
+        direct::host(provider).map_err(io::Error::other)
+    }
+}
+
+fn catalog(provider: &str) -> io::Result<(String, Vec<String>)> {
+    let host = origin(provider)?;
+    let models = if provider == "codex" {
+        provider::probe().map(|info| info.models)
+    } else {
+        direct::models(provider)
+    }
+    .map_err(io::Error::other)?;
+    if host != origin(provider)? {
+        return Err(bad("Provider connection changed. Refresh models."));
+    }
+    Ok((host, models.into_iter().map(|m| m.id).collect()))
 }
 
 #[derive(Default)]
@@ -37,14 +65,9 @@ impl Inline {
         match op {
             "inlineSettings" => Ok(json!(self.choice()?)),
             "inlineModels" => {
-                let host = direct::ollama_host().map_err(io::Error::other)?;
-                let models = direct::models("ollama").map_err(io::Error::other)?;
-                if direct::ollama_host().map_err(io::Error::other)? != host {
-                    return Err(bad("Ollama connection changed; refresh models"));
-                }
-                Ok(
-                    json!({"origin":host,"models":models.into_iter().map(|m|m.id).collect::<Vec<_>>()}),
-                )
+                let provider = r["provider"].as_str().unwrap_or("ollama");
+                let (host, models) = catalog(provider)?;
+                Ok(json!({"origin":host,"provider":provider,"models":models}))
             }
             "inlineSet" => {
                 let _guard = lock(&self.settings)?;
@@ -52,15 +75,10 @@ impl Inline {
                 if r["enabled"] == true {
                     choice.origin = field(r, "origin")?.into();
                     choice.model = field(r, "model")?.into();
-                    if direct::ollama_host().map_err(io::Error::other)? != choice.origin
-                        || !direct::models("ollama")
-                            .map_err(io::Error::other)?
-                            .iter()
-                            .any(|m| m.id == choice.model)
-                    {
-                        return Err(bad(
-                            "Choose a model available at the configured Ollama host",
-                        ));
+                    choice.provider = r["provider"].as_str().unwrap_or("ollama").into();
+                    let (host, models) = catalog(&choice.provider)?;
+                    if host != choice.origin || !models.contains(&choice.model) {
+                        return Err(bad("Choose an available model from this connection."));
                     }
                 }
                 let dir = code_one_protocol::profile()?;
@@ -105,10 +123,8 @@ impl Inline {
             choice = self.choice()?;
         }
         let result = (|| {
-            if choice.model.is_empty()
-                || direct::ollama_host().map_err(io::Error::other)? != choice.origin
-            {
-                return Err(bad("Inline suggestions are off for this Ollama connection"));
+            if choice.model.is_empty() || origin(&choice.provider)? != choice.origin {
+                return Err(bad("Inline suggestions are off for this connection"));
             }
             let before = field(r, "before")?;
             let after = field(r, "after")?;
@@ -119,11 +135,11 @@ impl Inline {
                 "Complete the code at the cursor. Return only the short text to insert, without markdown fences, explanations, or repetition.\n\nBefore cursor:\n{before}\n\nAfter cursor:\n{after}"
             );
             let mut answer = String::new();
-            let reply = direct::stream_at(
-                &choice.origin,
-                "ollama",
+            let reply = provider::stream_selected(
+                &choice.provider,
+                Some(&choice.model),
+                Some(&choice.origin),
                 &prompt,
-                &choice.model,
                 &cancel,
                 |delta| {
                     if answer.len() < 4096 {

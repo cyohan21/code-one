@@ -3,6 +3,7 @@ mod connection;
 mod stream;
 use super::{ChatError, ModelInfo};
 use code_one_protocol::response_usage::ResponseUsage;
+pub(crate) use connection::host;
 pub use connection::{choice, forget_key, save_key, set_choice, set_host, statuses};
 use serde_json::{Value, json};
 use std::{
@@ -213,10 +214,6 @@ pub fn models(id: &str) -> Result<Vec<ModelInfo>, String> {
     }
     Err("The provider catalog exceeded its page limit.".into())
 }
-pub fn ollama_host() -> Result<String, String> {
-    connection::host("ollama")
-}
-
 pub fn stream(
     id: &str,
     prompt: &str,

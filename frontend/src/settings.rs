@@ -46,7 +46,7 @@ impl Workspace {
                 self.management_request(req);
             }
             Page::Archive => self.request(Command::List { archived: true }),
-            Page::Connections => {
+            Page::Connections | Page::Editor => {
                 let req = self.providers.connections_refresh();
                 self.providers_request(req);
             }
@@ -54,7 +54,7 @@ impl Workspace {
                 let req = self.providers.refresh();
                 self.providers_request(req);
             }
-            Page::General | Page::Appearance | Page::Shortcuts | Page::Editor | Page::About => {}
+            Page::General | Page::Appearance | Page::Shortcuts | Page::About => {}
         }
     }
 }
@@ -166,7 +166,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let body = match s.settings {
         Some(Page::Shortcuts) => shortcuts::view(s),
         Some(Page::Appearance) => s.appearance.view(&mut overlays),
-        Some(Page::Editor) => s.editor.settings(cx),
+        Some(Page::Editor) => s.editor.settings(&s.providers),
         Some(Page::Skills) => s.management.view(None),
         Some(Page::Automations) => s.management.view(Some(s.providers.chat_picker())),
         Some(Page::Connections) => s.providers.connections_view(cx),

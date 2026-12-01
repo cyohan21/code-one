@@ -50,7 +50,7 @@ pub fn set_host(raw: &str) -> Result<(), String> {
     write_setting("ollama.host", &normalize_host(raw)?)
 }
 
-pub(super) fn host(id: &str) -> Result<String, String> {
+pub(crate) fn host(id: &str) -> Result<String, String> {
     match id {
         "ollama" => normalize_host(
             &setting("ollama.host")?

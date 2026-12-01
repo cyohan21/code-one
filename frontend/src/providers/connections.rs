@@ -15,7 +15,7 @@ pub(super) struct Connections {
     host: TextEdit,
     picker: bool,
 }
-fn name(id: &str) -> &str {
+pub(crate) fn name(id: &str) -> &str {
     match id {
         "codex" => "ChatGPT subscription",
         "openai-api" => "OpenAI API",
@@ -102,6 +102,13 @@ fn send(s: &mut Workspace, input: Value) {
 }
 
 impl Providers {
+    pub(crate) fn inline_sources(&self) -> impl Iterator<Item = (&str, bool)> {
+        self.connections
+            .rows()
+            .iter()
+            .filter_map(|row| Some((row["id"].as_str()?, row["auth"] != "Missing key")))
+    }
+
     pub(crate) fn choose_model(&mut self) {
         self.connections.picker = true;
     }
