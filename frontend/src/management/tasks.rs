@@ -12,7 +12,7 @@ impl Management {
             .gap(6.)
             .child(
                 task_tab_button(
-                    "Task lists",
+                    "To-do lists",
                     self.task_tab == TaskTab::Lists,
                     "tasks-tab-lists",
                 )
@@ -48,8 +48,8 @@ impl Management {
                 .child(
                     text_input(&self.task_list_name, tok::type_::BODY)
                         .key("todo-list-name")
-                        .label("New task list")
-                        .placeholder("Add a task list", crate::appearance::palette().text_secondary)
+                        .label("New to-do list")
+                        .placeholder("Add a to-do list", crate::appearance::palette().text_secondary)
                         .single_line()
                         .align_y(rune::Align::Center)
                         .grow(1.)
@@ -74,7 +74,7 @@ impl Management {
 
         let lists = items(&self.snapshot, "lists");
         if lists.is_empty() && !self.snapshot.is_null() {
-            view = view.child(card().child(title("No task lists yet")));
+            view = view.child(card().child(title("No to-do lists yet")));
         }
         for list in lists {
             let id = string(list, "id").to_owned();
@@ -245,7 +245,7 @@ impl Management {
         .child(label("Focus unlocks when Code: One, browser extensions, and macOS app blocking are ready.").w_full().wrap_anywhere());
         let task_lists = items(&self.snapshot, "lists");
         card_view = card_view.child(label(if task_lists.is_empty() {
-            "Create a task list first"
+            "Create a to-do list first"
         } else {
             "Complete these lists"
         }));
