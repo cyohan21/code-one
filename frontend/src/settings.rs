@@ -1,7 +1,10 @@
 mod layout;
 pub(crate) mod search;
 pub(crate) mod shortcuts;
-use super::{Workspace, shell::button};
+use super::{
+    Workspace,
+    shell::{TASKS, button},
+};
 use crate::appearance::kit;
 use code_one_protocol::tasks::Command;
 use rune::{Cx, El, ScrollSpec, TextStyle, col, el, icon, row, text, text_input};
@@ -73,7 +76,7 @@ const PAGES: &[(&str, Page, &rune::Icon)] = &[
     ("Usage", Page::Usage, &glyph::INFO),
     ("Skills", Page::Skills, &glyph::CODE_LINES),
     ("Automations", Page::Automations, &glyph::TERMINAL),
-    ("Tasks", Page::Tasks, &glyph::CHECK),
+    ("Tasks", Page::Tasks, &TASKS),
     ("About", Page::About, &glyph::INFO),
 ];
 pub(crate) fn page_title(label: &str) -> El {

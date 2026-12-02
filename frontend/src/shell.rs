@@ -10,6 +10,12 @@ use rune::{Cx, El, ScrollSpec, TextStyle, col, el, icon, row, text, tok};
 use rune_kit::shell::WindowTitlebar;
 use rune_theme_opencode::icons as glyph;
 
+pub(crate) const TASKS: rune::Icon = rune::Icon {
+    name: "tasks",
+    view: 20.,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2.5" width="15" height="15" rx="2"/><path d="m5.2 8 1.4 1.4 2.6-3M11 8h3.5M5.5 13h9"/></g>"#,
+};
+
 pub(super) fn picked(button: El, selected: bool) -> El {
     if selected {
         button.fill(kit().c.pressed).current(rune::Current::True)
@@ -606,7 +612,7 @@ fn inbox(s: &Workspace, inbox_width: f32) -> El {
                 .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::Automations)),
         );
     inbox = inbox.child(
-        inbox_action(&glyph::CHECK, "Tasks", "tasks")
+        inbox_action(&TASKS, "Tasks", "tasks")
             .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::Tasks)),
     );
     if !s.unread.is_empty() {
