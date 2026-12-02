@@ -15,6 +15,13 @@ struct FocusApp {
 }
 
 #[derive(Default, PartialEq)]
+enum TaskTab {
+    #[default]
+    Lists,
+    Focus,
+}
+
+#[derive(Default, PartialEq)]
 enum Page {
     #[default]
     Skills,
@@ -41,6 +48,7 @@ pub struct Management {
     task_domains: Vec<String>,
     task_domain_input: TextEdit,
     task_apps: Vec<FocusApp>,
+    task_tab: TaskTab,
 }
 
 impl Management {

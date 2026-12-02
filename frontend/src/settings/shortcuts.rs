@@ -1,6 +1,8 @@
 //! The editable rows and window-wide dispatcher share this shortcut table.
 use super::{Workspace, button, kit};
-use rune::{El, Key, KeyEvent, KeyPlatform, TextEdit, TextStyle, col, row, text, text_input, tok};
+use rune::{
+    Align, El, Key, KeyEvent, KeyPlatform, TextEdit, TextStyle, col, row, text, text_input, tok,
+};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -319,6 +321,7 @@ pub(super) fn view(s: &Workspace) -> El {
             .label("Search shortcuts")
             .placeholder("Search shortcuts", k.c.text_faint)
             .single_line()
+            .align_y(Align::Center)
             .w_full()
             .h(36.)
             .px(12.)

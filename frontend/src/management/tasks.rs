@@ -6,23 +6,56 @@ use std::process::Command;
 
 impl Management {
     pub(super) fn tasks_view(&self) -> El {
-        let mut view = col().w_full().gap(12.);
-        if !self.snapshot.is_null() {
-            view = view.child(label(format!("Today · {}", string(&self.snapshot, "date"))));
-        }
+        let p = crate::appearance::palette();
+        let tabs = row()
+            .w_full()
+            .gap(6.)
+            .child(
+                task_tab_button(
+                    "Task lists",
+                    self.task_tab == TaskTab::Lists,
+                    "tasks-tab-lists",
+                )
+                .on_press(|s: &mut Workspace| s.management.task_tab = TaskTab::Lists),
+            )
+            .child(
+                task_tab_button("Focus", self.task_tab == TaskTab::Focus, "tasks-tab-focus")
+                    .on_press(|s: &mut Workspace| s.management.task_tab = TaskTab::Focus),
+            );
+        let content = match self.task_tab {
+            TaskTab::Lists => self.task_lists_view(),
+            TaskTab::Focus => self.focus_settings_view(),
+        };
+        col()
+            .w_full()
+            .gap(12.)
+            .child(
+                text(format!("Today · {}", string(&self.snapshot, "date")))
+                    .font(tok::type_::LABEL)
+                    .color(p.text_secondary),
+            )
+            .child(tabs)
+            .child(content)
+    }
 
-        view = view.child(
-            card()
-                .child(title("New task list"))
+    fn task_lists_view(&self) -> El {
+        let mut view = col().w_full().gap(10.);
+        if !self.snapshot.is_null() {
+            let create = row()
+                .w_full()
+                .center_y()
+                .gap(8.)
                 .child(
                     text_input(&self.task_list_name, tok::type_::BODY)
                         .key("todo-list-name")
-                        .label("Task list name")
-                        .placeholder("Daily tasks", crate::appearance::palette().text_secondary)
-                        .w_full()
-                        .min_h(36.)
+                        .label("New task list")
+                        .placeholder("Add a task list", crate::appearance::palette().text_secondary)
+                        .single_line()
+                        .align_y(rune::Align::Center)
+                        .grow(1.)
+                        .min_w(0.)
+                        .h(36.)
                         .px(10.)
-                        .py(8.)
                         .color(crate::appearance::palette().text)
                         .fill(crate::appearance::palette().control_off)
                         .radius(5.)
@@ -30,52 +63,39 @@ impl Management {
                         .on_edit(|s: &mut Workspace| &mut s.management.task_list_name),
                 )
                 .child(
-                    button("Create list", "todo-list-create")
+                    button("Add list", "todo-list-create")
                         .disabled(self.busy || self.task_list_name.text.trim().is_empty())
                         .on_press(|s: &mut Workspace| {
-                            send(
-                                s,
-                                json!({
-                                    "action":"tasks.create_list",
-                                    "name":s.management.task_list_name.text.trim()
-                                }),
-                            )
+                            send(s, json!({"action":"tasks.create_list","name":s.management.task_list_name.text.trim()}))
                         }),
-                ),
-        );
+                );
+            view = view.child(create);
+        }
 
         let lists = items(&self.snapshot, "lists");
         if lists.is_empty() && !self.snapshot.is_null() {
-            view = view.child(label("No task lists yet."));
+            view = view.child(card().child(title("No task lists yet")));
         }
         for list in lists {
             let id = string(list, "id").to_owned();
             let name = string(list, "name").to_owned();
             let selected = self.task_list == id;
-            let caption = if selected {
-                format!("✓ {name}")
-            } else {
-                name.clone()
-            };
             let select_id = id.clone();
             let mut card_view = card().child(
                 row()
                     .w_full()
                     .center_y()
                     .gap(8.)
+                    .child(text(name).font(tok::type_::BODY).grow(1.).min_w(0.))
                     .child(
-                        button(&caption, &format!("todo-select-{id}"))
-                            .grow(1.)
-                            .min_w(0.)
-                            .on_press(move |s: &mut Workspace| {
-                                s.management.task_list = select_id.clone();
-                            }),
+                        button(
+                            if selected { "Default" } else { "Make default" },
+                            &format!("todo-select-{id}"),
+                        )
+                        .on_press(move |s: &mut Workspace| {
+                            s.management.task_list = select_id.clone()
+                        }),
                     )
-                    .child(label(if selected {
-                        "Selected for new tasks"
-                    } else {
-                        ""
-                    }))
                     .child(
                         button("Archive", &format!("todo-archive-{id}"))
                             .disabled(self.busy)
@@ -202,7 +222,7 @@ impl Management {
             view = view.child(card_view);
         }
 
-        view.child(self.focus_settings_view())
+        view
     }
 
     fn focus_settings_view(&self) -> El {
@@ -214,23 +234,30 @@ impl Management {
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        let mut card_view = card()
-            .child(title("Focus mode"))
-            .child(
-                label(
-                    "Focus stays unavailable until all three restriction paths are ready: Code: One browser, supported browser extensions, and macOS app restrictions.",
-                )
+        let mut card_view = card().child(
+            row()
                 .w_full()
-                .wrap_anywhere(),
-            );
-        for list in items(&self.snapshot, "lists") {
+                .center_y()
+                .gap(8.)
+                .child(title("Focus mode").grow(1.))
+                .child(label(if focus["active"].as_bool().unwrap_or(false) {"Active"} else {"Unavailable"})),
+        )
+        .child(label("Focus unlocks when Code: One, browser extensions, and macOS app blocking are ready.").w_full().wrap_anywhere());
+        let task_lists = items(&self.snapshot, "lists");
+        card_view = card_view.child(label(if task_lists.is_empty() {
+            "Create a task list first"
+        } else {
+            "Complete these lists"
+        }));
+        let mut lists_row = row().w_full().gap(6.).flex_wrap();
+        for list in task_lists {
             let id = string(list, "id").to_owned();
             let name = string(list, "name").to_owned();
             let checked = selected.iter().any(|value| value == &id);
             let caption = if checked {
                 format!("✓ {name}")
             } else {
-                format!("○ {name}")
+                name.clone()
             };
             let lists = if checked {
                 selected
@@ -243,13 +270,13 @@ impl Management {
                 values.push(id.clone());
                 values
             };
-            card_view = card_view.child(
-                button(&caption, &format!("focus-list-{id}"))
+            lists_row = lists_row.child(
+                task_tab_button(&caption, checked, &format!("focus-list-{id}"))
                     .disabled(self.busy)
                     .on_press(move |s: &mut Workspace| save_focus(s, lists.clone())),
             );
         }
-        card_view = card_view.child(label("Websites to keep out of reach"));
+        card_view = card_view.child(lists_row).child(label("Websites"));
         let mut websites = row().w_full().gap(8.).flex_wrap();
         for (index, domain) in self.task_domains.iter().enumerate() {
             let value = domain.clone();
@@ -284,9 +311,11 @@ impl Management {
                         .key("focus-website-url")
                         .label("Website URL")
                         .placeholder(
-                            "https://example.com",
+                            "Add a website URL",
                             crate::appearance::palette().text_secondary,
                         )
+                        .single_line()
+                        .align_y(rune::Align::Center)
                         .grow(1.)
                         .min_w(0.)
                         .min_h(36.)
@@ -311,7 +340,7 @@ impl Management {
                         .on_press(add_website),
                 ),
         );
-        card_view = card_view.child(label("Apps to restrict"));
+        card_view = card_view.child(label("Apps"));
         let mut apps = col().w_full().gap(6.);
         for (index, app) in self.task_apps.iter().enumerate() {
             let id = app.id.clone();
@@ -325,8 +354,13 @@ impl Management {
                     .px(10.)
                     .radius(6.)
                     .fill(crate::appearance::palette().control_off)
-                    .child(title(app.name.clone()).grow(1.).min_w(0.))
-                    .child(label(app.id.clone()))
+                    .child(
+                        text(app.name.clone())
+                            .font(tok::type_::LABEL)
+                            .grow(1.)
+                            .min_w(0.),
+                    )
+                    .child(label(app.id.clone()).shrink())
                     .child(
                         button("×", &format!("focus-remove-app-{index}"))
                             .size(24., 24.)
@@ -338,20 +372,39 @@ impl Management {
                     ),
             );
         }
-        card_view = card_view
-            .child(apps)
-            .child(
-                button("Choose app…", "focus-choose-app")
-                    .disabled(self.busy)
-                    .on_press_tx(|s: &mut Workspace, tx| pick_app(s, tx)),
-            )
-            .child(
-                button("Save focus settings", "focus-save-settings")
-                    .disabled(self.busy)
-                    .on_press(move |s: &mut Workspace| save_focus(s, selected.clone())),
-            );
+        card_view = card_view.child(apps).child(
+            button("Add app…", "focus-choose-app")
+                .disabled(self.busy)
+                .on_press_tx(|s: &mut Workspace, tx| pick_app(s, tx)),
+        );
         card_view
     }
+}
+
+fn task_tab_button(label: &str, selected: bool, key: &str) -> El {
+    let p = crate::appearance::palette();
+    let c = &crate::appearance::kit().c;
+    el().key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .w_fit()
+        .h(32.)
+        .center()
+        .px(12.)
+        .radius(6.)
+        .fill(if selected { p.control_off } else { p.bg })
+        .hover(c.hover)
+        .press(c.pressed)
+        .child(
+            text(label.to_owned())
+                .font(tok::type_::LABEL)
+                .color(if selected {
+                    p.indicator
+                } else {
+                    p.text_secondary
+                }),
+        )
 }
 
 fn add_website(s: &mut Workspace) {
