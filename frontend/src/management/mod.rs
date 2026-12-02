@@ -192,13 +192,15 @@ impl Management {
             } else {
                 None
             });
-        header = header.child(
-            button("Refresh", "management-refresh")
-                .disabled(self.busy)
-                .on_press(|s: &mut Workspace| {
-                    send(s, json!({"action":s.management.list_action()}))
-                }),
-        );
+        if self.page != Page::Tasks {
+            header = header.child(
+                button("Refresh", "management-refresh")
+                    .disabled(self.busy)
+                    .on_press(|s: &mut Workspace| {
+                        send(s, json!({"action":s.management.list_action()}))
+                    }),
+            );
+        }
         let mut scroll = col().w_full().gap(16.).child(header);
         if !self.error.is_empty() {
             scroll = scroll.child(text(self.error.clone()).role("alert").color(p.text));
