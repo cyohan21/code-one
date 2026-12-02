@@ -351,6 +351,36 @@ pub(super) fn keyboard(
     true
 }
 
+/// Apply code-editor indentation and bracket behavior inside a notebook code cell.
+pub(super) fn editor_key(s: &mut Workspace, path: &str, index: usize, ev: &rune::KeyEvent) -> bool {
+    let changed = {
+        let Some(buffer) = s.editor.files.get_mut(path) else {
+            return false;
+        };
+        let Some(cell) = buffer
+            .book
+            .as_mut()
+            .and_then(|book| book.cells.get_mut(index))
+        else {
+            return false;
+        };
+        if super::editing_keys::skip_closer(cell, ev) {
+            return true;
+        }
+        if !super::editing_keys::will_handle(cell, ev, true) || cell.is_composing() {
+            return false;
+        }
+        super::editing_keys::handle(cell, ev, true)
+    };
+    if changed {
+        if let Some(buffer) = s.editor.files.get_mut(path) {
+            buffer.update_cell(index);
+        }
+        s.editor.inline.edited(super::inline::Surface::Cell(index));
+    }
+    changed
+}
+
 fn advance_cell(b: &mut Buffer, origin: usize, insert: bool, tx: &mut rune::Tx) {
     let Some(book) = b.book.as_mut() else { return };
     if book.selected != Some(origin) || origin >= book.cells.len() {

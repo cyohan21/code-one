@@ -2,7 +2,7 @@ use super::inline::Surface;
 use super::{
     Editor, Workspace,
     buffer::{Buffer, multiline, spans},
-    history, kernel, open_file, request, save,
+    editing_keys, history, kernel, open_file, request, save,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use rune::FileDialogOptions;
@@ -725,6 +725,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                 .on_key_preview(move |s: &mut Workspace, ev, tx| {
                     super::notebook::keyboard(s, &completion_path, i, ev, tx)
                         || (code && super::inline::key(s, &completion_path, surface, ev))
+                        || (code && super::notebook::editor_key(s, &completion_path, i, ev))
                 });
             if cell["cell_type"] == "code" {
                 let lang = cell["metadata"]["vscode"]["languageId"]
@@ -1031,7 +1032,6 @@ pub(super) fn shortcut(
         }
         return true;
     }
-    let plain = !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift;
     if super::inline::key(s, path, surface, ev) {
         return true;
     }
@@ -1047,20 +1047,13 @@ pub(super) fn shortcut(
         b.changed();
         return true;
     }
-    if plain && matches!(ev.key, Key::Tab | Key::Enter) {
-        let b = s.editor.files.get_mut(path).unwrap();
-        if b.edit.is_composing() {
-            return false;
-        }
-        if ev.key == Key::Tab {
-            b.editing().insert("    ");
-        } else {
-            let at = b.edit.focus.min(b.edit.anchor);
-            let line = b.edit.text[..at].rsplit('\n').next().unwrap_or("");
-            let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
-            let inserted = format!("\n{}", &line[..indent]);
-            b.editing().insert(&inserted);
-        }
+    let pairs = rune_kit::syntax::lang_for_path(path).is_some();
+    let b = s.editor.files.get_mut(path).unwrap();
+    if pairs && editing_keys::skip_closer(&mut b.edit, ev) {
+        return true;
+    }
+    if editing_keys::will_handle(&b.edit, ev, pairs) && editing_keys::handle(b.editing(), ev, pairs)
+    {
         b.note_change();
         b.changed();
         s.editor.inline.edited(surface);
