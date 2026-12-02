@@ -779,7 +779,12 @@ pub(super) fn session_list(s: &Workspace, mut items: El, project: Option<&str>) 
         let row_key = format!("inbox-row-{id}");
         let card = inbox_card(
             &item.title,
-            (!nested).then(|| item.project.as_deref().unwrap_or("Personal")),
+            (!nested).then(|| {
+                item.project
+                    .as_deref()
+                    .and_then(|id| s.projects.name_for(Some(id)))
+                    .unwrap_or("Personal")
+            }),
             &format!("task-{id}"),
             active,
             Some(end),
