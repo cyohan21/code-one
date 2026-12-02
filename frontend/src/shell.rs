@@ -5,6 +5,7 @@ mod session_actions;
 use super::Workspace;
 
 use crate::appearance::{kit, palette};
+use code_one_protocol::tasks::Task;
 use rune::{Cx, El, ScrollSpec, TextStyle, col, el, icon, row, text, tok};
 use rune_kit::shell::WindowTitlebar;
 use rune_theme_opencode::icons as glyph;
@@ -69,8 +70,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             8.
         })
         .fill(kit().c.bg_deep);
-    let inbox_max = s.window_width - if s.narrow_window { 40. } else { 328. };
-    let inbox_width = sidebar::width(s.inbox_width, inbox_max);
+    let inbox_width = sidebar::width();
     let show_inbox = !s.editor_layout && !s.narrow_window && !s.inbox_hidden;
     let drawer = !s.editor_layout && s.narrow_window && s.inbox_drawer;
     let show_inbox_toggle = !s.editor_layout && s.narrow_window && !drawer;
@@ -322,7 +322,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         } else {
             8.
         })
-        .children(show_inbox.then(|| inbox(s, inbox_width, inbox_max)))
+        .children(show_inbox.then(|| inbox(s, inbox_width)))
         .children(show_rail.then(|| sidebar_rail(s)))
         .child(panel);
     let mut root = col()
@@ -354,7 +354,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 col()
                     .w(inbox_width)
                     .pin(Some(0.), Some(TITLEBAR_HEIGHT), None, Some(0.))
-                    .child(inbox(s, inbox_width, inbox_max)),
+                    .child(inbox(s, inbox_width)),
             );
     }
     if s.intro {
@@ -467,18 +467,51 @@ fn new_session(s: &mut Workspace) {
     s.navigate(None);
 }
 
-fn recents_header() -> El {
+fn recents_header(collapsed: bool) -> El {
     const COMPOSE: rune::Icon = rune::Icon {
         name: "compose-session",
         view: 24.,
         body: r#"<g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4H7a4 4 0 0 0-4 4v9a4 4 0 0 0 4 4h9a4 4 0 0 0 4-4v-5"/><path d="m10 15 1-4 7.6-7.6a1.9 1.9 0 0 1 2.7 2.7L13.7 14Z"/></g>"#,
     };
+    let toggle = row()
+        .key("recents-toggle")
+        .role("button")
+        .label(if collapsed {
+            "Expand Recents"
+        } else {
+            "Collapse Recents"
+        })
+        .help(if collapsed {
+            "Expand Recents"
+        } else {
+            "Collapse Recents"
+        })
+        .focusable(true)
+        .h(32.)
+        .gap(6.)
+        .center_y()
+        .child(section("Recents").pt(0.).pb(0.))
+        .child(
+            icon(
+                if collapsed {
+                    &glyph::CHEVRON_RIGHT
+                } else {
+                    &glyph::CHEVRON_DOWN
+                },
+                14.,
+            )
+            .color(kit().c.icon_muted),
+        )
+        .hover(kit().c.hover)
+        .radius(6.)
+        .px(8.)
+        .on_press(|s: &mut Workspace| s.recents_collapsed = !s.recents_collapsed);
     row()
         .key("recents-header")
         .w_full()
         .pt(6.)
         .center_y()
-        .child(section("Recents").grow(1.).pt(0.).pb(0.))
+        .child(toggle.grow(1.))
         .child(
             tool_button("Create new session", "recents-new")
                 .size(36., 32.)
@@ -547,7 +580,7 @@ fn sidebar_rail(s: &Workspace) -> El {
         .child(settings_controls(s, true))
 }
 
-fn inbox(s: &Workspace, inbox_width: f32, inbox_max: f32) -> El {
+fn inbox(s: &Workspace, inbox_width: f32) -> El {
     let c = &kit().c;
     let new = inbox_action(&glyph::EDIT, "New session", "new").on_press(new_session);
     let new = if cfg!(target_arch = "wasm32") {
@@ -612,26 +645,54 @@ fn inbox(s: &Workspace, inbox_width: f32, inbox_max: f32) -> El {
                 .child(session_list(s, items, None))
                 .child(settings_controls(s, false)),
         )
-        .child(sidebar::divider(inbox_width, inbox_max))
+        .child(el().w(1.).fill(kit().c.border_muted))
 }
 
 pub(super) fn session_list(s: &Workspace, mut items: El, project: Option<&str>) -> El {
     let c = &kit().c;
     let nested = project.is_some();
-    let filtered = s
+    let mut filtered = s
         .tasks
         .iter()
-        .filter(|task| !task.parked && task.project.as_deref() == project);
+        .filter(|task| !task.parked && (task.project.as_deref() == project || !nested))
+        .collect::<Vec<_>>();
+    if !nested {
+        filtered.sort_by(|a, b| {
+            let rank = |task: &Task| {
+                if task.needs_attention {
+                    0
+                } else if task.pinned {
+                    1
+                } else {
+                    2
+                }
+            };
+            rank(a).cmp(&rank(b)).then_with(|| {
+                b.updated_ms
+                    .unwrap_or_default()
+                    .cmp(&a.updated_ms.unwrap_or_default())
+            })
+        });
+    }
     let page = if nested {
         s.project_offset
     } else {
         s.inbox_offset
     };
-    let count = filtered.clone().count();
-    let offset = page.min(count.saturating_sub(1) / 40 * 40);
+    let count = filtered.len();
+    let offset = if nested {
+        page.min(count.saturating_sub(1) / 40 * 40)
+    } else {
+        0
+    };
     let mut group = None;
     let now = crate::unix_seconds();
-    for item in filtered.skip(offset).take(40) {
+    let mut recent_count = 0;
+    for item in filtered
+        .iter()
+        .skip(offset)
+        .take(if nested { 40 } else { usize::MAX })
+    {
         let heading = if item.needs_attention {
             "Needs attention"
         } else if item.pinned {
@@ -641,11 +702,17 @@ pub(super) fn session_list(s: &Workspace, mut items: El, project: Option<&str>) 
         };
         if group != Some(heading) && (!nested || heading != "Recents") {
             items = items.child(if heading == "Recents" {
-                recents_header()
+                recents_header(s.recents_collapsed)
             } else {
                 section(heading)
             });
             group = Some(heading);
+        }
+        if !nested && heading == "Recents" {
+            if s.recents_collapsed || recent_count >= 20 {
+                continue;
+            }
+            recent_count += 1;
         }
         let menu_id = item.id.clone();
         let id = item.id.clone();
@@ -712,7 +779,12 @@ pub(super) fn session_list(s: &Workspace, mut items: El, project: Option<&str>) 
         let row_key = format!("inbox-row-{id}");
         let card = inbox_card(
             &item.title,
-            (!nested).then_some("Personal"),
+            (!nested).then(|| {
+                item.project
+                    .as_deref()
+                    .and_then(|id| s.projects.name_for(Some(id)))
+                    .unwrap_or("Personal")
+            }),
             &format!("task-{id}"),
             active,
             Some(end),
@@ -741,11 +813,15 @@ pub(super) fn session_list(s: &Workspace, mut items: El, project: Option<&str>) 
         );
     }
     if !nested && group != Some("Recents") {
-        items = items.child(recents_header());
+        items = items.child(recents_header(s.recents_collapsed));
     }
     for (show, caption, target) in [
-        (offset > 0, "Newer sessions", offset.saturating_sub(40)),
-        (offset + 40 < count, "Older sessions", offset + 40),
+        (
+            nested && offset > 0,
+            "Newer sessions",
+            offset.saturating_sub(40),
+        ),
+        (nested && offset + 40 < count, "Older sessions", offset + 40),
     ] {
         if show {
             items = items.child(
