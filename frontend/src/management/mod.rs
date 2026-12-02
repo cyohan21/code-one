@@ -2,6 +2,7 @@
 //! through its authenticated command transport and forwards replies or {"error": "..."}.
 mod schedules;
 mod skill_library;
+mod tasks;
 
 use crate::Workspace;
 use rune::{El, TextEdit, col, el, row, text, text_input, tok};
@@ -12,6 +13,7 @@ enum Page {
     #[default]
     Skills,
     Automations,
+    Tasks,
 }
 #[derive(Default)]
 pub struct Management {
@@ -26,6 +28,12 @@ pub struct Management {
     schedule: schedules::Form,
     before: Option<i64>,
     result: Value,
+    task_list_name: TextEdit,
+    task_title: TextEdit,
+    task_list: String,
+    task_repeat: String,
+    task_domains: TextEdit,
+    task_apps: TextEdit,
 }
 
 impl Management {
@@ -48,6 +56,10 @@ impl Management {
         self.page = Page::Automations;
         self.open()
     }
+    pub fn open_tasks(&mut self) -> Value {
+        self.page = Page::Tasks;
+        self.open()
+    }
     fn open(&mut self) -> Value {
         self.snapshot = Value::Null;
         self.result = Value::Null;
@@ -59,6 +71,7 @@ impl Management {
         match self.page {
             Page::Skills => "skills.list",
             Page::Automations => "automations.list",
+            Page::Tasks => "tasks.list",
         }
     }
     fn prepare(&mut self, mut req: Value) -> Value {
@@ -77,6 +90,7 @@ impl Management {
         let page = match self.page {
             Page::Skills => "skills",
             Page::Automations => "automations",
+            Page::Tasks => "tasks",
         };
         if reply["page"] != page
             || reply["project"] != json!(self.project)
@@ -98,7 +112,39 @@ impl Management {
             Some("automations.result") => {
                 self.result = reply["result"].clone();
             }
+            Some("tasks.create_list") => self.task_list_name.clear(),
+            Some("tasks.create_item") => self.task_title.clear(),
             _ => {}
+        }
+        if self.page == Page::Tasks {
+            let focus = &reply["focus"];
+            self.task_domains = TextEdit::new(
+                focus["domains"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            );
+            self.task_apps = TextEdit::new(
+                focus["apps"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            );
+            if !items(&reply, "lists")
+                .iter()
+                .any(|list| string(list, "id") == self.task_list)
+            {
+                self.task_list = items(&reply, "lists")
+                    .first()
+                    .map(|list| string(list, "id").to_owned())
+                    .unwrap_or_default();
+            }
         }
         self.snapshot = reply;
     }
@@ -107,8 +153,9 @@ impl Management {
         let title = match self.page {
             Page::Skills => "Skills",
             Page::Automations => "Automations",
+            Page::Tasks => "Tasks",
         };
-        let header = row()
+        let mut header = row()
             .w_full()
             .center_y()
             .gap(8.)
@@ -118,14 +165,18 @@ impl Management {
                     .shrink()
                     .min_w(0.),
             )
-            .children(model_picker)
-            .child(
-                button("Refresh", "management-refresh")
-                    .disabled(self.busy)
-                    .on_press(|s: &mut Workspace| {
-                        send(s, json!({"action":s.management.list_action()}))
-                    }),
-            );
+            .children(if self.page == Page::Automations {
+                model_picker
+            } else {
+                None
+            });
+        header = header.child(
+            button("Refresh", "management-refresh")
+                .disabled(self.busy)
+                .on_press(|s: &mut Workspace| {
+                    send(s, json!({"action":s.management.list_action()}))
+                }),
+        );
         let mut scroll = col().w_full().gap(16.).child(header);
         if !self.error.is_empty() {
             scroll = scroll.child(text(self.error.clone()).role("alert").color(p.text));
@@ -136,6 +187,7 @@ impl Management {
         scroll = scroll.child(match self.page {
             Page::Skills => self.skills_view(),
             Page::Automations => self.schedules_view(),
+            Page::Tasks => self.tasks_view(),
         });
         scroll
     }

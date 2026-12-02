@@ -605,6 +605,10 @@ fn inbox(s: &Workspace, inbox_width: f32) -> El {
             inbox_action(&CLOCK, "Automations", "automations")
                 .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::Automations)),
         );
+    inbox = inbox.child(
+        inbox_action(&glyph::CHECK, "Tasks", "tasks")
+            .on_press(|s: &mut Workspace| s.open_settings(crate::settings::Page::Tasks)),
+    );
     if !s.unread.is_empty() {
         let n = s.unread.len();
         let label = if n == 1 {

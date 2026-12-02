@@ -18,6 +18,7 @@ pub enum Page {
     Connections,
     Skills,
     Automations,
+    Tasks,
     Archive,
 }
 impl Workspace {
@@ -45,6 +46,10 @@ impl Workspace {
                 let req = self.management.open_automations();
                 self.management_request(req);
             }
+            Page::Tasks => {
+                let req = self.management.open_tasks();
+                self.management_request(req);
+            }
             Page::Archive => self.request(Command::List { archived: true }),
             Page::Connections | Page::Editor => {
                 let req = self.providers.connections_refresh();
@@ -68,6 +73,7 @@ const PAGES: &[(&str, Page, &rune::Icon)] = &[
     ("Usage", Page::Usage, &glyph::INFO),
     ("Skills", Page::Skills, &glyph::CODE_LINES),
     ("Automations", Page::Automations, &glyph::TERMINAL),
+    ("Tasks", Page::Tasks, &glyph::CHECK),
     ("About", Page::About, &glyph::INFO),
 ];
 pub(crate) fn page_title(label: &str) -> El {
@@ -169,6 +175,7 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         Some(Page::Editor) => s.editor.settings(&s.providers),
         Some(Page::Skills) => s.management.view(None),
         Some(Page::Automations) => s.management.view(Some(s.providers.chat_picker(false))),
+        Some(Page::Tasks) => s.management.view(None),
         Some(Page::Connections) => s.providers.connections_view(cx),
         Some(Page::Usage) => s.providers.view(cx),
         Some(Page::Archive) => archive(s),
