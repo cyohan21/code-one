@@ -1,6 +1,7 @@
 pub mod automations;
 pub mod editor_api;
 pub mod file_mentions;
+pub mod focus_tasks;
 pub mod management_api;
 pub mod notebook;
 pub mod projects;
