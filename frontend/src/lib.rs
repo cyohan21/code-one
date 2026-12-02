@@ -119,7 +119,6 @@ pub struct Workspace {
     panel_width: f32,
     compact_composer: bool,
     resize_start: f32,
-    inbox_width: f32,
     queue: VecDeque<Command>,
     busy: bool,
     connected: bool,
@@ -782,7 +781,6 @@ fn unix_seconds() -> u64 {
 fn setup(s: &mut Workspace, wake: Waker) {
     s.intro = true;
     s.agent_panel = true;
-    s.inbox_width = sidebar::load();
     s.appearance = appearance_preferences::Preferences::load();
     let (tx, rx) = mpsc::channel();
     s.inbox = Some(rx);

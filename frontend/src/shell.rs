@@ -69,8 +69,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             8.
         })
         .fill(kit().c.bg_deep);
-    let inbox_max = s.window_width - if s.narrow_window { 40. } else { 328. };
-    let inbox_width = sidebar::width(s.inbox_width, inbox_max);
+    let inbox_width = sidebar::width();
     let show_inbox = !s.editor_layout && !s.narrow_window && !s.inbox_hidden;
     let drawer = !s.editor_layout && s.narrow_window && s.inbox_drawer;
     let show_inbox_toggle = !s.editor_layout && s.narrow_window && !drawer;
@@ -322,7 +321,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         } else {
             8.
         })
-        .children(show_inbox.then(|| inbox(s, inbox_width, inbox_max)))
+        .children(show_inbox.then(|| inbox(s, inbox_width)))
         .children(show_rail.then(|| sidebar_rail(s)))
         .child(panel);
     let mut root = col()
@@ -354,7 +353,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 col()
                     .w(inbox_width)
                     .pin(Some(0.), Some(TITLEBAR_HEIGHT), None, Some(0.))
-                    .child(inbox(s, inbox_width, inbox_max)),
+                    .child(inbox(s, inbox_width)),
             );
     }
     if s.intro {
@@ -547,7 +546,7 @@ fn sidebar_rail(s: &Workspace) -> El {
         .child(settings_controls(s, true))
 }
 
-fn inbox(s: &Workspace, inbox_width: f32, inbox_max: f32) -> El {
+fn inbox(s: &Workspace, inbox_width: f32) -> El {
     let c = &kit().c;
     let new = inbox_action(&glyph::EDIT, "New session", "new").on_press(new_session);
     let new = if cfg!(target_arch = "wasm32") {
@@ -612,7 +611,7 @@ fn inbox(s: &Workspace, inbox_width: f32, inbox_max: f32) -> El {
                 .child(session_list(s, items, None))
                 .child(settings_controls(s, false)),
         )
-        .child(sidebar::divider(inbox_width, inbox_max))
+        .child(el().w(1.).fill(kit().c.border_muted))
 }
 
 pub(super) fn session_list(s: &Workspace, mut items: El, project: Option<&str>) -> El {
