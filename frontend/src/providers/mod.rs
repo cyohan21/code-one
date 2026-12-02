@@ -330,17 +330,24 @@ fn limit(window: &Value) -> El {
         None => "Usage limit".into(),
     };
     let bucket = window["bucket"].as_str().unwrap_or("Codex");
-    let reset = window["resetsAt"]
-        .as_u64()
+    let timestamp = window["resetsAt"].as_u64();
+    let now = now();
+    let reset = timestamp
         .map(|at| {
-            if at <= now() {
+            if at <= now {
                 return "Reset time reached · refresh usage".into();
             }
-            let minutes = (at - now()).div_ceil(60);
-            format!("Resets in {}h {}m", minutes / 60, minutes % 60)
+            let remaining = at - now;
+            if remaining > 24 * 60 * 60 {
+                let hours = remaining / 60 / 60;
+                format!("Resets in {}d {}h", hours / 24, hours % 24)
+            } else {
+                let minutes = remaining.div_ceil(60);
+                format!("Resets in {}h {}m", minutes / 60, minutes % 60)
+            }
         })
         .unwrap_or_else(|| "Reset time unavailable".into());
-    let current = window["resetsAt"].as_u64().is_none_or(|t| t > now());
+    let current = timestamp.is_none_or(|at| at > now);
     let value = window["remaining"]
         .as_u64()
         .filter(|v| *v <= 100 && current);
@@ -357,6 +364,9 @@ fn limit(window: &Value) -> El {
                 .child(label(bucket)),
         )
         .child(label(&reset));
+    if let Some(expiry) = timestamp.filter(|at| *at > now).and_then(expiry_date) {
+        card = card.child(label(&format!("Expires {expiry}")));
+    }
     if let Some(n) = value {
         let color = if n <= 10 {
             rune::oklch(0.67, 0.21, 27.)
@@ -373,4 +383,12 @@ fn limit(window: &Value) -> El {
         card = card.child(label(&format!("{n}% left"))).child(track);
     }
     card
+}
+fn expiry_date(timestamp: u64) -> Option<String> {
+    use chrono::TimeZone;
+
+    chrono::Local
+        .timestamp_opt(i64::try_from(timestamp).ok()?, 0)
+        .single()
+        .map(|date| date.format("%b %-d, %Y at %-I:%M %p %Z").to_string())
 }
