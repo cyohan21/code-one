@@ -160,10 +160,37 @@ fn normalized_domains(value: &Value) -> Result<Vec<String>, String> {
         .collect()
 }
 
+fn normalized_apps(value: &Value) -> Result<Vec<Value>, String> {
+    let values = value["apps"]
+        .as_array()
+        .ok_or_else(|| "apps must be a list".to_owned())?;
+    if values.len() > 100 {
+        return Err("Too many apps".into());
+    }
+    let mut apps: Vec<Value> = Vec::with_capacity(values.len());
+    for entry in values {
+        let (id, name) = if let Some(id) = entry.as_str() {
+            (id.trim(), id.trim())
+        } else {
+            (
+                entry["id"].as_str().unwrap_or_default().trim(),
+                entry["name"].as_str().unwrap_or_default().trim(),
+            )
+        };
+        if id.is_empty() || id.len() > 1024 || name.is_empty() || name.len() > 255 {
+            return Err("Invalid apps entry".into());
+        }
+        if !apps.iter().any(|app| app["id"].as_str() == Some(id)) {
+            apps.push(json!({"id":id,"name":name}));
+        }
+    }
+    Ok(apps)
+}
+
 fn save_focus(db: &Connection, request: &Value) -> Result<(), String> {
     let selected = string_array(request, "lists", 100, 64)?;
     let domains = normalized_domains(request)?;
-    let apps = string_array(request, "apps", 100, 255)?;
+    let apps = normalized_apps(request)?;
     let enabled = request["enabled"]
         .as_bool()
         .ok_or("Choose whether focus mode is enabled")?;
@@ -221,7 +248,9 @@ pub fn dispatch(db: &mut Connection, request: &Value) -> Result<Value, String> {
             let lists_selected: Vec<String> =
                 serde_json::from_str(&focus.1).map_err(|e| e.to_string())?;
             let domains: Vec<String> = serde_json::from_str(&focus.2).map_err(|e| e.to_string())?;
-            let apps: Vec<String> = serde_json::from_str(&focus.3).map_err(|e| e.to_string())?;
+            let stored_apps: Vec<Value> =
+                serde_json::from_str(&focus.3).map_err(|e| e.to_string())?;
+            let apps = normalized_apps(&json!({"apps":stored_apps}))?;
             let required = lists
                 .iter()
                 .filter(|list| lists_selected.contains(&list.id))

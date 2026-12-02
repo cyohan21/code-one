@@ -8,6 +8,12 @@ use crate::Workspace;
 use rune::{El, TextEdit, col, el, row, text, text_input, tok};
 use serde_json::{Value, json};
 
+#[derive(Clone)]
+struct FocusApp {
+    id: String,
+    name: String,
+}
+
 #[derive(Default, PartialEq)]
 enum Page {
     #[default]
@@ -32,8 +38,9 @@ pub struct Management {
     task_title: TextEdit,
     task_list: String,
     task_repeat: String,
-    task_domains: TextEdit,
-    task_apps: TextEdit,
+    task_domains: Vec<String>,
+    task_domain_input: TextEdit,
+    task_apps: Vec<FocusApp>,
 }
 
 impl Management {
@@ -118,24 +125,31 @@ impl Management {
         }
         if self.page == Page::Tasks {
             let focus = &reply["focus"];
-            self.task_domains = TextEdit::new(
-                focus["domains"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            );
-            self.task_apps = TextEdit::new(
-                focus["apps"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            );
+            self.task_domains = focus["domains"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect();
+            self.task_apps = focus["apps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|app| {
+                    if let Some(id) = app.as_str() {
+                        Some(FocusApp {
+                            id: id.to_owned(),
+                            name: id.to_owned(),
+                        })
+                    } else {
+                        Some(FocusApp {
+                            id: app["id"].as_str()?.to_owned(),
+                            name: app["name"].as_str()?.to_owned(),
+                        })
+                    }
+                })
+                .collect();
             if !items(&reply, "lists")
                 .iter()
                 .any(|list| string(list, "id") == self.task_list)

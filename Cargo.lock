@@ -777,6 +777,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "ureq",
+ "url",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
