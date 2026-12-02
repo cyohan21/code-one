@@ -300,7 +300,7 @@ fn row_entry(label: &str, keys: El) -> El {
 pub(super) fn view(s: &Workspace) -> El {
     let k = kit();
     let state = &s.shortcuts;
-    let mut body = col().key("settings-shortcuts-page").w_full().gap(12.);
+    let mut body = col().key("settings-shortcuts-page").w_full().gap(16.);
     body = body.child(
         row()
             .center_y()
@@ -320,8 +320,8 @@ pub(super) fn view(s: &Workspace) -> El {
             .placeholder("Search shortcuts", k.c.text_faint)
             .single_line()
             .w_full()
-            .h(32.)
-            .px(8.)
+            .h(36.)
+            .px(12.)
             .radius(5.)
             .fill(k.c.layer_02)
             .color(k.c.text_base)

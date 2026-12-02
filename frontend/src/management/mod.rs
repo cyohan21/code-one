@@ -126,7 +126,7 @@ impl Management {
                         send(s, json!({"action":s.management.list_action()}))
                     }),
             );
-        let mut scroll = col().w_full().gap(12.).child(header);
+        let mut scroll = col().w_full().gap(16.).child(header);
         if !self.error.is_empty() {
             scroll = scroll.child(text(self.error.clone()).role("alert").color(p.text));
         }

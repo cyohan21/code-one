@@ -224,7 +224,7 @@ impl Management {
         )
     }
     pub(super) fn schedules_view(&self) -> El {
-        let mut view = col().w_full().gap(8.);
+        let mut view = col().w_full().gap(16.);
         if self.schedule.open {
             view = view.child(self.schedule_form());
         } else {
