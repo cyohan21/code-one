@@ -18,6 +18,7 @@ enum Action {
     Terminal,
     Model,
     Agent,
+    Tasks,
 }
 const COMMANDS: &[(&str, Action)] = &[
     ("/new", Action::New),
@@ -31,6 +32,7 @@ const COMMANDS: &[(&str, Action)] = &[
     ("/connect", Action::Settings(Page::Connections)),
     ("/agent", Action::Agent),
     ("/automation", Action::Settings(Page::Automations)),
+    ("/tasks", Action::Tasks),
     ("/skills", Action::Settings(Page::Skills)),
     ("/projects", Action::Projects),
     ("/usage", Action::Settings(Page::Usage)),
@@ -81,6 +83,7 @@ fn run(s: &mut Workspace, action: Action, tx: &mut Tx) {
     s.command_palette = None;
     match action {
         Action::Settings(page) => s.open_settings(page),
+        Action::Tasks => s.open_settings(Page::Tasks),
         Action::Projects => crate::projects::Projects::manage(s),
         Action::New => s.navigate(None),
         Action::Find => {
