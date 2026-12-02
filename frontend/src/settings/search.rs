@@ -29,12 +29,6 @@ const ENTRIES: &[Entry] = &[
         "reduce-motion-trigger",
         "animation accessibility",
     ),
-    Entry(
-        Editor,
-        "Inline suggestions",
-        "editor-inline-models",
-        "completion autocomplete model ollama chatgpt claude gemini grok openai",
-    ),
     Entry(Skills, "Register skill", "skill-name", "add save path"),
     Entry(
         Automations,

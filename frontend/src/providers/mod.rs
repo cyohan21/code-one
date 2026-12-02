@@ -1,6 +1,5 @@
 mod connections;
 use crate::{Workspace, unix_seconds as now};
-pub(crate) use connections::name as provider_name;
 use rune::{Cx, El, col, el, row, text, tok};
 use serde_json::{Value, json};
 

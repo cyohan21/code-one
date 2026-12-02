@@ -8,7 +8,6 @@ mod find;
 pub(crate) mod folders;
 mod history;
 mod image;
-mod inline;
 mod notebook;
 mod notebook_completion;
 mod output;
@@ -21,7 +20,7 @@ mod view;
 mod viewport;
 use crate::Workspace;
 use buffer::Buffer;
-use rune::{El, TextEdit};
+use rune::{El, TextEdit, Tx, time::Instant};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -29,7 +28,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub struct Editor {
     explorer: explorer::Explorer,
     copy_result: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
-    inline: inline::Suggestions,
     session: session::SessionState,
     exit: exit::Exit,
     wake: Option<rune::Waker>,
@@ -73,6 +71,46 @@ pub(crate) fn quick_open(s: &mut Workspace, tx: &mut rune::Tx) {
     tx.focus_when_shown("explorer-filter", true);
 }
 impl Editor {
+    pub fn set_waker(&mut self, wake: rune::Waker) {
+        self.wake = Some(wake);
+    }
+    pub fn tick(&mut self, tx: &mut Tx) -> Option<Value> {
+        self.advance_after_kernel(tx);
+        self.close_poll(tx);
+        if let Some(rx) = &self.copy_result
+            && let Ok(result) = rx.try_recv()
+        {
+            self.status = result.unwrap_or_else(|e| e).into();
+            self.copy_result = None;
+        }
+        if let Some(due) = self.explorer.due {
+            if let Some(left) = due.checked_duration_since(Instant::now()) {
+                tx.wake_after(left);
+            } else if !self.pending.values().any(|v| v["op"] == "filterFiles") {
+                self.explorer.due = None;
+                let query = self.explorer.filter.text.trim();
+                if !query.is_empty() {
+                    return Some(self.track(json!({"op":"filterFiles","query":query})));
+                }
+            }
+        }
+        if let Some(request) = self.recovery_tick(tx) {
+            return Some(request);
+        }
+        self.view_tick(tx)
+    }
+    pub(super) fn track(&mut self, mut req: Value) -> Value {
+        let id = uuid::Uuid::new_v4().to_string();
+        req["workspace"] = json!(self.workspace);
+        req["root"] = json!(self.root);
+        req["ticket"] = json!(id);
+        if req["op"] == "read" && req["side"] != true {
+            self.last_read = id.clone();
+        }
+        self.pending.insert(id, req.clone());
+        req
+    }
+
     pub(super) fn tick_notice(&mut self, tx: &mut rune::Tx) -> bool {
         self.status.tick(tx)
     }
@@ -121,10 +159,6 @@ impl Editor {
         if op == "viewSet" {
             return;
         }
-        if op.starts_with("inline") {
-            self.inline_response(&response, &request);
-            return;
-        }
         if let Some(old) = response["workspace"].as_str()
             && old != self.workspace
         {
@@ -170,12 +204,9 @@ impl Editor {
         let value = &response["value"];
         match op {
             "grant" | "pick" | "restoreFolder" if !value.is_null() => {
-                self.inline.stop();
-                let inline = std::mem::take(&mut self.inline);
                 let wake = self.wake.clone();
                 *self = Self {
                     folder_checked: true,
-                    inline,
                     wake,
                     ..Default::default()
                 };
@@ -535,7 +566,6 @@ fn open_file(s: &mut Workspace, path: &str) {
 }
 fn open_file_as(s: &mut Workspace, path: &str, preview: Option<bool>) {
     s.editor.focus_opened_source = false;
-    s.editor.inline.stop();
     s.editor.explorer.comparison = None;
     s.editor.explorer.comparing.clear();
     s.editor.explorer.narrow_tree = false;

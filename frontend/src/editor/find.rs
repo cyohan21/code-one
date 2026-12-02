@@ -67,7 +67,6 @@ fn next(s: &mut Workspace, path: &str, replace: bool, tx: &mut Tx) {
         }
         .into();
     }
-    s.editor.inline.stop();
 }
 
 pub(super) fn bar(b: &Buffer, path: &str) -> Option<El> {

@@ -1,4 +1,3 @@
-use super::inline::Surface;
 use super::{
     Editor, Workspace,
     buffer::{Buffer, multiline, spans},
@@ -679,8 +678,6 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             let on_blur = edit.clone();
             let changed = edit.clone();
             let completion_path = edit.clone();
-            let surface = Surface::Cell(i);
-            let code = cell["cell_type"] == "code";
             let mut field = code_field(&book.cells[i])
                 .key(format!("cell/{i}"))
                 .label(format!("Edit cell {}", i + 1))
@@ -702,9 +699,6 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                         .cells[i]
                 })
                 .on_focus_change(move |s: &mut Workspace, has, _| {
-                    if !has {
-                        s.editor.inline.blurred(surface);
-                    }
                     if !has
                         && let Some(book) = s
                             .editor
@@ -718,13 +712,9 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                 })
                 .on_input_change(move |s: &mut Workspace, _| {
                     s.editor.files.get_mut(&changed).unwrap().update_cell(i);
-                    if code {
-                        s.editor.inline.edited(surface);
-                    }
                 })
                 .on_key_preview(move |s: &mut Workspace, ev, tx| {
                     super::notebook::keyboard(s, &completion_path, i, ev, tx)
-                        || (code && super::inline::key(s, &completion_path, surface, ev))
                 });
             if cell["cell_type"] == "code" {
                 let lang = cell["metadata"]["vscode"]["languageId"]
@@ -735,10 +725,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                 field = field.spans(spans(lang, &book.cells[i].text, book.cells[i].focus));
             }
             block = block
-                .child(
-                    e.inline
-                        .preview(col().w_full().child(field), path, surface, b),
-                )
+                .child(col().w_full().child(field))
                 .children(super::notebook_completion::choices(b, book, path, i));
             for (idx, output) in cell["outputs"].as_array().into_iter().flatten().enumerate() {
                 if let Some(rendered) = super::output::render(e, book, i, idx, output) {
@@ -788,7 +775,6 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             let b = s.editor.files.get_mut(&c).unwrap();
             b.note_change();
             b.changed();
-            s.editor.inline.edited(Surface::Source);
         })
         .on_focus_change(move |s: &mut Workspace, has, _| {
             if has {
@@ -796,12 +782,9 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             }
             if !has && let Some(b) = s.editor.files.get_mut(&focus) {
                 b.finish_burst();
-                s.editor.inline.blurred(Surface::Source);
             }
         })
-        .on_key_preview(move |s: &mut Workspace, ev, tx| {
-            shortcut(s, &key, Surface::Source, ev, tx)
-        });
+        .on_key_preview(move |s: &mut Workspace, ev, tx| shortcut(s, &key, ev, tx));
     let mut scroller = col()
         .key("code-one-source-scroll")
         .grow(1.)
@@ -825,7 +808,6 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                     .grow(1.)
                     .min_w(b.viewport.width(code_style()))
                     .child(field);
-                let paper = e.inline.preview(paper, path, Surface::Source, b);
                 row()
                     .w_full()
                     .pl(8.)
@@ -1005,13 +987,7 @@ pub(super) fn code_style() -> TextStyle {
         .lh(super::viewport::LINE_HEIGHT)
         .mono()
 }
-pub(super) fn shortcut(
-    s: &mut Workspace,
-    path: &str,
-    surface: Surface,
-    ev: &KeyEvent,
-    tx: &mut Tx,
-) -> bool {
+pub(super) fn shortcut(s: &mut Workspace, path: &str, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if (ev.mods.cmd || ev.mods.ctrl)
         && matches!(ev.key, Key::Home | Key::End)
         && let Some(buf) = s.editor.files.get(path)
@@ -1032,12 +1008,8 @@ pub(super) fn shortcut(
         return true;
     }
     let plain = !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift;
-    if super::inline::key(s, path, surface, ev) {
-        return true;
-    }
     if let Some(redo) = history::shortcut(ev) {
         let b = s.editor.files.get_mut(path).unwrap();
-        s.editor.inline.stop();
         b.finish_burst();
         if redo {
             b.edit.redo();
@@ -1063,7 +1035,6 @@ pub(super) fn shortcut(
         }
         b.note_change();
         b.changed();
-        s.editor.inline.edited(surface);
         return true;
     }
     let letter = match &ev.key {
