@@ -654,7 +654,7 @@ pub(super) fn session_list(s: &Workspace, mut items: El, project: Option<&str>) 
     let mut filtered = s
         .tasks
         .iter()
-        .filter(|task| !task.parked && task.project.as_deref() == project)
+        .filter(|task| !task.parked && (task.project.as_deref() == project || !nested))
         .collect::<Vec<_>>();
     if !nested {
         filtered.sort_by(|a, b| {
@@ -779,7 +779,7 @@ pub(super) fn session_list(s: &Workspace, mut items: El, project: Option<&str>) 
         let row_key = format!("inbox-row-{id}");
         let card = inbox_card(
             &item.title,
-            (!nested).then_some("Personal"),
+            (!nested).then(|| item.project.as_deref().unwrap_or("Personal")),
             &format!("task-{id}"),
             active,
             Some(end),
