@@ -139,7 +139,7 @@ impl Providers {
                 body = body.child(limit(window));
             }
             if let Some(count) = self.state["availableResets"].as_u64() {
-                body = body.child(label(&format!("Available usage resets · {count}")));
+                body = body.child(label(&format!("Active Codex reset credits · {count}")));
             }
         }
         body = body.child(
@@ -226,7 +226,7 @@ impl Providers {
             group = group.child(label(message));
         }
         group=group.child(row().w_full().center_y().gap(12.).child(col().grow(1.).gap(4.)
-            .child(heading("Automatic resets")).child(label("Use one credit when a Codex limit falls below 5% while Code: One is open."))).child(switch));
+            .child(heading("Automatic resets")).child(label("Use one reset when a Codex limit falls below 5% while Code: One is open."))).child(switch));
         for (index, credit) in self.state["controls"]["credits"]
             .as_array()
             .into_iter()
@@ -258,13 +258,13 @@ impl Providers {
             } else if self.confirm.as_deref() == Some(id) {
                 let id = id.to_owned();
                 item = item
-                    .child(label("Spend this credit?"))
+                    .child(label("Use this reset?"))
                     .child(
                         button("Cancel", &format!("cancel-reset-{index}"))
                             .on_press(|s: &mut Workspace| s.providers.confirm = None),
                     )
                     .child(
-                        button("Use credit", &format!("confirm-reset-{index}")).on_press(
+                        button("Confirm reset", &format!("confirm-reset-{index}")).on_press(
                             move |s: &mut Workspace| {
                                 if s.providers.confirm.as_deref() == Some(id.as_str())
                                     && let Some(request) = s.providers.action(
