@@ -42,7 +42,61 @@ impl Editor {
         }
     }
     pub(super) fn exit_dialog(&self) -> Option<El> {
-        self.exit.requested?;
+        let quit = self.exit.requested?;
+        let mut actions = row()
+            .gap(6.)
+            .child(
+                button("Save all and close", "editor-exit-save")
+                    .disabled(self.exit.saving)
+                    .on_press(|s: &mut Workspace| {
+                        let paths = s
+                            .editor
+                            .files
+                            .iter()
+                            .filter(|(_, b)| b.dirty)
+                            .map(|(p, _)| p.clone())
+                            .collect::<Vec<_>>();
+                        s.editor.exit.saving = true;
+                        for path in paths {
+                            save(s, &path);
+                        }
+                    }),
+            )
+            .child(button("Discard and close", "editor-exit-discard").on_press(
+                |s: &mut Workspace| {
+                    let files = s
+                        .editor
+                        .files
+                        .iter()
+                        .filter(|(_, b)| b.dirty)
+                        .map(|(k, _)| k.clone())
+                        .collect::<Vec<_>>();
+                    s.editor.exit.discarding = true;
+                    for path in files {
+                        s.editor
+                            .request_action(&path, super::recovery::Action::Close);
+                    }
+                },
+            ))
+            .child(
+                button("Keep editing", "editor-exit-cancel").on_press(|s: &mut Workspace| {
+                    s.editor.exit.requested = None;
+                    s.editor.exit.saving = false;
+                    s.editor.exit.discarding = false;
+                }),
+            );
+        if quit {
+            actions = actions.child(
+                button("Force quit", "editor-exit-force")
+                    .help("Quit Code: One without saving unsaved files")
+                    .on_press_tx(|s: &mut Workspace, tx| {
+                        s.editor.exit.requested = None;
+                        s.editor.exit.saving = false;
+                        s.editor.exit.discarding = false;
+                        finish(true, tx);
+                    }),
+            );
+        }
         Some(
             col()
                 .grow(1.)
@@ -56,50 +110,7 @@ impl Editor {
                     if self.dirty() == 1 { "file" } else { "files" }
                 )))
                 .child(small(&self.status).opacity(self.status.opacity()))
-                .child(
-                    row()
-                        .gap(6.)
-                        .child(
-                            button("Save all and close", "editor-exit-save")
-                                .disabled(self.exit.saving)
-                                .on_press(|s: &mut Workspace| {
-                                    let paths = s
-                                        .editor
-                                        .files
-                                        .iter()
-                                        .filter(|(_, b)| b.dirty)
-                                        .map(|(p, _)| p.clone())
-                                        .collect::<Vec<_>>();
-                                    s.editor.exit.saving = true;
-                                    for path in paths {
-                                        save(s, &path);
-                                    }
-                                }),
-                        )
-                        .child(button("Discard and close", "editor-exit-discard").on_press(
-                            |s: &mut Workspace| {
-                                let files = s
-                                    .editor
-                                    .files
-                                    .iter()
-                                    .filter(|(_, b)| b.dirty)
-                                    .map(|(k, _)| k.clone())
-                                    .collect::<Vec<_>>();
-                                s.editor.exit.discarding = true;
-                                for path in files {
-                                    s.editor
-                                        .request_action(&path, super::recovery::Action::Close);
-                                }
-                            },
-                        ))
-                        .child(button("Keep editing", "editor-exit-cancel").on_press(
-                            |s: &mut Workspace| {
-                                s.editor.exit.requested = None;
-                                s.editor.exit.saving = false;
-                                s.editor.exit.discarding = false;
-                            },
-                        )),
-                ),
+                .child(actions),
         )
     }
     #[cfg(target_arch = "wasm32")]
