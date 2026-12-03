@@ -223,6 +223,10 @@ fn plain_text_labels_and_completed_lines_keep_indentation() {
 
 #[test]
 fn selection_crlf_unicode_and_undo_redo() {
+    assert_eq!(
+        press("fn run() {¦}\r\n", "rust", Key::Enter).text,
+        "fn run() {\r\n    \r\n}\r\n"
+    );
     let mut edit = press("fn café() {¦}", "rust", Key::Enter);
     let after = edit.text.clone();
     edit.undo();
@@ -298,4 +302,65 @@ fn large_unicode_documents_keep_lookbehind_bounded() {
             .text
             .ends_with("fn run() {\n    \n}")
     );
+}
+
+#[test]
+fn notebook_cells_use_metadata_and_persist_the_indented_source() {
+    for (cell_lang, notebook_lang, source, expected) in [
+        ("rust", "python", "fn run() {", "fn run() {\n    "),
+        ("c++", "python", "class Widget {", "class Widget {\n    "),
+        (
+            "javascript",
+            "python",
+            "function run() {",
+            "function run() {\n  ",
+        ),
+        ("", "python3", "def run():", "def run():\n    "),
+        ("", "go", "func main() {", "func main() {\n\t"),
+    ] {
+        let mut doc = serde_json::json!({"nbformat":4,"metadata":{"language_info":{"name":notebook_lang}},
+            "cells":[{"cell_type":"code","metadata":{},"source":source,"outputs":[],"execution_count":null}]});
+        if !cell_lang.is_empty() {
+            doc["cells"][0]["metadata"]["vscode"]["languageId"] = cell_lang.into();
+        }
+        let mut buffer = super::super::Buffer::open("test.ipynb", &doc.to_string(), "v1");
+        assert!(cell_key(&mut buffer, 0, &event(Key::Enter)));
+        assert!(buffer.dirty);
+        let saved: serde_json::Value = serde_json::from_str(&buffer.edit.text).unwrap();
+        assert_eq!(
+            saved["cells"][0]["source"], expected,
+            "{cell_lang} / {notebook_lang}"
+        );
+        assert_eq!(buffer.book.as_ref().unwrap().cells[0].text, expected);
+        assert!(!cell_key(
+            &mut buffer,
+            0,
+            &KeyEvent {
+                key: Key::Enter,
+                mods: Mods {
+                    shift: true,
+                    ..Mods::default()
+                }
+            }
+        ));
+        buffer.book.as_mut().unwrap().doc["cells"][0]["cell_type"] = "markdown".into();
+        assert!(!cell_key(&mut buffer, 0, &event(Key::Enter)));
+    }
+}
+
+#[test]
+fn browser_single_character_input_aligns_closers_without_rewriting_pastes() {
+    for (open, close) in [("{", "}"), ("[", "]"), ("(", ")")] {
+        let source = format!("fn run() {{\n    call{open}\n        ¦");
+        let mut edit = editor(&source);
+        let prior = before(&edit);
+        edit.insert(close);
+        after_input(&mut edit, prior, Some("rust"));
+        assert!(edit.text.ends_with(&format!("\n    {close}")));
+        let prior = before(&edit);
+        edit.insert("\n        }");
+        let pasted = edit.text.clone();
+        after_input(&mut edit, prior, Some("rust"));
+        assert_eq!(edit.text, pasted);
+    }
 }

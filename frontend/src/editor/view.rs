@@ -689,6 +689,14 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             let on_blur = edit.clone();
             let changed = edit.clone();
             let completion_path = edit.clone();
+            let before = super::indent::before(&book.cells[i]);
+            let language = cell["metadata"]["vscode"]["languageId"]
+                .as_str()
+                .or(book.doc["metadata"]["language_info"]["name"].as_str())
+                .or(book.doc["metadata"]["kernelspec"]["language"].as_str())
+                .unwrap_or("python")
+                .to_owned();
+            let code = cell["cell_type"] == "code";
             let mut field = code_field(&book.cells[i])
                 .key(format!("cell/{i}"))
                 .label(format!("Edit cell {}", i + 1))
@@ -722,10 +730,18 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                     }
                 })
                 .on_input_change(move |s: &mut Workspace, _| {
-                    s.editor.files.get_mut(&changed).unwrap().update_cell(i);
+                    let buffer = s.editor.files.get_mut(&changed).unwrap();
+                    if code && let Some(book) = buffer.book.as_mut() {
+                        super::indent::after_input(&mut book.cells[i], before, Some(&language));
+                    }
+                    buffer.update_cell(i);
                 })
                 .on_key_preview(move |s: &mut Workspace, ev, tx| {
                     super::notebook::keyboard(s, &completion_path, i, ev, tx)
+                        || s.editor
+                            .files
+                            .get_mut(&completion_path)
+                            .is_some_and(|b| super::indent::cell_key(b, i, ev))
                 });
             if cell["cell_type"] == "code" {
                 let lang = cell["metadata"]["vscode"]["languageId"]
@@ -769,6 +785,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
     let c = k.clone();
     let focus = k.clone();
     let key = k.clone();
+    let before = super::indent::before(&b.edit);
     let field = code_field(&b.edit)
         .wrap()
         .min_w(b.viewport.width(code_style()))
@@ -784,6 +801,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
         .on_edit(move |s: &mut Workspace| s.editor.files.get_mut(&k).unwrap().editing())
         .on_input_change(move |s: &mut Workspace, _| {
             let b = s.editor.files.get_mut(&c).unwrap();
+            super::indent::after_input(&mut b.edit, before, rune_kit::syntax::lang_for_path(&c));
             b.note_change();
             b.changed();
         })

@@ -2,6 +2,90 @@
 use super::indent_lex::{context, opener};
 use rune::{Key, KeyEvent, TextEdit};
 
+#[derive(Clone, Copy)]
+pub(super) struct Before {
+    len: usize,
+    caret: Option<usize>,
+}
+pub(super) fn before(edit: &TextEdit) -> Before {
+    Before {
+        len: edit.text.len(),
+        caret: (edit.anchor == edit.focus && !edit.has_extra_carets() && !edit.is_composing())
+            .then_some(edit.focus),
+    }
+}
+/// Browser text input arrives as a DOM edit rather than a printable key event.
+/// Only a single inserted closer qualifies; pasted blocks and replacements stay untouched.
+pub(super) fn after_input(edit: &mut TextEdit, before: Before, lang: Option<&str>) {
+    let Some(at) = before.caret else {
+        return;
+    };
+    if edit.is_composing()
+        || edit.has_extra_carets()
+        || edit.anchor != edit.focus
+        || edit.text.len() != before.len + 1
+        || edit.focus != at + 1
+    {
+        return;
+    }
+    let Some(ch) = edit
+        .text
+        .as_bytes()
+        .get(at)
+        .copied()
+        .filter(|c| opener(*c).is_some())
+    else {
+        return;
+    };
+    let caret = edit.focus;
+    edit.set_selection(at, at);
+    let action = plan(
+        edit,
+        lang,
+        &KeyEvent {
+            key: Key::Text((ch as char).to_string()),
+            mods: Default::default(),
+        },
+    );
+    edit.set_selection(caret, caret);
+    if let Some(mut action) = action {
+        action.end += 1;
+        action.apply(edit);
+    }
+}
+
+pub(super) fn cell_key(buffer: &mut super::Buffer, index: usize, ev: &KeyEvent) -> bool {
+    let Some(book) = buffer.book.as_mut() else {
+        return false;
+    };
+    if book.doc["cells"][index]["cell_type"] != "code" {
+        return false;
+    }
+    let language = book.doc["cells"][index]["metadata"]["vscode"]["languageId"]
+        .as_str()
+        .or(book.doc["metadata"]["language_info"]["name"].as_str())
+        .or(book.doc["metadata"]["kernelspec"]["language"].as_str())
+        .unwrap_or("python")
+        .to_ascii_lowercase();
+    let language = match language.as_str() {
+        "python3" => "python",
+        "c++" => "cpp",
+        "c#" => "csharp",
+        "js" => "javascript",
+        "ts" => "typescript",
+        other => other,
+    };
+    let Some(field) = book.cells.get_mut(index) else {
+        return false;
+    };
+    let Some(edit) = plan(field, Some(language), ev) else {
+        return false;
+    };
+    edit.apply(field);
+    buffer.update_cell(index);
+    true
+}
+
 pub(super) struct Edit {
     start: usize,
     end: usize,
@@ -28,7 +112,14 @@ pub(super) fn plan(edit: &TextEdit, lang: Option<&str>, ev: &KeyEvent) -> Option
     {
         return None;
     }
-    let lang = lang.unwrap_or("");
+    let lang = match lang.unwrap_or("") {
+        "python3" => "python",
+        "c++" => "cpp",
+        "c#" => "csharp",
+        "js" => "javascript",
+        "ts" => "typescript",
+        other => other,
+    };
     let start = edit.anchor.min(edit.focus);
     let end = edit.anchor.max(edit.focus);
     let line_start = edit.text[..start].rfind('\n').map_or(0, |i| i + 1);
@@ -89,6 +180,11 @@ pub(super) fn plan(edit: &TextEdit, lang: Option<&str>, ev: &KeyEvent) -> Option
     let tail = &edit.text[end..];
     let eol = if (line_start >= 2 && edit.text.as_bytes()[line_start - 2] == b'\r')
         || edit.text.as_bytes().get(end) == Some(&b'\r')
+        || edit.text.as_bytes()[line_start..]
+            .iter()
+            .take(4096)
+            .position(|b| *b == b'\n')
+            .is_some_and(|n| n > 0 && edit.text.as_bytes()[line_start + n - 1] == b'\r')
     {
         "\r\n"
     } else {
