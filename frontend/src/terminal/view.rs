@@ -116,6 +116,7 @@ impl Terminal {
                 .grow(1.)
                 .min_h(0.)
                 .px(6.)
+                .pt(4.)
                 .fill(p.bg)
                 .child(
                     text(&tab.screen)
@@ -127,7 +128,7 @@ impl Terminal {
                         rune::text::advance("M", TextStyle::new(12., 400.).lh(16.).mono());
                     if let Some(tab) = s.terminal.active_mut() {
                         tab.desired = (
-                            ((rect[3] / 16.).floor() as u16).clamp(2, 200),
+                            (((rect[3] - 4.) / 16.).floor() as u16).clamp(2, 200),
                             (((rect[2] - 12.) / char_width).floor() as u16).clamp(8, 500),
                         );
                     }
