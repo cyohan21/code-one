@@ -43,6 +43,7 @@ impl Terminal {
                         .min_w(0.)
                         .on_press_tx(move |s: &mut Workspace, tx| {
                             s.terminal.active = id.clone();
+                            s.terminal.blink_at = 0.;
                             s.terminal.status.clear();
                             tx.focus_when_shown("terminal-screen", false);
                         }),
@@ -122,6 +123,28 @@ impl Terminal {
                     text(&tab.screen)
                         .font(TextStyle::new(12., 400.).lh(16.).mono())
                         .color(p.text),
+                )
+                .children(
+                    tab.cursor
+                        .filter(|(row, _)| {
+                            self.cursor_on
+                                && !tab.cursor_hidden
+                                && !tab.exited
+                                && tab.scroll == 0
+                                && *row < tab.rows
+                        })
+                        .map(|(row, col)| {
+                            let advance =
+                                rune::text::advance("M", TextStyle::new(12., 400.).lh(16.).mono());
+                            el().key("terminal-cursor")
+                                .a11y_hidden()
+                                .absolute(
+                                    6. + col.min(tab.cols.saturating_sub(1)) as f32 * advance,
+                                    5. + row as f32 * 16.,
+                                )
+                                .size(2., 14.)
+                                .fill(p.text)
+                        }),
                 )
                 .on_layout_tx(|s: &mut Workspace, rect, _| {
                     let char_width =

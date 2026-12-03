@@ -141,7 +141,7 @@ impl Session {
         let (rows, cols) = screen.size();
         Ok(
             json!({"text":screen.rows(0,cols.get()).collect::<Vec<_>>().join("\n"),"revision":s.revision,"exited":s.exited,"exitCode":s.exit_code,
-            "cursor":screen.cursor_position(),"rows":rows.get(),"cols":cols.get(),"scroll":screen.scrollback(),"history":screen.scrollback_len()}),
+            "cursor":screen.cursor_position(),"cursorHidden":screen.hide_cursor(),"rows":rows.get(),"cols":cols.get(),"scroll":screen.scrollback(),"history":screen.scrollback_len()}),
         )
     }
     pub fn terminate(&self) {

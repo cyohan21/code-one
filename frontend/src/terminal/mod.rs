@@ -12,6 +12,8 @@ struct Tab {
     id: String,
     workspace: String,
     screen: String,
+    cursor: Option<(u16, u16)>,
+    cursor_hidden: bool,
     revision: Option<u64>,
     history: usize,
     scroll: usize,
@@ -33,6 +35,8 @@ struct Pending {
 #[derive(Default)]
 pub struct Terminal {
     maximized: bool,
+    cursor_on: bool,
+    blink_at: f64,
     tabs: Vec<Tab>,
     active: String,
     next_number: usize,
@@ -124,6 +128,11 @@ impl Terminal {
                     }
                     tab.revision = value["revision"].as_u64();
                     tab.screen = value["text"].as_str().unwrap_or_default().into();
+                    tab.cursor = value["cursor"][0]
+                        .as_u64()
+                        .zip(value["cursor"][1].as_u64())
+                        .map(|(row, col)| (row as u16, col as u16));
+                    tab.cursor_hidden = value["cursorHidden"].as_bool().unwrap_or(false);
                     tab.rows = value["rows"].as_u64().unwrap_or(24) as u16;
                     tab.cols = value["cols"].as_u64().unwrap_or(80) as u16;
                     tab.history = value["history"].as_u64().unwrap_or(0) as usize;
@@ -153,6 +162,31 @@ impl Terminal {
                 .map(|t| t.id.clone())
                 .unwrap_or_default();
         }
+    }
+    pub(crate) fn cursor_tick(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let live = self
+            .tabs
+            .iter()
+            .find(|tab| tab.id == self.active)
+            .is_some_and(|tab| {
+                !tab.exited && tab.scroll == 0 && !tab.cursor_hidden && tab.cursor.is_some()
+            });
+        if !live {
+            self.blink_at = 0.;
+            return false;
+        }
+        let mut changed = false;
+        if self.blink_at == 0. || now >= self.blink_at {
+            self.cursor_on = if self.blink_at == 0. {
+                true
+            } else {
+                !self.cursor_on
+            };
+            self.blink_at = now + 0.5;
+            changed = true;
+        }
+        tx.wake_after(Duration::from_secs_f64((self.blink_at - now).max(0.01)));
+        changed
     }
     pub fn tick(&mut self, tx: &mut Tx) -> Option<Value> {
         if !self.busy("", "list") && !self.busy("", "open") {
@@ -223,6 +257,7 @@ impl Terminal {
         payload
     }
     fn queue(&mut self, data: &str) {
+        self.blink_at = 0.;
         let Some(tab) = self.active_mut() else {
             return;
         };

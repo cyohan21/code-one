@@ -908,13 +908,11 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     {
         s.editor_request(request);
     }
-    if s.connected
-        && s.terminal_panel
-        && s.editor_layout
-        && s.settings.is_none()
-        && let Some(request) = s.terminal.tick(tx)
-    {
-        s.terminal_request(request);
+    if s.connected && s.terminal_panel && s.editor_layout && s.settings.is_none() {
+        changed |= s.terminal.cursor_tick(now, tx);
+        if let Some(request) = s.terminal.tick(tx) {
+            s.terminal_request(request);
+        }
     }
     if let Some(request) = s.providers.monitor_if_due() {
         s.providers_request(request);
