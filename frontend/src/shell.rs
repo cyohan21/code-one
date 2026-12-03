@@ -133,7 +133,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 )
                 .max_w(icon_width)
                 .max_h(TITLEBAR_HEIGHT)
-                .on_press(|s: &mut Workspace| s.terminal_panel = !s.terminal_panel),
+                .on_press_tx(|s: &mut Workspace, tx| crate::terminal::toggle(s, tx)),
             );
             bar = bar.trailing(
                 picked(
@@ -175,14 +175,30 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     let surface = if s.settings.is_some() {
         crate::settings::view(s, _cx)
     } else if s.editor_layout {
-        let mut primary = col().grow(1.).shrink().h_full().child(
-            col().grow(1.).shrink().min_h(0.).w_full().child(
-                s.editor
-                    .view(explorer_footer.then(|| settings_controls(s, false))),
-            ),
-        );
+        let mut primary = col().grow(1.).shrink().h_full();
+        if !(s.terminal_panel && s.terminal.maximized()) {
+            primary = primary.child(
+                col().grow(1.).shrink().min_h(0.).w_full().child(
+                    s.editor
+                        .view(explorer_footer.then(|| settings_controls(s, false))),
+                ),
+            );
+        }
         if s.terminal_panel {
-            primary = primary.child(col().h(224.).w_full().child(s.terminal.view(_cx)));
+            let panel = col().w_full().min_h(0.).child(s.terminal.view(_cx));
+            primary = primary.child(if s.terminal.maximized() {
+                panel.grow(1.)
+            } else {
+                panel.h(224.)
+            });
+        }
+        if !s.terminal_panel && s.terminal.has_running() {
+            primary = primary.child(crate::terminal::reopen_button().pin(
+                None,
+                None,
+                Some(12.),
+                Some(12.),
+            ));
         }
         let card = |element| kit().elevate(element, &kit().elevation.raised);
         primary = primary
