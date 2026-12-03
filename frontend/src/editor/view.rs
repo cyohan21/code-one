@@ -1015,7 +1015,6 @@ pub(super) fn shortcut(s: &mut Workspace, path: &str, ev: &KeyEvent, tx: &mut Tx
     if super::file_actions::shortcut(s, path, ev, tx) {
         return true;
     }
-    let plain = !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift;
     if let Some(redo) = history::shortcut(ev) {
         let b = s.editor.files.get_mut(path).unwrap();
         b.finish_burst();
@@ -1027,20 +1026,9 @@ pub(super) fn shortcut(s: &mut Workspace, path: &str, ev: &KeyEvent, tx: &mut Tx
         b.changed();
         return true;
     }
-    if plain && matches!(ev.key, Key::Tab | Key::Enter) {
-        let b = s.editor.files.get_mut(path).unwrap();
-        if b.edit.is_composing() {
-            return false;
-        }
-        if ev.key == Key::Tab {
-            b.editing().insert("    ");
-        } else {
-            let at = b.edit.focus.min(b.edit.anchor);
-            let line = b.edit.text[..at].rsplit('\n').next().unwrap_or("");
-            let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
-            let inserted = format!("\n{}", &line[..indent]);
-            b.editing().insert(&inserted);
-        }
+    let b = s.editor.files.get_mut(path).unwrap();
+    if let Some(edit) = super::indent::plan(&b.edit, rune_kit::syntax::lang_for_path(path), ev) {
+        edit.apply(b.editing());
         b.note_change();
         b.changed();
         return true;

@@ -10,6 +10,8 @@ mod find;
 pub(crate) mod folders;
 mod history;
 mod image;
+mod indent;
+mod indent_lex;
 mod notebook;
 mod notebook_completion;
 mod output;
