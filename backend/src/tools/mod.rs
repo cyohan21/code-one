@@ -4,7 +4,7 @@ mod command;
 mod execute;
 mod policy;
 mod preview;
-use crate::projects;
+mod scope;
 pub use execute::{Completed, Execution};
 pub use policy::{Mode, Proposal};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -162,7 +162,7 @@ impl Host {
         run: &str,
     ) -> Result<Option<String>> {
         let m = self.authorized_mode(db, task)?;
-        let project = projects::bound_project(db, task)?;
+        let project = scope::binding(db, task)?;
         db.execute(
             "INSERT INTO tool_run_policy(run,task,mode,project) VALUES(?1,?2,?3,?4)",
             params![run, task, m.value(), project],
@@ -175,11 +175,11 @@ impl Host {
         if mode == Mode::Manual {
             return Ok(None);
         }
-        let Some(project) = projects::bound_project(db, task)? else {
+        let Some(project) = scope::binding(db, task)? else {
             return Ok(None);
         };
-        let start = projects::checkout_root(db, task)?;
-        let roots = projects::scope(db, &project)?;
+        let start = scope::start(db, task, &project)?;
+        let roots = scope::roots(db, &project)?;
         if roots.is_empty() {
             return Ok(None);
         }
@@ -234,15 +234,15 @@ impl Host {
             .map_err(e)?;
         let m = self.authorized_mode(&tx, task)?;
         p.validate(m)?;
-        let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_run r JOIN tool_run_policy p ON p.run=r.id AND p.task=r.task_id WHERE r.id=?1 AND r.task_id=?2 AND r.state='running' AND p.valid=1 AND p.mode=?3 AND p.project IS (SELECT project FROM task_project WHERE task=?2))",params![run,task,m.value()],|r|r.get(0)).map_err(e)?;
+        let binding = scope::binding(&tx, task)?;
+        let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_run r JOIN tool_run_policy p ON p.run=r.id AND p.task=r.task_id WHERE r.id=?1 AND r.task_id=?2 AND r.state='running' AND p.valid=1 AND p.mode=?3 AND p.project IS ?4)",params![run,task,m.value(),binding],|r|r.get(0)).map_err(e)?;
         if !valid {
             return Err("The issuing run is no longer active".into());
         }
-        let project =
-            projects::bound_project(&tx, task)?.ok_or("Select a project for tool requests")?;
-        let g = policy::grant(&tx, &project, p.root())?;
+        let project = binding.ok_or("Open a folder or select a project for tool requests")?;
+        let g = scope::grant(&tx, &project, p.root())?;
         if matches!(p, Proposal::SaveSkill { .. })
-            && projects::primary_root(&tx, &project)?.as_ref() != Some(&g.path)
+            && scope::primary(&tx, &project)?.as_ref() != Some(&g.path)
         {
             return Err("Choose the project primary folder to save a skill".into());
         }
@@ -343,15 +343,13 @@ impl Host {
         }
         let p: Proposal = serde_json::from_str(&raw).map_err(e)?;
         let grant = (|| {
-            if m.value() != previous
-                || projects::bound_project(&tx, task)?.as_deref() != Some(&project)
-            {
+            if m.value() != previous || scope::binding(&tx, task)?.as_deref() != Some(&project) {
                 return Err("Task mode or project changed".into());
             }
             p.validate(m)?;
-            let g = policy::grant(&tx, &project, p.root())?;
+            let g = scope::grant(&tx, &project, p.root())?;
             if matches!(p, Proposal::SaveSkill { .. })
-                && projects::primary_root(&tx, &project)?.as_ref() != Some(&g.path)
+                && scope::primary(&tx, &project)?.as_ref() != Some(&g.path)
             {
                 return Err("Choose the project primary folder to save a skill".into());
             }

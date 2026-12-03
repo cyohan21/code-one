@@ -1,5 +1,6 @@
 //! Human editor requests only. Native grant paths originate in Rune's picker;
 //! browser clients use the host picker. The service rejects browser-originated "grant".
+pub(crate) mod agent_scope;
 mod folders;
 mod recovery;
 mod tree;
