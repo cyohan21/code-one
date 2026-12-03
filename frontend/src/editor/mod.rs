@@ -17,6 +17,7 @@ mod save_copy;
 pub(crate) mod selection;
 mod session;
 mod side;
+mod tree_refresh;
 mod view;
 mod viewport;
 use crate::Workspace;
@@ -28,6 +29,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 #[derive(Default)]
 pub struct Editor {
     explorer: explorer::Explorer,
+    tree_refresh: tree_refresh::Refresh,
     copy_result: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     session: session::SessionState,
     exit: exit::Exit,
@@ -75,7 +77,7 @@ impl Editor {
     pub fn set_waker(&mut self, wake: rune::Waker) {
         self.wake = Some(wake);
     }
-    pub fn tick(&mut self, tx: &mut Tx) -> Option<Value> {
+    pub fn tick(&mut self, tx: &mut Tx, tree_visible: bool) -> Option<Value> {
         self.advance_after_kernel(tx);
         self.close_poll(tx);
         if let Some(rx) = &self.copy_result
@@ -98,7 +100,13 @@ impl Editor {
         if let Some(request) = self.recovery_tick(tx) {
             return Some(request);
         }
-        self.view_tick(tx)
+        self.view_tick(tx).or_else(|| {
+            if tree_visible {
+                self.refresh_tree_tick(tx)
+            } else {
+                None
+            }
+        })
     }
     pub(super) fn track(&mut self, mut req: Value) -> Value {
         let id = uuid::Uuid::new_v4().to_string();
@@ -210,6 +218,10 @@ impl Editor {
         }
         let path = response["path"].as_str().unwrap_or_default();
         let value = &response["value"];
+        if op == "refreshTree" {
+            self.refresh_tree_reply(value);
+            return;
+        }
         if matches!(op, "delete" | "undoDelete") {
             self.deleted_reply(op, path, value);
             return;
