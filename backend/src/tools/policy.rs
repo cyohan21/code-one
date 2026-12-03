@@ -123,7 +123,10 @@ impl Proposal {
                 {
                     return Err("Invalid command arguments".into());
                 }
-                if mode == Mode::BuildUnrestricted {
+                if matches!(mode, Mode::Build | Mode::BuildUnrestricted) {
+                    if mode == Mode::Build {
+                        return Ok(());
+                    }
                     if !Path::new(&args[0]).is_absolute() {
                         return Err("Use the absolute executable path in unrestricted mode".into());
                     }

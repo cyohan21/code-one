@@ -5,6 +5,7 @@ mod receipt;
 pub use chat::{ChatError, stream};
 use code_one_protocol::response_usage::{ContextLimit, ResponseUsage};
 mod rpc;
+pub(crate) use rpc::executable as sandbox_executable;
 
 use rpc::{Error, Rpc};
 use serde_json::{Value, json};

@@ -20,6 +20,10 @@ cargo run --locked -p code-one-frontend
 
 The desktop app starts or reconnects to its loopback Rust backend. Build and run it on the machine where you want to use the desktop UI. Set `CODE_ONE_PROFILE` to a private directory to keep its profile elsewhere.
 
+Agent **Build** mode can edit, compile, run, and test inside the selected folder after command approval. Commands use the [Codex sandbox](https://openai.com/index/inside-the-codex-sandbox/), regardless of model provider: install a current Codex CLI with permission-profile support, or set `CODE_ONE_CODEX_BIN` to its executable. On macOS, Code: One also finds the helper bundled with ChatGPT or Codex. No Codex login is needed for sandboxing. Missing or unsupported sandbox enforcement stops the command.
+
+Build allows the selected workspace, developer toolchain reads, network access for approved commands, and a separate cache under the app profile's `build-cache`. Personal credentials and app data are excluded. **Manual** and **Plan** stay read-only. **Build: Unrestricted** is for actions that need broader computer access and requires local desktop confirmation.
+
 ## Build a macOS app
 
 ```sh

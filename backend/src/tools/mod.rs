@@ -231,8 +231,10 @@ impl Host {
         }
         if mode == Mode::BuildUnrestricted {
             instructions.push_str("For run_command provide root and args, an array beginning with an absolute executable followed by arguments. Commands can affect files outside the project after local approval.");
+        } else if mode == Mode::Build {
+            instructions.push_str("For run_command provide root and args, an array beginning with an executable followed by arguments, for example [\"cargo\",\"build\"], [\"cargo\",\"run\"], or [\"cargo\",\"test\"]. You CAN compile, run, test, create files, and install project dependencies in Build mode after human approval. Commands run in the selected root under an OS sandbox: workspace writes, normal toolchain reads, networking, and a separate build cache are allowed; unrelated personal files, credentials, and system changes are not. Use Build: Unrestricted only when the requested action actually requires access beyond this boundary. Commands have a five-minute timeout and bounded output. If the sandbox helper is missing or denies access, explain the specific issue; do not claim this session is read-only.");
         } else {
-            instructions.push_str("For run_command provide root and args as one of [\"pwd\"], [\"ls\"], [\"ls\",\"relative-directory\"], [\"wc\",\"-l\",\"relative-file\"]. These are host-executed directory inspection commands, not an arbitrary shell. To compile or run code (such as cargo build, cargo run, rustc, or tests), ask the user to select Build: Unrestricted in the mode picker and approve the command in the desktop app.");
+            instructions.push_str("For run_command provide root and args as one of [\"pwd\"], [\"ls\"], [\"ls\",\"relative-directory\"], [\"wc\",\"-l\",\"relative-file\"]. These are read-only directory inspection commands. To edit, compile, run, or test code, ask the user to select Build in the mode picker.");
         }
         Ok(Some(instructions))
     }

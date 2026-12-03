@@ -85,6 +85,9 @@ impl Execution {
             Proposal::RunCommand { args, .. } if self.mode == Mode::BuildUnrestricted => {
                 super::command::run(&self.grant.path, args)
             }
+            Proposal::RunCommand { args, .. } if self.mode == Mode::Build => {
+                super::command::scoped(&self.grant, args)
+            }
             Proposal::RunCommand { args, .. } => match args[0].as_str() {
                 "pwd" => Ok(json!({"directory":self.grant.path})),
                 "ls" => {
