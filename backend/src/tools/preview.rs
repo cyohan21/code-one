@@ -20,7 +20,7 @@ impl Host {
             || (current == Mode::BuildUnrestricted && !native)
             || scope::binding(db, task)?.as_deref() != Some(&project)
         {
-            return Err("The project or mode changed. Request a fresh review.".into());
+            return Err("Folder access or mode changed. Request a fresh review.".into());
         }
         let proposal: Proposal = serde_json::from_str(&raw).map_err(e)?;
         proposal.validate(current)?;

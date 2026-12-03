@@ -69,6 +69,14 @@ impl Folders {
 }
 
 impl Workspace {
+    pub(crate) fn agent_editor_context(
+        &self,
+        task: &str,
+    ) -> Option<code_one_protocol::tasks::EditorContext> {
+        (self.folders.active == task)
+            .then(|| self.editor.agent_context())
+            .flatten()
+    }
     pub(crate) fn sync_editor_folder(&mut self, tx: &mut Tx) -> bool {
         if self.current.is_none() {
             self.folders.blank_id();

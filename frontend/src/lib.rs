@@ -157,6 +157,7 @@ impl Workspace {
             });
         let request = code_one_protocol::tasks::RunRequest {
             observed,
+            editor: self.agent_editor_context(&task),
             id,
             task,
             message,

@@ -163,6 +163,11 @@ impl EditorApi {
             }
             // A successful re-pick replaces the grant held by this editor window.
             let previous = r["workspace"].as_str().and_then(|old| projects.remove(old));
+            let agent_scope = session.as_ref().and_then(|key| {
+                folders::identity(drafts.as_deref())
+                    .ok()
+                    .map(|identity| format!("editor:{key}:{identity}"))
+            });
             projects.insert(
                 id.clone(),
                 Arc::new(Project {
@@ -178,7 +183,7 @@ impl EditorApi {
             drop(projects);
             drop(previous);
             return Ok(
-                json!({"id":id,"name":label,"primaryPath":paths[0].to_string_lossy(),"entries":entries,"view":previous_view,"drafts":recovered,"roots":paths.iter().map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy()).collect::<Vec<_>>()}),
+                json!({"id":id,"name":label,"primaryPath":paths[0].to_string_lossy(),"agentScope":agent_scope,"entries":entries,"view":previous_view,"drafts":recovered,"roots":paths.iter().map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy()).collect::<Vec<_>>()}),
             );
         }
         let id = field(r, "workspace")?;

@@ -8,6 +8,7 @@ mod scope;
 pub use execute::{Completed, Execution};
 pub use policy::{Mode, Proposal};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+pub use scope::editor_context;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::HashSet, sync::Mutex};
@@ -344,7 +345,7 @@ impl Host {
         let p: Proposal = serde_json::from_str(&raw).map_err(e)?;
         let grant = (|| {
             if m.value() != previous || scope::binding(&tx, task)?.as_deref() != Some(&project) {
-                return Err("Task mode or project changed".into());
+                return Err("Task mode or folder access changed".into());
             }
             p.validate(m)?;
             let g = scope::grant(&tx, &project, p.root())?;
