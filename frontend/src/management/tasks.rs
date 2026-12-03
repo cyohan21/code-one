@@ -283,7 +283,7 @@ impl Management {
                 if self.task_tab == TaskTab::Todo {
                     let parent_id = id.clone();
                     controls = controls.child(
-                        button("+ Subtask", &format!("subtask-new-{id}"))
+                        task_icon_button("+", "Add subtask", &format!("subtask-new-{id}"))
                             .disabled(self.busy)
                             .on_press(move |s: &mut Workspace| {
                                 s.management.expanded_tasks.insert(parent_id.clone());
@@ -323,9 +323,7 @@ impl Management {
                     .child(controls)
                     .child(deadline)
                     .child(
-                        button("×", &format!("todo-delete-{id}"))
-                            .label("Delete task")
-                            .size(30., 30.)
+                        task_icon_button("×", "Delete task", &format!("todo-delete-{id}"))
                             .disabled(self.busy)
                             .on_press(move |s: &mut Workspace| {
                                 send(s, json!({"action":"tasks.delete_item","id":delete_id}))
@@ -428,4 +426,23 @@ fn matches_tab(item: &Value, tab: TaskTab) -> bool {
                     .is_some_and(|date| date.timestamp_millis() < Local::now().timestamp_millis())
         }
     }
+}
+
+fn task_icon_button(symbol: &str, label: &str, key: &str) -> El {
+    let p = crate::appearance::palette();
+    el().key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .size(30., 30.)
+        .center()
+        .radius(6.)
+        .fill(p.control_off)
+        .hover(p.hover)
+        .press(p.press)
+        .child(
+            text(symbol.to_owned())
+                .font(rune::TextStyle::new(22., 500.).lh(24.))
+                .color(p.text),
+        )
 }
