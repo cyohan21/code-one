@@ -1,5 +1,6 @@
 mod buffer;
 mod data;
+mod deleted;
 pub(crate) mod diff;
 mod drag;
 mod exit;
@@ -44,7 +45,7 @@ pub struct Editor {
     status: crate::notice::Notice,
     selected: Option<String>,
     target: Option<TextEdit>,
-    confirm_trash: bool,
+    deleted: deleted::History,
     discard: Option<String>,
     close_on_save: Option<String>,
     drop_dir: Option<String>,
@@ -209,6 +210,10 @@ impl Editor {
         }
         let path = response["path"].as_str().unwrap_or_default();
         let value = &response["value"];
+        if matches!(op, "delete" | "undoDelete") {
+            self.deleted_reply(op, path, value);
+            return;
+        }
         match op {
             "grant" | "pick" | "restoreFolder" if !value.is_null() => {
                 let wake = self.wake.clone();
@@ -452,7 +457,6 @@ impl Editor {
                 }
                 self.target = None;
                 self.selected = None;
-                self.confirm_trash = false;
                 if let Some(entries) = value["directories"].as_object() {
                     for (dir, rows) in entries {
                         if let Some(rows) = rows.as_array() {
@@ -554,7 +558,11 @@ fn string(v: &Value, key: &str) -> String {
     v[key].as_str().unwrap_or_default().to_owned()
 }
 fn request(s: &mut Workspace, req: Value) {
-    if matches!(req["op"].as_str(), Some("move" | "trash")) && !s.editor.pending.is_empty() {
+    if matches!(
+        req["op"].as_str(),
+        Some("move" | "trash" | "delete" | "undoDelete")
+    ) && !s.editor.pending.is_empty()
+    {
         s.editor.status = "Wait for the current file operation to finish.".into();
         return;
     }

@@ -54,7 +54,6 @@ fn join(dir: &str, name: &str) -> String {
 pub(super) fn show(s: &mut Workspace, path: &str, dir: bool, at: PointerPress) {
     s.editor.selected = Some(path.into());
     s.editor.target = None;
-    s.editor.confirm_trash = false;
     s.editor.explorer.form = None;
     s.editor.explorer.open_with = false;
     s.editor.explorer.menu = Some((path.into(), dir, at));
@@ -198,17 +197,13 @@ pub(super) fn perform(
             s.editor.target = Some(TextEdit::new(path));
             tx.focus("editor-move-target", true);
         }
-        "trash" => {
-            if s.editor
-                .files
-                .iter()
-                .any(|(p, b)| b.dirty && (p == path || p.starts_with(&format!("{path}/"))))
-            {
-                s.editor.status =
-                    "Save or discard these edits before moving the item to Trash.".into();
-            } else {
-                s.editor.confirm_trash = true;
-            }
+        "delete" => {
+            request(s, json!({"op":"delete","path":path}));
+            tx.focus_when_shown("editor-tree", false);
+        }
+        "undoDelete" => {
+            request(s, json!({"op":"undoDelete","path":""}));
+            tx.focus_when_shown("editor-tree", false);
         }
         _ => (),
     }
@@ -232,7 +227,7 @@ impl Editor {
                 MenuItem::new(label)
                     .key(format!("explorer-{action}"))
                     .disabled(!on)
-                    .danger(action == "trash")
+                    .danger(action == "delete")
                     .on_select_tx(move |s: &mut Workspace, tx| perform(s, action, &p, d, tx)),
             )
         };
@@ -312,7 +307,10 @@ impl Editor {
             menu = add(menu, "relative", "Copy Relative Path", true);
             menu = add(menu.separator(), "rename", "Rename…", true);
             menu = add(menu, "move", "Move…", true);
-            menu = add(menu, "trash", "Delete…", true);
+            menu = add(menu, "delete", "Delete", true);
+        }
+        if self.deleted.available() {
+            menu = add(menu.separator(), "undoDelete", "Undo Delete", true);
         }
         menu.build(crate::appearance::kit(), &mut layer);
         layer

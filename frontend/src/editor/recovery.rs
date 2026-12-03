@@ -117,11 +117,12 @@ impl Buffer {
 impl Editor {
     pub(super) fn recovery_tick(&mut self, tx: &mut Tx) -> Option<Value> {
         // A directory operation changes the paths of every descendant buffer.
-        if self
-            .pending
-            .values()
-            .any(|r| matches!(r["op"].as_str(), Some("move" | "trash")))
-        {
+        if self.pending.values().any(|r| {
+            matches!(
+                r["op"].as_str(),
+                Some("move" | "trash" | "delete" | "undoDelete")
+            )
+        }) {
             return None;
         }
         let now = Instant::now();
@@ -131,7 +132,16 @@ impl Editor {
                 r["path"] == *path
                     && matches!(
                         r["op"].as_str(),
-                        Some("draftPut" | "draftPart" | "draftDrop" | "save" | "move" | "trash")
+                        Some(
+                            "draftPut"
+                                | "draftPart"
+                                | "draftDrop"
+                                | "save"
+                                | "move"
+                                | "trash"
+                                | "delete"
+                                | "undoDelete"
+                        )
                     )
             }) {
                 continue;

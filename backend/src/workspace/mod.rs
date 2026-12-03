@@ -1,8 +1,10 @@
 //! File operations relative to directory handles granted by the desktop picker.
 //! Root 0 is the primary project directory. Other grants use their position in the list.
+mod deleted;
 #[cfg(unix)]
 mod directory;
 mod explorer;
+pub(crate) use deleted::Deleted;
 mod handoff;
 mod image;
 #[cfg(unix)]
@@ -166,14 +168,26 @@ impl Workspace {
     }
 
     pub fn move_entry(&self, root: usize, from: &str, to: &str) -> io::Result<()> {
+        self.move_between(root, from, root, to)
+    }
+    pub(super) fn move_between(
+        &self,
+        root: usize,
+        from: &str,
+        target_root: usize,
+        to: &str,
+    ) -> io::Result<()> {
         let _guard = writing()?;
-        let root = self.root(root)?;
-        let (src, old) = root.parent(from)?;
-        let (dst, new) = root.parent(to)?;
+        let (src, old) = self.root(root)?.parent(from)?;
+        let (dst, new) = self.root(target_root)?.parent(to)?;
         let ty = fs::statat(&src, old, AtFlags::SYMLINK_NOFOLLOW)?;
         match FileType::from_raw_mode(ty.st_mode) {
             FileType::RegularFile => (),
-            FileType::Directory if !std::path::Path::new(to).starts_with(from) => (),
+            FileType::Directory
+                if root != target_root || !std::path::Path::new(to).starts_with(from) =>
+            {
+                ()
+            }
             FileType::Directory => {
                 return Err(invalid("Choose a location outside the source directory"));
             }

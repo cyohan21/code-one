@@ -29,6 +29,7 @@ struct Project {
     life: Arc<()>,
     workspace: Workspace,
     kernels: Mutex<HashMap<(usize, String), KernelSlot>>,
+    deleted: Mutex<Vec<crate::workspace::Deleted>>,
 }
 
 impl EditorApi {
@@ -169,6 +170,7 @@ impl EditorApi {
                     drafts,
                     workspace,
                     kernels: Default::default(),
+                    deleted: Default::default(),
                 }),
             );
             drop(projects);
@@ -289,13 +291,31 @@ impl EditorApi {
                 }
                 Ok(result)
             }
-            "move" | "trash" => {
+            "undoDelete" => {
+                let mut history = lock(&project.deleted)?;
+                let last = history
+                    .last()
+                    .ok_or_else(|| bad("No file deletions to undo"))?;
+                if last.root != root {
+                    return Err(bad("Undo the deletion in its original folder"));
+                }
+                let restored = last.path.clone();
+                last.restore(workspace)?;
+                history.pop();
+                let parent = restored.rsplit_once('/').map_or("", |(p, _)| p);
+                Ok(
+                    json!({"target":restored,"directories":{parent:workspace.list(root,parent).ok()},"undoAvailable":!history.is_empty()}),
+                )
+            }
+            "move" | "trash" | "delete" => {
                 let kernels = lock(&project.kernels)?;
                 if kernels
                     .keys()
                     .any(|(n, p)| *n == root && (p == path || p.starts_with(&format!("{path}/"))))
                 {
-                    return Err(bad("Shut down the notebook kernel before moving this item"));
+                    return Err(bad(
+                        "Shut down the notebook kernel before moving or deleting this item",
+                    ));
                 }
                 let mut parents = vec![path.rsplit_once('/').map(|(d, _)| d).unwrap_or("")];
                 let mut result = json!({});
@@ -307,6 +327,10 @@ impl EditorApi {
                     }
                     result["target"] = json!(target);
                     parents.push(target.rsplit_once('/').map(|(d, _)| d).unwrap_or(""));
+                } else if op == "delete" {
+                    let mut history = lock(&project.deleted)?;
+                    history.push(workspace.delete(root, path)?);
+                    result["undoAvailable"] = json!(true);
                 } else {
                     workspace.trash(root, path)?;
                 }
