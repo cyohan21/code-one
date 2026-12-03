@@ -138,8 +138,8 @@ fn stamp(ms: i64) -> String {
 
 pub fn dispatch(db: &mut Connection, request: Value) -> Result<Value, String> {
     let action = request["action"].as_str().unwrap_or_default().to_owned();
-    if action.starts_with("tasks.") || action.starts_with("focus.") {
-        let mut reply = crate::focus_tasks::dispatch(db, &request)?;
+    if action.starts_with("tasks.") {
+        let mut reply = crate::todos::dispatch(db, &request)?;
         reply["action"] = json!(action);
         reply["project"] = request["project"].clone();
         return Ok(reply);
