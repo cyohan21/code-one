@@ -54,7 +54,7 @@ impl Editor {
             if self.active.is_none() {
                 self.select_remaining_tab();
             }
-            self.selected = None;
+            self.selected = self.tree_selection.paths.iter().next_back().cloned();
         } else if let Some(restored) = value["target"].as_str() {
             if self
                 .deleted
@@ -74,6 +74,7 @@ impl Editor {
                 }
             }
             self.selected = Some(restored.into());
+            self.tree_selection.only(restored);
         }
         self.explorer.refresh();
         if let Some(dirs) = value["directories"].as_object() {
@@ -95,6 +96,26 @@ pub(super) fn shortcut(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if history::shortcut(ev) == Some(false) && s.editor.deleted.available() {
         explorer::perform(s, "undoDelete", "", true, tx);
         return true;
+    }
+    if let Some(path) = s.editor.selected.clone() {
+        let action = match ev.edit_command() {
+            Some('c') => Some("copy"),
+            Some('x') => Some("cut"),
+            Some('v') => Some("paste"),
+            _ => None,
+        };
+        if let Some(action) = action {
+            let dir = s
+                .editor
+                .folders
+                .get(path.rsplit_once('/').map_or("", |(p, _)| p))
+                .is_some_and(|rows| {
+                    rows.iter()
+                        .any(|r| r["path"] == path && r["kind"] == "directory")
+                });
+            explorer::perform(s, action, &path, dir, tx);
+            return true;
+        }
     }
     if !ev.mods.cmd
         && !ev.mods.ctrl

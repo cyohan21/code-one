@@ -215,7 +215,8 @@ pub(super) fn editor(e: &Editor, footer: Option<El>) -> El {
                 .child(button("Move here", "editor-confirm-move").on_press(
                     move |s: &mut Workspace| {
                         if let Some(input) = &s.editor.target {
-                            request(s, json!({"op":"move","path":src,"target":input.text}));
+                            let target = input.text.clone();
+                            super::file_batch::move_to(s, &src, &target);
                         }
                     },
                 ));
@@ -230,6 +231,8 @@ pub(super) fn editor(e: &Editor, footer: Option<El>) -> El {
     content = content.children(footer.map(|controls| controls.w_full().pl(4.).justify_start()));
     let side = col()
         .key("editor-tree")
+        .role("tree")
+        .multiselectable(true)
         .focusable(true)
         .on_key_preview(super::deleted::shortcut)
         .w(content_width)
@@ -389,10 +392,11 @@ fn folder(e: &Editor, mut out: El, dir: &str, depth: usize, width: f32) -> El {
             } else {
                 leaf.to_owned()
             };
-            let selected = e.selected.as_deref() == Some(path);
+            let selected = e.tree_selection.paths.contains(path);
             let mut entry = row()
                 .key(format!("entry/{path}"))
-                .role("button")
+                .role("treeitem")
+                .focus_selected(selected)
                 .label(path)
                 .focusable(true)
                 .h(28.)
@@ -431,7 +435,9 @@ fn folder(e: &Editor, mut out: El, dir: &str, depth: usize, width: f32) -> El {
             let source = path.to_owned();
             entry = entry
                 .drag_threshold(5.)
-                .on_drag(move |s: &mut Workspace, g, tx| super::drag::drag(s, &source, g, tx));
+                .on_drag(move |s: &mut Workspace, g, tx| {
+                    super::tree_selection::drag(s, &source, g, tx)
+                });
             let dest = path.to_owned();
             let secondary = dest.clone();
             out = out.child(
@@ -440,7 +446,10 @@ fn folder(e: &Editor, mut out: El, dir: &str, depth: usize, width: f32) -> El {
                     .on_secondary_press(move |s: &mut Workspace, at, _| {
                         super::explorer::show(s, &secondary, is_dir, at);
                     })
-                    .on_press(move |s: &mut Workspace| {
+                    .on_press_tx(move |s: &mut Workspace, tx| {
+                        if super::tree_selection::click(s, &dest, tx) {
+                            return;
+                        }
                         s.editor.target = None;
                         s.editor.explorer.form = None;
                         if is_dir {

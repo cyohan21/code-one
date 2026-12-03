@@ -109,10 +109,15 @@ impl Workspace {
         // Flush any recovery copies and tab positions before releasing an idle grant.
         let mut outgoing = Vec::new();
         self.folders.parked.retain(|_, (e, terminal)| {
-            if let Some(req) = e.recovery_tick(tx).or_else(|| e.view_tick(tx)) {
+            if let Some(req) = e
+                .batch_request()
+                .or_else(|| e.recovery_tick(tx))
+                .or_else(|| e.view_tick(tx))
+            {
                 outgoing.push(req);
             }
-            if !e.pending.is_empty()
+            if e.batch.active()
+                || !e.pending.is_empty()
                 || e.session.saving_view()
                 || e.dirty() > 0
                 || terminal.attached()

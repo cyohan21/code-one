@@ -12,7 +12,7 @@ pub(super) struct Explorer {
     pub menu: Option<(String, bool, PointerPress)>,
     open_with: bool,
     pub form: Option<Form>,
-    pub clipboard: Option<(String, bool)>,
+    pub clipboard: Option<(Vec<String>, bool)>,
     pub filter: TextEdit,
     pub search_open: bool,
     pub results: Vec<String>,
@@ -53,6 +53,9 @@ fn join(dir: &str, name: &str) -> String {
 }
 
 pub(super) fn show(s: &mut Workspace, path: &str, dir: bool, at: PointerPress) {
+    if !s.editor.tree_selection.paths.contains(path) {
+        s.editor.tree_selection.only(path);
+    }
     s.editor.selected = Some(path.into());
     s.editor.target = None;
     s.editor.explorer.form = None;
@@ -99,16 +102,26 @@ pub(super) fn perform(
         "terminal" => {
             crate::terminal::open_at(s, if dir { path } else { parent(path) });
         }
-        "relative" => tx.copy(path),
+        "relative" => tx.copy(s.editor.selected_paths(path).join("\n")),
         "absolute" => {
             let base = &s.editor.primary_path;
             let sep = if base.contains('\\') { '\\' } else { '/' };
-            tx.copy(format!(
-                "{}{sep}{}",
-                base.trim_end_matches(['/', '\\']),
-                path.replace('/', &sep.to_string())
-            ));
+            tx.copy(
+                s.editor
+                    .selected_paths(path)
+                    .iter()
+                    .map(|path| {
+                        format!(
+                            "{}{sep}{}",
+                            base.trim_end_matches(['/', '\\']),
+                            path.replace('/', &sep.to_string())
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
         }
+
         "selectCompare" => s.editor.explorer.compare = Some(path.to_owned()),
         "compare" => {
             if let Some(left) = s.editor.explorer.compare.clone() {
@@ -121,41 +134,48 @@ pub(super) fn perform(
                 s.editor_request(req);
             }
         }
-        "cut" | "copy" => s.editor.explorer.clipboard = Some((path.into(), action == "cut")),
+        "cut" | "copy" => {
+            s.editor.explorer.clipboard =
+                Some((s.editor.tree_selection.roots(path), action == "cut"))
+        }
         "paste" => {
-            let Some((source, cut)) = s.editor.explorer.clipboard.clone() else {
+            let Some((sources, cut)) = s.editor.explorer.clipboard.clone() else {
                 return;
             };
             let dest = if dir { path } else { parent(path) };
-            let mut name = leaf(&source).to_owned();
-            if !cut && parent(&source) == dest {
-                let original = std::path::Path::new(&name);
-                let stem = original
-                    .file_stem()
-                    .and_then(|v| v.to_str())
-                    .unwrap_or(&name);
-                let ext = original
-                    .extension()
-                    .map(|x| format!(".{}", x.to_string_lossy()))
-                    .unwrap_or_default();
-                let entries = s.editor.folders.get(dest);
-                for n in 1..=1000 {
-                    let suffix = if n == 1 {
-                        " copy".into()
-                    } else {
-                        format!(" copy {n}")
-                    };
-                    let next = format!("{stem}{suffix}{ext}");
-                    if !entries.is_some_and(|rows| rows.iter().any(|v| v["name"] == next)) {
-                        name = next;
-                        break;
+            let mut actions = Vec::new();
+            for source in sources {
+                if cut && parent(&source) == dest {
+                    continue;
+                }
+                let mut name = leaf(&source).to_owned();
+                if !cut && parent(&source) == dest {
+                    let original = std::path::Path::new(&name);
+                    let stem = original
+                        .file_stem()
+                        .and_then(|v| v.to_str())
+                        .unwrap_or(&name);
+                    let ext = original
+                        .extension()
+                        .map(|x| format!(".{}", x.to_string_lossy()))
+                        .unwrap_or_default();
+                    let entries = s.editor.folders.get(dest);
+                    for n in 1..=1000 {
+                        let suffix = if n == 1 {
+                            " copy".into()
+                        } else {
+                            format!(" copy {n}")
+                        };
+                        let next = format!("{stem}{suffix}{ext}");
+                        if !entries.is_some_and(|rows| rows.iter().any(|v| v["name"] == next)) {
+                            name = next;
+                            break;
+                        }
                     }
                 }
+                actions.push(json!({"op":if cut {"move"} else {"copyEntry"},"path":source,"target":join(dest,&name)}));
             }
-            request(
-                s,
-                json!({"op":if cut {"move"} else {"copyEntry"},"path":source,"target":join(dest,&name)}),
-            );
+            super::file_batch::begin(s, actions);
         }
         "newFile" | "newFolder" | "rename" => {
             if s.editor
@@ -196,11 +216,23 @@ pub(super) fn perform(
             tx.focus_when_shown("explorer-name", true);
         }
         "move" => {
-            s.editor.target = Some(TextEdit::new(path));
+            let target = if s.editor.tree_selection.roots(path).len() > 1 {
+                parent(path)
+            } else {
+                path
+            };
+            s.editor.target = Some(TextEdit::new(target));
             tx.focus("editor-move-target", true);
         }
         "delete" => {
-            request(s, json!({"op":"delete","path":path}));
+            let actions = s
+                .editor
+                .tree_selection
+                .roots(path)
+                .iter()
+                .map(|path| json!({"op":"delete","path":path}))
+                .collect();
+            super::file_batch::begin(s, actions);
             tx.focus_when_shown("editor-tree", false);
         }
         "undoDelete" => {
@@ -408,10 +440,12 @@ pub fn matches(e: &Editor) -> Vec<El> {
     for path in &e.explorer.results {
         let id = path.clone();
         let menu = id.clone();
+        let drag = id.clone();
         rows.push(
             rune::row()
                 .key(format!("filtered/{path}"))
-                .role("button")
+                .role("treeitem")
+                .focus_selected(e.tree_selection.paths.contains(path))
                 .label(path.clone())
                 .focusable(true)
                 .h(28.)
@@ -421,12 +455,23 @@ pub fn matches(e: &Editor) -> Vec<El> {
                 .center()
                 .radius(6.)
                 .hover(super::view::tone("overlay-simple-overlay-hover"))
+                .fill(if e.tree_selection.paths.contains(path) {
+                    super::view::tone("overlay-simple-overlay-pressed")
+                } else {
+                    rune::Color::TRANSPARENT
+                })
+                .drag_threshold(5.)
+                .on_drag(move |s: &mut Workspace, g, tx| {
+                    super::tree_selection::drag(s, &drag, g, tx)
+                })
                 .child(super::view::file_icon(path))
                 .child(super::view::small(path).min_w(0.).shrink().truncate_fade())
                 .on_secondary_press(move |s: &mut Workspace, pt, _| show(s, &menu, false, pt))
                 .on_press_tx(move |s: &mut Workspace, tx| {
-                    close_search(s, tx);
-                    open_file(s, &id);
+                    if !super::tree_selection::click(s, &id, tx) {
+                        close_search(s, tx);
+                        open_file(s, &id);
+                    }
                 }),
         );
     }
