@@ -31,16 +31,14 @@ impl Management {
                 }),
             );
         }
-        let create_list = row().w_full().center_y().gap(8.)
+        let mut view = col().w_full().gap(16.).child(tabs).child(lists);
+        if self.task_tab == TaskTab::Todo {
+            let create_list = row().w_full().center_y().gap(8.)
             .child(task_input(&self.task_list_name,"New list", "todo-list-name").on_edit(|s: &mut Workspace| &mut s.management.task_list_name))
             .child(button("Add list", "todo-list-create").disabled(self.busy || self.task_list_name.text.trim().is_empty())
                 .on_press(|s: &mut Workspace| send(s,json!({"action":"tasks.create_list","name":s.management.task_list_name.text.trim()}))));
-        let mut view = col()
-            .w_full()
-            .gap(16.)
-            .child(tabs)
-            .child(lists)
-            .child(create_list);
+            view = view.child(create_list);
+        }
         let Some(list) = items(&self.snapshot, "lists")
             .into_iter()
             .find(|list| string(list, "id") == self.task_list)
@@ -50,40 +48,42 @@ impl Management {
         let list_id = self.task_list.clone();
         let deleting = self.confirm.as_deref() == Some(list_id.as_str());
         let delete_id = list_id.clone();
-        view = view.child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(8.)
-                .child(title(string(list, "name")).grow(1.).min_w(0.))
-                .child(
-                    button(
-                        if deleting {
-                            "Delete list and tasks"
-                        } else {
-                            "Delete list"
-                        },
-                        "todo-list-delete",
+        if self.task_tab == TaskTab::Todo {
+            view = view.child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(8.)
+                    .child(title(string(list, "name")).grow(1.).min_w(0.))
+                    .child(
+                        button(
+                            if deleting {
+                                "Delete list and tasks"
+                            } else {
+                                "Delete list"
+                            },
+                            "todo-list-delete",
+                        )
+                        .disabled(self.busy)
+                        .on_press(move |s: &mut Workspace| {
+                            if s.management.confirm.as_deref() == Some(delete_id.as_str()) {
+                                send(s, json!({"action":"tasks.delete_list","id":delete_id}));
+                            } else {
+                                s.management.confirm = Some(delete_id.clone());
+                            }
+                        }),
                     )
-                    .disabled(self.busy)
-                    .on_press(move |s: &mut Workspace| {
-                        if s.management.confirm.as_deref() == Some(delete_id.as_str()) {
-                            send(s, json!({"action":"tasks.delete_list","id":delete_id}));
-                        } else {
-                            s.management.confirm = Some(delete_id.clone());
-                        }
+                    .children(if deleting {
+                        Some(
+                            button("Cancel", "todo-delete-cancel")
+                                .on_press(|s: &mut Workspace| s.management.confirm = None),
+                        )
+                    } else {
+                        None
                     }),
-                )
-                .children(if deleting {
-                    Some(
-                        button("Cancel", "todo-delete-cancel")
-                            .on_press(|s: &mut Workspace| s.management.confirm = None),
-                    )
-                } else {
-                    None
-                }),
-        );
-        if self.task_tab != TaskTab::Completed && self.task_due_item.is_none() {
+            );
+        }
+        if self.task_tab == TaskTab::Todo && self.task_due_item.is_none() {
             view = view.child(
                 row()
                     .w_full()
@@ -100,7 +100,7 @@ impl Management {
                     ),
             );
         }
-        if self.task_tab != TaskTab::Completed || self.task_due_item.is_some() {
+        if self.task_tab == TaskTab::Todo {
             view = view.child(
                 row()
                     .w_full()
@@ -160,13 +160,35 @@ impl Management {
                         .to_string()
                 })
                 .unwrap_or_else(|| "Set due date".into());
+            let (background, foreground) = if completed {
+                (
+                    crate::appearance::color("state-bg-success"),
+                    crate::appearance::color("state-fg-success"),
+                )
+            } else if overdue {
+                (
+                    crate::appearance::color("task-overdue-bg"),
+                    crate::appearance::color("task-overdue-fg"),
+                )
+            } else {
+                (p.card, p.text)
+            };
+            let deadline = if self.task_tab == TaskTab::Todo {
+                task_button(&due_caption, overdue, &format!("todo-due-{id}"))
+                    .disabled(self.busy)
+                    .on_press(move |s: &mut Workspace| {
+                        s.management.task_due_item = Some(due_id.clone());
+                        s.management.task_due = TextEdit::new(due_value.clone());
+                    })
+            } else {
+                text(due_caption).font(tok::type_::LABEL).color(foreground)
+            };
             view = view.child(row().key(format!("todo-row-{id}")).w_full().min_h(48.).center_y().gap(12.).px(10.).py(6.).radius(6.)
-                .fill(p.card)
+                .fill(background)
                 .child(button(if completed {"✓"} else {"○"}, &format!("todo-complete-{id}")).size(30.,30.).disabled(self.busy)
                     .on_press(move |s: &mut Workspace| send(s,json!({"action":"tasks.complete","id":complete_id,"completed":!completed}))))
-                .child(text(string(item,"title").to_owned()).font(tok::type_::BODY).color(p.text).grow(1.).min_w(0.).wrap())
-                .child(task_button(&due_caption,overdue,&format!("todo-due-{id}")).disabled(self.busy)
-                    .on_press(move |s: &mut Workspace| {s.management.task_due_item=Some(due_id.clone());s.management.task_due = TextEdit::new(due_value.clone());}))
+                .child(text(string(item,"title").to_owned()).font(tok::type_::BODY).color(foreground).grow(1.).min_w(0.).wrap())
+                .child(deadline)
                 .child(button("×",&format!("todo-delete-{id}")).label("Delete task").size(30.,30.).disabled(self.busy)
                     .on_press(move |s: &mut Workspace| send(s,json!({"action":"tasks.delete_item","id":id})))));
         }
