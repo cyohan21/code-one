@@ -177,6 +177,13 @@ impl Editor {
             return;
         }
         if let Some(err) = response["error"].as_str() {
+            if let Some(form) = &mut self.explorer.form
+                && form.ticket.as_deref() == Some(ticket)
+            {
+                form.ticket = None;
+                form.error = err.into();
+                return;
+            }
             if op == "kernelStatus"
                 && let Some(path) = response["path"].as_str()
             {
@@ -240,7 +247,14 @@ impl Editor {
                 }
             }
             "newFile" | "newFolder" | "copyEntry" => {
-                self.explorer.form = None;
+                if self
+                    .explorer
+                    .form
+                    .as_ref()
+                    .is_some_and(|f| f.ticket.as_deref() == Some(ticket))
+                {
+                    self.explorer.form = None;
+                }
                 if let Some(entries) = value["entries"].as_array() {
                     self.folders
                         .insert(string(value, "parent"), entries.clone());
@@ -409,7 +423,14 @@ impl Editor {
                 }
             }
             "move" | "trash" => {
-                self.explorer.form = None;
+                if self
+                    .explorer
+                    .form
+                    .as_ref()
+                    .is_some_and(|f| f.ticket.as_deref() == Some(ticket))
+                {
+                    self.explorer.form = None;
+                }
                 self.explorer.refresh();
                 if self
                     .explorer
