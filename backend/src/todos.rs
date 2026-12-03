@@ -13,6 +13,7 @@ struct Item {
     repeat: String,
     completed: bool,
     due_at: Option<String>,
+    parent: Option<String>,
     overdue: bool,
 }
 
@@ -71,6 +72,17 @@ pub fn init(db: &Connection) -> rusqlite::Result<()> {
     if !has_due_at {
         db.execute("ALTER TABLE todo_item ADD COLUMN due_at TEXT", [])?;
     }
+    let columns = db
+        .prepare("PRAGMA table_info(todo_item)")?
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !columns.iter().any(|name| name == "parent_id") {
+        db.execute("ALTER TABLE todo_item ADD COLUMN parent_id TEXT REFERENCES todo_item(id) ON DELETE CASCADE", [])?;
+    }
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS todo_item_parent ON todo_item(parent_id)",
+        [],
+    )?;
     Ok(())
 }
 
@@ -98,7 +110,7 @@ fn lists(db: &Connection, date: &str) -> Result<Vec<List>, String> {
         let mut items = db
             .prepare(
                 "SELECT i.id,i.title,i.repeat,EXISTS(
-                   SELECT 1 FROM todo_completion c WHERE c.item_id=i.id AND (i.repeat='once' OR c.local_date=?2)),i.due_at
+                   SELECT 1 FROM todo_completion c WHERE c.item_id=i.id AND (i.repeat='once' OR c.local_date=?2)),i.due_at,i.parent_id
                  FROM todo_item i WHERE i.list_id=?1 AND (i.repeat='daily' OR date(i.created_ms/1000,'unixepoch','localtime')<=?2)
                  ORDER BY i.created_ms,i.id",
             )
@@ -113,6 +125,7 @@ fn lists(db: &Connection, date: &str) -> Result<Vec<List>, String> {
                     repeat: r.get(2)?,
                     completed,
                     due_at: r.get(4)?,
+                    parent: r.get(5)?,
                     overdue: !completed
                         && r.get::<_, Option<String>>(4)?
                             .and_then(|v| DateTime::parse_from_rfc3339(&v).ok())
@@ -198,6 +211,17 @@ pub fn dispatch(db: &mut Connection, request: &Value) -> Result<Value, String> {
         "tasks.create_item" => {
             let list = text(request, "list", 64)?;
             let title = text(request, "title", 300)?;
+            let parent = match &request["parent"] {
+                Value::Null => None,
+                Value::String(id) if !id.is_empty() && id.len() <= 64 => Some(id.clone()),
+                _ => return Err("Choose a valid parent task".into()),
+            };
+            if let Some(parent) = &parent {
+                let valid: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM todo_item WHERE id=?1 AND list_id=?2 AND parent_id IS NULL)", params![parent,list], |r| r.get(0)).map_err(|e| e.to_string())?;
+                if !valid {
+                    return Err("Choose a parent task in the same list".into());
+                }
+            }
             let due = deadline(request)?;
             let repeat = request["repeat"].as_str().unwrap_or("once");
             if !matches!(repeat, "daily" | "once") {
@@ -214,18 +238,21 @@ pub fn dispatch(db: &mut Connection, request: &Value) -> Result<Value, String> {
                 return Err("Task list not found".into());
             }
             db.execute(
-                "INSERT INTO todo_item(id,list_id,title,repeat,created_ms,due_at) VALUES(?1,?2,?3,?4,?5,?6)",
+                "INSERT INTO todo_item(id,list_id,title,repeat,created_ms,due_at,parent_id) VALUES(?1,?2,?3,?4,?5,?6,?7)",
                 params![
                     Uuid::new_v4().to_string(),
                     list,
                     title,
                     repeat,
                     Utc::now().timestamp_millis(),
-                    due
+                    due,
+                    parent
                 ],
             )
             .map_err(|e| e.to_string())?;
-            dispatch(db, &json!({"action":"tasks.list"}))
+            let mut reply = dispatch(db, &json!({"action":"tasks.list"}))?;
+            reply["created_parent"] = json!(parent);
+            Ok(reply)
         }
         "tasks.complete" => {
             let id = text(request, "id", 64)?;
@@ -245,12 +272,15 @@ pub fn dispatch(db: &mut Connection, request: &Value) -> Result<Value, String> {
         }
         "tasks.delete_item" => {
             let id = text(request, "id", 64)?;
-            let changed = db
-                .execute("DELETE FROM todo_item WHERE id=?1", [&id])
+            let transaction = db.transaction().map_err(|e| e.to_string())?;
+            transaction.execute("DELETE FROM todo_completion WHERE item_id IN (SELECT id FROM todo_item WHERE id=?1 OR parent_id=?1)", [&id]).map_err(|e| e.to_string())?;
+            let changed = transaction
+                .execute("DELETE FROM todo_item WHERE id=?1 OR parent_id=?1", [&id])
                 .map_err(|e| e.to_string())?;
             if changed == 0 {
                 return Err("Task not found".into());
             }
+            transaction.commit().map_err(|e| e.to_string())?;
             dispatch(db, &json!({"action":"tasks.list"}))
         }
 

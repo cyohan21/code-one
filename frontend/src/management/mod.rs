@@ -43,6 +43,9 @@ pub struct Management {
     task_due_item: Option<String>,
     task_tab: TaskTab,
     task_status_menu: Option<String>,
+    subtask_parent: Option<String>,
+    subtask_title: TextEdit,
+    expanded_tasks: std::collections::BTreeSet<String>,
 }
 
 impl Management {
@@ -134,6 +137,9 @@ impl Management {
             Some("tasks.delete_list") => {
                 self.task_due_item = None;
                 self.task_due.clear();
+            }
+            Some("tasks.create_item") if reply["created_parent"].is_string() => {
+                self.subtask_title.clear();
             }
             Some("tasks.create_item") => {
                 self.task_title.clear();

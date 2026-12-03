@@ -77,6 +77,8 @@ impl Management {
                 )
                 .on_press(move |s: &mut Workspace| {
                     s.management.task_list = id.clone();
+                    s.management.subtask_parent = None;
+                    s.management.subtask_title.clear();
                     s.management.task_status_menu = None;
                     s.management.task_due_item = None;
                     s.management.task_due.clear();
@@ -185,19 +187,27 @@ impl Management {
             );
         }
         let mut visible = 0;
-        for item in items(list, "items") {
+        let all = items(list, "items");
+        let mut ordered = Vec::new();
+        for parent in all.iter().filter(|item| item["parent"].is_null()) {
+            let parent_id = string(parent, "id");
+            let parent_visible = matches_tab(parent, self.task_tab);
+            if parent_visible {
+                ordered.push((parent, None));
+            }
+            if !parent_visible || self.expanded_tasks.contains(parent_id) {
+                for child in all.iter().filter(|item| {
+                    item["parent"].as_str() == Some(parent_id) && matches_tab(item, self.task_tab)
+                }) {
+                    ordered.push((child, Some(parent)));
+                }
+            }
+        }
+        for (item, parent) in ordered {
             let completed = item["completed"].as_bool().unwrap_or(false);
             let due = DateTime::parse_from_rfc3339(string(item, "due_at")).ok();
             let overdue = !completed
                 && due.is_some_and(|d| d.timestamp_millis() < Local::now().timestamp_millis());
-            let show = match self.task_tab {
-                TaskTab::Todo => !completed,
-                TaskTab::Overdue => overdue,
-                TaskTab::Completed => completed,
-            };
-            if !show {
-                continue;
-            }
             visible += 1;
             let id = string(item, "id").to_owned();
 
@@ -235,6 +245,61 @@ impl Management {
             } else {
                 text(due_caption).font(tok::type_::LABEL).color(foreground)
             };
+            let child_count = all
+                .iter()
+                .filter(|item| item["parent"].as_str() == Some(id.as_str()))
+                .count();
+            let done_count = all
+                .iter()
+                .filter(|item| {
+                    item["parent"].as_str() == Some(id.as_str())
+                        && item["completed"].as_bool() == Some(true)
+                })
+                .count();
+            let mut controls = row().gap(6.).center_y();
+            if parent.is_none() {
+                if child_count > 0 {
+                    let expand_id = id.clone();
+                    controls = controls.child(
+                        button(
+                            &format!(
+                                "{} {done_count}/{child_count}",
+                                if self.expanded_tasks.contains(&id) {
+                                    "▾"
+                                } else {
+                                    "▸"
+                                }
+                            ),
+                            &format!("subtasks-toggle-{id}"),
+                        )
+                        .label("Show or hide subtasks")
+                        .on_press(move |s: &mut Workspace| {
+                            if !s.management.expanded_tasks.remove(&expand_id) {
+                                s.management.expanded_tasks.insert(expand_id.clone());
+                            }
+                        }),
+                    );
+                }
+                if self.task_tab == TaskTab::Todo {
+                    let parent_id = id.clone();
+                    controls = controls.child(
+                        button("+ Subtask", &format!("subtask-new-{id}"))
+                            .disabled(self.busy)
+                            .on_press(move |s: &mut Workspace| {
+                                s.management.expanded_tasks.insert(parent_id.clone());
+                                s.management.subtask_parent = Some(parent_id.clone());
+                                s.management.subtask_title.clear();
+                            }),
+                    );
+                }
+            }
+            let display_title = match parent {
+                Some(parent) if !matches_tab(parent, self.task_tab) => {
+                    format!("{} · {}", string(parent, "title"), string(item, "title"))
+                }
+                _ => string(item, "title").to_owned(),
+            };
+            let delete_id = id.clone();
             view = view.child(
                 row()
                     .key(format!("todo-row-{id}"))
@@ -242,19 +307,20 @@ impl Management {
                     .min_h(48.)
                     .center_y()
                     .gap(12.)
-                    .px(10.)
+                    .px(if parent.is_some() { 30. } else { 10. })
                     .py(6.)
                     .radius(6.)
                     .fill(background)
                     .child(self.task_status(&id, completed, overlays))
                     .child(
-                        text(string(item, "title").to_owned())
+                        text(display_title)
                             .font(tok::type_::BODY)
                             .color(foreground)
                             .grow(1.)
                             .min_w(0.)
                             .wrap(),
                     )
+                    .child(controls)
                     .child(deadline)
                     .child(
                         button("×", &format!("todo-delete-{id}"))
@@ -262,10 +328,23 @@ impl Management {
                             .size(30., 30.)
                             .disabled(self.busy)
                             .on_press(move |s: &mut Workspace| {
-                                send(s, json!({"action":"tasks.delete_item","id":id}))
+                                send(s, json!({"action":"tasks.delete_item","id":delete_id}))
                             }),
                     ),
             );
+            if self.task_tab == TaskTab::Todo
+                && self.subtask_parent.as_deref() == Some(id.as_str())
+                && parent.is_none()
+                && self.expanded_tasks.contains(&id)
+            {
+                let parent_id = id.clone();
+                view = view.child(row().w_full().gap(8.).px(30.).center_y()
+                    .child(task_input(&self.subtask_title,"Add a subtask…", "todo-subtask-title").on_edit(|s: &mut Workspace| &mut s.management.subtask_title))
+                    .child(button("Add subtask","todo-subtask-create").disabled(self.busy || self.subtask_title.text.trim().is_empty()).on_press(move |s: &mut Workspace| {
+                        send(s,json!({"action":"tasks.create_item","list":s.management.task_list,"title":s.management.subtask_title.text.trim(),"parent":parent_id}));
+                    }))
+                    .child(button("Cancel","todo-subtask-cancel").on_press(|s: &mut Workspace| s.management.subtask_parent=None)));
+            }
         }
         if visible == 0 {
             view = view.child(label(match self.task_tab {
@@ -334,5 +413,19 @@ fn create_task(s: &mut Workspace) {
             json!({"action":"tasks.create_item","list":s.management.task_list,"title":s.management.task_title.text.trim(),"repeat":"once","due_at":due}),
         ),
         Err(error) => s.management.error = error,
+    }
+}
+
+fn matches_tab(item: &Value, tab: TaskTab) -> bool {
+    let completed = item["completed"].as_bool().unwrap_or(false);
+    match tab {
+        TaskTab::Todo => !completed,
+        TaskTab::Completed => completed,
+        TaskTab::Overdue => {
+            !completed
+                && DateTime::parse_from_rfc3339(string(item, "due_at"))
+                    .ok()
+                    .is_some_and(|date| date.timestamp_millis() < Local::now().timestamp_millis())
+        }
     }
 }
