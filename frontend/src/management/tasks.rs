@@ -3,7 +3,13 @@ use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use rune_kit::{Menu, MenuItem};
 
 impl Management {
-    fn task_status(&self, id: &str, completed: bool, overlays: &mut Vec<El>) -> El {
+    fn task_status(
+        &self,
+        id: &str,
+        completed: bool,
+        can_complete: bool,
+        overlays: &mut Vec<El>,
+    ) -> El {
         let toggle_id = id.to_owned();
         let trigger = button(
             if completed { "✓" } else { "○" },
@@ -29,12 +35,15 @@ impl Management {
             .trigger(trigger)
             .open(self.task_status_menu.as_deref() == Some(id))
             .on_close(|s: &mut Workspace| s.management.task_status_menu = None);
+        if !can_complete {
+            menu = menu.group_label("Finish subtasks first");
+        }
         for (caption, value) in [("Not completed", false), ("Completed", true)] {
             let id = id.to_owned();
             menu = menu.item(
                 MenuItem::new(caption)
                     .checked(completed == value)
-                    .disabled(self.busy)
+                    .disabled(self.busy || (value && !can_complete))
                     .on_select(move |s: &mut Workspace| {
                         s.management.task_status_menu = None;
                         if completed != value {
@@ -61,6 +70,7 @@ impl Management {
                 task_button(caption, self.task_tab == tab, caption).on_press(
                     move |s: &mut Workspace| {
                         s.management.task_tab = tab;
+                        s.management.deadline_picker = None;
                         s.management.task_status_menu = None;
                     },
                 ),
@@ -80,7 +90,7 @@ impl Management {
                     s.management.subtask_parent = None;
                     s.management.subtask_title.clear();
                     s.management.task_status_menu = None;
-                    s.management.task_due_item = None;
+                    s.management.deadline_picker = None;
                     s.management.task_due.clear();
                 }),
             );
@@ -137,7 +147,7 @@ impl Management {
                     }),
             );
         }
-        if self.task_tab == TaskTab::Todo && self.task_due_item.is_none() {
+        if self.task_tab == TaskTab::Todo {
             view = view.child(
                 row()
                     .w_full()
@@ -155,36 +165,10 @@ impl Management {
             );
         }
         if self.task_tab == TaskTab::Todo {
-            view = view.child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .gap(8.)
-                    .child(
-                        task_input(&self.task_due, "Due · YYYY-MM-DD HH:MM (local)", "todo-due")
-                            .on_edit(|s: &mut Workspace| &mut s.management.task_due),
-                    )
-                    .children(self.task_due_item.as_ref().map(|id| {
-                        let id = id.clone();
-                        button("Set due date", "todo-set-due")
-                            .disabled(self.busy)
-                            .on_press(move |s: &mut Workspace| {
-                                match local_deadline(&s.management.task_due.text) {
-                                    Ok(due) => send(
-                                        s,
-                                        json!({"action":"tasks.set_due","id":id,"due_at":due}),
-                                    ),
-                                    Err(error) => s.management.error = error,
-                                }
-                            })
-                    }))
-                    .children(self.task_due_item.as_ref().map(|_| {
-                        button("Cancel", "todo-due-cancel").on_press(|s: &mut Workspace| {
-                            s.management.task_due_item = None;
-                            s.management.task_due.clear();
-                        })
-                    })),
-            );
+            let caption = NaiveDateTime::parse_from_str(&self.task_due.text, "%Y-%m-%d %H:%M")
+                .map(|date| date.format("%b %-d · %-I:%M %p").to_string())
+                .unwrap_or_else(|_| "Set due date".into());
+            view = view.child(self.deadline_button(None, &caption, &self.task_due.text, overlays));
         }
         let mut visible = 0;
         let all = items(list, "items");
@@ -211,7 +195,6 @@ impl Management {
             visible += 1;
             let id = string(item, "id").to_owned();
 
-            let due_id = id.clone();
             let due_value = due
                 .map(|d| d.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string())
                 .unwrap_or_default();
@@ -236,14 +219,15 @@ impl Management {
                 (p.card, p.text)
             };
             let deadline = if self.task_tab == TaskTab::Todo {
-                task_button(&due_caption, overdue, &format!("todo-due-{id}"))
-                    .disabled(self.busy)
-                    .on_press(move |s: &mut Workspace| {
-                        s.management.task_due_item = Some(due_id.clone());
-                        s.management.task_due = TextEdit::new(due_value.clone());
-                    })
+                self.deadline_button(Some(&id), &due_caption, &due_value, overlays)
             } else {
-                text(due_caption).font(tok::type_::LABEL).color(foreground)
+                text(if due.is_some() {
+                    due_caption
+                } else {
+                    "No due date".into()
+                })
+                .font(tok::type_::LABEL)
+                .color(foreground)
             };
             let child_count = all
                 .iter()
@@ -262,14 +246,7 @@ impl Management {
                     let expand_id = id.clone();
                     controls = controls.child(
                         button(
-                            &format!(
-                                "{} {done_count}/{child_count}",
-                                if self.expanded_tasks.contains(&id) {
-                                    "▾"
-                                } else {
-                                    "▸"
-                                }
-                            ),
+                            &format!("{done_count}/{child_count}"),
                             &format!("subtasks-toggle-{id}"),
                         )
                         .label("Show or hide subtasks")
@@ -311,7 +288,7 @@ impl Management {
                     .py(6.)
                     .radius(6.)
                     .fill(background)
-                    .child(self.task_status(&id, completed, overlays))
+                    .child(self.task_status(&id, completed, done_count == child_count, overlays))
                     .child(
                         text(display_title)
                             .font(tok::type_::BODY)
@@ -390,7 +367,7 @@ fn task_button(caption: &str, selected: bool, key: &str) -> El {
                 .color(if selected { p.indicator } else { p.text }),
         )
 }
-fn local_deadline(value: &str) -> Result<Option<String>, String> {
+pub(super) fn local_deadline(value: &str) -> Result<Option<String>, String> {
     if value.trim().is_empty() {
         return Ok(None);
     }

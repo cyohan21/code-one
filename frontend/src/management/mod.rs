@@ -1,5 +1,6 @@
 //! Rune settings surfaces. The host supplies the selected project key, queues returned requests
 //! through its authenticated command transport and forwards replies or {"error": "..."}.
+mod deadline;
 mod schedules;
 mod skill_library;
 mod tasks;
@@ -40,7 +41,7 @@ pub struct Management {
     task_title: TextEdit,
     task_list: String,
     task_due: TextEdit,
-    task_due_item: Option<String>,
+    deadline_picker: Option<deadline::Picker>,
     task_tab: TaskTab,
     task_status_menu: Option<String>,
     subtask_parent: Option<String>,
@@ -131,11 +132,11 @@ impl Management {
                     .map(|list| string(list, "id").to_owned())
                     .unwrap_or_default();
                 self.task_tab = TaskTab::Todo;
-                self.task_due_item = None;
+                self.deadline_picker = None;
                 self.task_due.clear();
             }
             Some("tasks.delete_list") => {
-                self.task_due_item = None;
+                self.deadline_picker = None;
                 self.task_due.clear();
             }
             Some("tasks.create_item") if reply["created_parent"].is_string() => {
@@ -147,7 +148,7 @@ impl Management {
             }
             Some("tasks.set_due") => {
                 self.task_due.clear();
-                self.task_due_item = None;
+                self.deadline_picker = None;
             }
             _ => {}
         }
