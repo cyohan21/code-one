@@ -286,7 +286,7 @@ impl Editor {
     }
 }
 
-fn close_tab(s: &mut Workspace, path: &str) {
+pub(super) fn close_tab(s: &mut Workspace, path: &str) {
     if s.editor.tab_dirty(path) {
         open_file(s, path);
         s.editor.discard = Some(path.to_owned());

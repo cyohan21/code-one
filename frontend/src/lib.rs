@@ -956,6 +956,8 @@ pub fn app() -> AppSpec<Workspace> {
         families: ("Manrope, Inter", "OpenMono"),
         setup: Some(setup),
         poll: Some(poll),
+        // Modal dialogs block background previews; never let an unhandled Cmd+W close the window.
+        on_key: Some(|_, event, _| event.edit_command() == Some('w')),
         ..AppSpec::new("Code: One", (1280., 800.), Workspace::default, shell::view)
     }
 }
