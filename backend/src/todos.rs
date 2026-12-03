@@ -237,7 +237,8 @@ pub fn dispatch(db: &mut Connection, request: &Value) -> Result<Value, String> {
             if !exists {
                 return Err("Task list not found".into());
             }
-            db.execute(
+            let transaction = db.transaction().map_err(|e| e.to_string())?;
+            transaction.execute(
                 "INSERT INTO todo_item(id,list_id,title,repeat,created_ms,due_at,parent_id) VALUES(?1,?2,?3,?4,?5,?6,?7)",
                 params![
                     Uuid::new_v4().to_string(),
@@ -250,6 +251,12 @@ pub fn dispatch(db: &mut Connection, request: &Value) -> Result<Value, String> {
                 ],
             )
             .map_err(|e| e.to_string())?;
+            if let Some(parent) = &parent {
+                transaction
+                    .execute("DELETE FROM todo_completion WHERE item_id=?1", [parent])
+                    .map_err(|e| e.to_string())?;
+            }
+            transaction.commit().map_err(|e| e.to_string())?;
             let mut reply = dispatch(db, &json!({"action":"tasks.list"}))?;
             reply["created_parent"] = json!(parent);
             Ok(reply)
@@ -259,15 +266,18 @@ pub fn dispatch(db: &mut Connection, request: &Value) -> Result<Value, String> {
             let completed = request["completed"]
                 .as_bool()
                 .ok_or("Choose a completion state")?;
+            let transaction = db.transaction().map_err(|e| e.to_string())?;
             if completed {
-                db.execute("INSERT OR IGNORE INTO todo_completion(item_id,local_date,completed_ms) SELECT id,?2,?3 FROM todo_item WHERE id=?1", params![id,date,Utc::now().timestamp_millis()]).map_err(|e| e.to_string())?;
+                let pending: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM todo_item child WHERE child.parent_id=?1 AND NOT EXISTS(SELECT 1 FROM todo_completion c WHERE c.item_id=child.id AND (child.repeat='once' OR c.local_date=?2)))", params![id,date], |r| r.get(0)).map_err(|e| e.to_string())?;
+                if pending {
+                    return Err("Complete all subtasks before completing this task".into());
+                }
+                transaction.execute("INSERT OR IGNORE INTO todo_completion(item_id,local_date,completed_ms) SELECT id,?2,?3 FROM todo_item WHERE id=?1", params![id,date,Utc::now().timestamp_millis()]).map_err(|e| e.to_string())?;
             } else {
-                db.execute(
-                    "DELETE FROM todo_completion WHERE item_id=?1 AND (local_date=?2 OR EXISTS(SELECT 1 FROM todo_item WHERE id=?1 AND repeat='once'))",
-                    params![id, date],
-                )
-                .map_err(|e| e.to_string())?;
+                transaction.execute("DELETE FROM todo_completion WHERE item_id=?1 AND (local_date=?2 OR EXISTS(SELECT 1 FROM todo_item WHERE id=?1 AND repeat='once'))", params![id,date]).map_err(|e| e.to_string())?;
+                transaction.execute("DELETE FROM todo_completion WHERE item_id=(SELECT parent_id FROM todo_item WHERE id=?1)", [&id]).map_err(|e| e.to_string())?;
             }
+            transaction.commit().map_err(|e| e.to_string())?;
             dispatch(db, &json!({"action":"tasks.list"}))
         }
         "tasks.delete_item" => {
