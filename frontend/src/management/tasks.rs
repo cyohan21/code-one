@@ -1,8 +1,55 @@
 use super::*;
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
+use rune_kit::{Menu, MenuItem};
 
 impl Management {
-    pub(super) fn tasks_view(&self) -> El {
+    fn task_status(&self, id: &str, completed: bool, overlays: &mut Vec<El>) -> El {
+        let toggle_id = id.to_owned();
+        let trigger = button(
+            if completed { "✓" } else { "○" },
+            &format!("todo-complete-{id}"),
+        )
+        .label(if completed {
+            "Task status: Completed"
+        } else {
+            "Task status: Not completed"
+        })
+        .size(30., 30.)
+        .disabled(self.busy)
+        .on_press(move |s: &mut Workspace| {
+            s.management.task_status_menu =
+                if s.management.task_status_menu.as_deref() == Some(&toggle_id) {
+                    None
+                } else {
+                    Some(toggle_id.clone())
+                };
+        });
+        let mut menu = Menu::new(format!("todo-status-{id}"))
+            .label("Task status")
+            .trigger(trigger)
+            .open(self.task_status_menu.as_deref() == Some(id))
+            .on_close(|s: &mut Workspace| s.management.task_status_menu = None);
+        for (caption, value) in [("Not completed", false), ("Completed", true)] {
+            let id = id.to_owned();
+            menu = menu.item(
+                MenuItem::new(caption)
+                    .checked(completed == value)
+                    .disabled(self.busy)
+                    .on_select(move |s: &mut Workspace| {
+                        s.management.task_status_menu = None;
+                        if completed != value {
+                            send(
+                                s,
+                                json!({"action":"tasks.complete", "id":id, "completed":value}),
+                            );
+                        }
+                    }),
+            );
+        }
+        menu.build(crate::appearance::kit(), overlays)
+    }
+
+    pub(super) fn tasks_view(&self, overlays: &mut Vec<El>) -> El {
         let p = crate::appearance::palette();
         let mut tabs = row().w_full().gap(8.);
         for (caption, tab) in [
@@ -11,8 +58,12 @@ impl Management {
             ("Completed", TaskTab::Completed),
         ] {
             tabs = tabs.child(
-                task_button(caption, self.task_tab == tab, caption)
-                    .on_press(move |s: &mut Workspace| s.management.task_tab = tab),
+                task_button(caption, self.task_tab == tab, caption).on_press(
+                    move |s: &mut Workspace| {
+                        s.management.task_tab = tab;
+                        s.management.task_status_menu = None;
+                    },
+                ),
             );
         }
         let mut lists = row().w_full().gap(8.).flex_wrap();
@@ -26,6 +77,7 @@ impl Management {
                 )
                 .on_press(move |s: &mut Workspace| {
                     s.management.task_list = id.clone();
+                    s.management.task_status_menu = None;
                     s.management.task_due_item = None;
                     s.management.task_due.clear();
                 }),
@@ -148,7 +200,7 @@ impl Management {
             }
             visible += 1;
             let id = string(item, "id").to_owned();
-            let complete_id = id.clone();
+
             let due_id = id.clone();
             let due_value = due
                 .map(|d| d.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string())
@@ -183,14 +235,37 @@ impl Management {
             } else {
                 text(due_caption).font(tok::type_::LABEL).color(foreground)
             };
-            view = view.child(row().key(format!("todo-row-{id}")).w_full().min_h(48.).center_y().gap(12.).px(10.).py(6.).radius(6.)
-                .fill(background)
-                .child(button(if completed {"✓"} else {"○"}, &format!("todo-complete-{id}")).size(30.,30.).disabled(self.busy)
-                    .on_press(move |s: &mut Workspace| send(s,json!({"action":"tasks.complete","id":complete_id,"completed":!completed}))))
-                .child(text(string(item,"title").to_owned()).font(tok::type_::BODY).color(foreground).grow(1.).min_w(0.).wrap())
-                .child(deadline)
-                .child(button("×",&format!("todo-delete-{id}")).label("Delete task").size(30.,30.).disabled(self.busy)
-                    .on_press(move |s: &mut Workspace| send(s,json!({"action":"tasks.delete_item","id":id})))));
+            view = view.child(
+                row()
+                    .key(format!("todo-row-{id}"))
+                    .w_full()
+                    .min_h(48.)
+                    .center_y()
+                    .gap(12.)
+                    .px(10.)
+                    .py(6.)
+                    .radius(6.)
+                    .fill(background)
+                    .child(self.task_status(&id, completed, overlays))
+                    .child(
+                        text(string(item, "title").to_owned())
+                            .font(tok::type_::BODY)
+                            .color(foreground)
+                            .grow(1.)
+                            .min_w(0.)
+                            .wrap(),
+                    )
+                    .child(deadline)
+                    .child(
+                        button("×", &format!("todo-delete-{id}"))
+                            .label("Delete task")
+                            .size(30., 30.)
+                            .disabled(self.busy)
+                            .on_press(move |s: &mut Workspace| {
+                                send(s, json!({"action":"tasks.delete_item","id":id}))
+                            }),
+                    ),
+            );
         }
         if visible == 0 {
             view = view.child(label(match self.task_tab {

@@ -173,9 +173,11 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let body = match s.settings {
         Some(Page::Shortcuts) => shortcuts::view(s),
         Some(Page::Appearance) => s.appearance.view(&mut overlays),
-        Some(Page::Skills) => s.management.view(None),
-        Some(Page::Automations) => s.management.view(Some(s.providers.chat_picker(false))),
-        Some(Page::Tasks) => s.management.view(None),
+        Some(Page::Skills) => s.management.view(None, &mut overlays),
+        Some(Page::Automations) => s
+            .management
+            .view(Some(s.providers.chat_picker(false)), &mut overlays),
+        Some(Page::Tasks) => s.management.view(None, &mut overlays),
         Some(Page::Connections) => s.providers.connections_view(cx),
         Some(Page::Usage) => s.providers.view(cx),
         Some(Page::Archive) => archive(s),

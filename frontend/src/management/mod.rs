@@ -42,6 +42,7 @@ pub struct Management {
     task_due: TextEdit,
     task_due_item: Option<String>,
     task_tab: TaskTab,
+    task_status_menu: Option<String>,
 }
 
 impl Management {
@@ -157,7 +158,7 @@ impl Management {
         }
         self.snapshot = reply;
     }
-    pub fn view(&self, model_picker: Option<El>) -> El {
+    pub fn view(&self, model_picker: Option<El>, overlays: &mut Vec<El>) -> El {
         let p = crate::appearance::palette();
         let title = match self.page {
             Page::Skills => "Skills",
@@ -198,7 +199,7 @@ impl Management {
         scroll = scroll.child(match self.page {
             Page::Skills => self.skills_view(),
             Page::Automations => self.schedules_view(),
-            Page::Tasks => self.tasks_view(),
+            Page::Tasks => self.tasks_view(overlays),
         });
         scroll
     }
