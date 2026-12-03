@@ -14,7 +14,7 @@ impl Terminal {
             .w(120.)
             .min_w(80.)
             .shrink()
-            .h_full()
+            .grow(1.)
             .min_h(0.)
             .gap(2.)
             .scroll(rune::ScrollSpec::default());
@@ -71,12 +71,7 @@ impl Terminal {
             .w_full()
             .center_y()
             .gap(4.)
-            .child(
-                text("Terminal")
-                    .font(tok::type_::LABEL)
-                    .color(p.text)
-                    .grow(1.),
-            )
+            .justify_end()
             .child(
                 action("+", "New terminal", "terminal-new")
                     .disabled(self.busy("", "open") || self.busy("", "list"))
@@ -120,7 +115,7 @@ impl Terminal {
                 .w_full()
                 .grow(1.)
                 .min_h(0.)
-                .padding(6.)
+                .px(6.)
                 .fill(p.bg)
                 .child(
                     text(&tab.screen)
@@ -132,7 +127,7 @@ impl Terminal {
                         rune::text::advance("M", TextStyle::new(12., 400.).lh(16.).mono());
                     if let Some(tab) = s.terminal.active_mut() {
                         tab.desired = (
-                            (((rect[3] - 12.) / 16.).floor() as u16).clamp(2, 200),
+                            ((rect[3] / 16.).floor() as u16).clamp(2, 200),
                             (((rect[2] - 12.) / char_width).floor() as u16).clamp(8, 500),
                         );
                     }
@@ -184,21 +179,24 @@ impl Terminal {
                     .color(p.text_secondary),
             );
         }
-        col()
+        row()
             .grow(1.)
             .min_w(0.)
             .min_h(0.)
             .w_full()
-            .padding(6.)
-            .gap(4.)
-            .child(header)
+            .px(6.)
+            .pb(6.)
+            .gap(6.)
+            .child(pane)
             .child(
-                row()
-                    .grow(1.)
+                col()
+                    .w(120.)
+                    .min_w(80.)
+                    .shrink()
+                    .h_full()
                     .min_h(0.)
-                    .w_full()
-                    .gap(6.)
-                    .child(pane)
+                    .gap(4.)
+                    .child(header)
                     .child(tabs),
             )
     }
