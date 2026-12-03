@@ -352,7 +352,7 @@ impl Jobs {
             prompt.push_str(&context);
         }
         if tools::mode_for_task(&tx, task)? == tools::Mode::Manual {
-            prompt.push_str("Manual coaching mode. Provide explanations, questions and review feedback only. The human writes the implementation. Do not generate source code or tool requests.\n\n");
+            prompt.push_str("Manual coaching mode. Provide explanations, questions and review feedback only. The human writes the implementation. You may inspect granted files with read-only tools. Do not generate implementation code or request edits.\n\n");
         }
         for skill in selected {
             prompt.push_str(&format!(
@@ -447,15 +447,27 @@ impl Jobs {
                     Some(_) => Err("The original provider account could not be verified. The tool result is saved in this task. Select an account and send a message to continue.".into())
                 }
             };
-            let result = provider::stream_metered(
-                &which,
-                model.as_deref(),
-                host.as_deref(),
-                (&prompt, &pictures),
-                &cancel,
-                bind,
-                collect,
-            );
+            let policy = store
+                .lock()
+                .map_err(|_| "Storage unavailable".to_owned())
+                .and_then(|db| tools.context_for_provider(&db, &task, &id));
+            let result = policy
+                .map_err(provider::ChatError::Unavailable)
+                .and_then(|policy| {
+                    provider::stream_metered(
+                        &which,
+                        model.as_deref(),
+                        host.as_deref(),
+                        provider::Input {
+                            text: &prompt,
+                            pictures: &pictures,
+                            policy: policy.as_deref(),
+                        },
+                        &cancel,
+                        bind,
+                        collect,
+                    )
+                });
             if let Ok(mut db) = store.lock() {
                 let receipt = result
                     .as_ref()

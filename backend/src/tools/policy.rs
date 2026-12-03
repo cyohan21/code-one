@@ -74,9 +74,6 @@ impl Proposal {
         }
     }
     pub(super) fn validate(&self, mode: Mode) -> Result<()> {
-        if mode == Mode::Manual {
-            return Err("Manual mode has no agent tools".into());
-        }
         match self {
             Self::ReadFile { path, .. } => relative(path),
             Self::EditFile {
@@ -85,8 +82,8 @@ impl Proposal {
                 content,
                 ..
             } => {
-                if mode == Mode::Plan {
-                    return Err("Plan mode can only inspect".into());
+                if matches!(mode, Mode::Manual | Mode::Plan) {
+                    return Err("Manual and Plan modes can only inspect".into());
                 }
                 relative(path)?;
                 if expected_revision.len() != 64
@@ -104,7 +101,7 @@ impl Proposal {
                 name,
                 content,
             } => {
-                if mode == Mode::Plan || *root != 0 {
+                if matches!(mode, Mode::Manual | Mode::Plan) || *root != 0 {
                     return Err(
                         "Saving a skill requires Build mode and the approved primary folder".into(),
                     );

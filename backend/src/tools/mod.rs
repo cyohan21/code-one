@@ -171,11 +171,41 @@ impl Host {
         .map_err(e)?;
         self.context(db, task)
     }
+    /// Revalidate the frozen run policy before putting host permissions into a provider's
+    /// system instructions. Conversation text can never supply or widen this policy.
+    pub fn context_for_provider(
+        &self,
+        db: &Connection,
+        task: &str,
+        run: &str,
+    ) -> Result<Option<String>> {
+        let mode = self.authorized_mode(db, task)?;
+        let project = scope::binding(db, task)?;
+        let valid: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM tool_run_policy p JOIN agent_run a ON a.id=p.run AND a.task_id=p.task
+             WHERE p.run=?1 AND p.task=?2 AND p.valid=1 AND p.mode=?3 AND p.project IS ?4 AND a.state='running')",
+            params![run, task, mode.value(), project], |r| r.get(0),
+        ).map_err(e)?;
+        if !valid {
+            return Err(
+                "This run's mode or folder access changed. Send a new message to continue.".into(),
+            );
+        }
+        self.context(db, task)
+    }
     pub fn context(&self, db: &Connection, task: &str) -> Result<Option<String>> {
         let mode = self.authorized_mode(db, task)?;
-        if mode == Mode::Manual {
-            return Ok(Some("Current mode: manual. The human writes the implementation. Explain and review only; file, edit and command tools are unavailable in this mode.".into()));
-        }
+        let permissions = match mode {
+            Mode::Manual => {
+                "Read-only coaching: inspect granted files and directory listings to explain and review. The human writes the implementation. Never generate implementation code, edit files or save skills."
+            }
+            Mode::Plan => {
+                "Read-only planning: inspect granted files and directory listings. Never edit files or save skills."
+            }
+            Mode::Build | Mode::BuildUnrestricted => {
+                "Read/write within granted folders: you CAN edit existing files with edit_file after reading their current revision. This session is NOT read-only. The host applies edits after human approval, independently of the provider's read-only scratch sandbox."
+            }
+        };
         let Some(project) = scope::binding(db, task)? else {
             return Ok(Some("No folder is granted to this session yet. Ask the user to open a folder or select a project in Code: One to enable file and command tools; changing between Agent and Editor layouts does not grant access.".into()));
         };
@@ -185,7 +215,7 @@ impl Host {
             return Ok(Some("This session's project has no enabled source folders. Ask the user to add a source folder to the project to enable file and command tools.".into()));
         }
         let mut instructions = format!(
-            "Current mode: {}. To request exactly one tool, reply with a single JSON object matching {{\"code_one_proposal\":{{\"tool\":\"read_file\",\"root\":0,\"path\":\"relative/file\"}}}}. All actions require a separate human approval. Never claim you executed a pending action. Root indexes and directories: {}. Reads and edits are limited to 64 KiB. ",
+            "Current mode: {}. {permissions} To request exactly one tool, reply with a single JSON object matching {{\"code_one_proposal\":{{\"tool\":\"read_file\",\"root\":0,\"path\":\"relative/file\"}}}}. All actions require a separate human approval. Never claim you executed a pending action. Root indexes and directories: {}. Reads and edits are limited to 64 KiB. ",
             mode.value(),
             serde_json::to_string(&roots).map_err(e)?
         );
@@ -196,7 +226,7 @@ impl Host {
                 .ok_or("The selected checkout is no longer available.")?;
             instructions.push_str(&format!("The user selected root {at} as this task's starting directory. Use root {at} for file and command requests unless the user requests a different granted root. "));
         }
-        if mode != Mode::Plan {
+        if matches!(mode, Mode::Build | Mode::BuildUnrestricted) {
             instructions.push_str("When the user asks to save a skill, request tool save_skill with root 0, name and content (the complete SKILL.md). To edit an existing text file, use tool edit_file with root, path, expected_revision from a read, and content containing the entire new text. ");
         }
         if mode == Mode::BuildUnrestricted {

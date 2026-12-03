@@ -236,7 +236,11 @@ pub fn stream_at(
     stream_bound(
         Some(expected_host),
         id,
-        (prompt, &[]),
+        super::Input {
+            text: prompt,
+            pictures: &[],
+            policy: None,
+        },
         model,
         cancel,
         |_| Ok(()),
@@ -248,12 +252,17 @@ pub fn stream_at(
 pub(super) fn stream_bound(
     expected_host: Option<&str>,
     id: &str,
-    (prompt, pictures): (&str, &[code_one_protocol::images::Picture]),
+    input: super::Input<'_>,
     model: &str,
     cancel: &AtomicBool,
     bind: impl FnOnce(Option<String>) -> Result<(), String>,
     mut on_delta: impl FnMut(&str),
 ) -> Result<ResponseUsage, ChatError> {
+    let super::Input {
+        text: prompt,
+        pictures,
+        policy,
+    } = input;
     if prompt.trim().is_empty()
         || prompt.len() > code_one_protocol::pastes::MAX_PROVIDER_BYTES
         || model.is_empty()
@@ -316,7 +325,7 @@ pub(super) fn stream_bound(
     if !pictures.is_empty() {
         add_pictures(&mut body, id, prompt, pictures);
     }
-    super::instructions::direct(&mut body, id);
+    super::instructions::direct(&mut body, id, policy);
     enum Frame {
         Text(String),
         End(ResponseUsage),
