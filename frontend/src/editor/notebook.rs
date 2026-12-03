@@ -323,6 +323,11 @@ pub(super) fn keyboard(
     ev: &rune::KeyEvent,
     tx: &mut rune::Tx,
 ) -> bool {
+    if let Some(buffer) = s.editor.files.get_mut(path)
+        && super::history::cell_key(buffer, i, ev)
+    {
+        return true;
+    }
     if ev.key != rune::Key::Enter || !(ev.mods.ctrl || ev.mods.cmd || ev.mods.shift || ev.mods.alt)
     {
         return super::notebook_completion::key(s, path, i, ev, tx);

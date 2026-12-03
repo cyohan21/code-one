@@ -85,7 +85,28 @@ pub(super) fn shortcut(ev: &KeyEvent) -> Option<bool> {
     };
     match letter {
         'z' => Some(m.shift),
-        'y' if m.ctrl && !m.shift => Some(true),
+        'y' if !m.shift => Some(true),
         _ => None,
     }
+}
+
+/// Notebook code cells own their text history independently of the JSON source buffer.
+pub(super) fn cell_key(buffer: &mut Buffer, index: usize, ev: &KeyEvent) -> bool {
+    let Some(redo) = shortcut(ev) else {
+        return false;
+    };
+    let Some(book) = buffer.book.as_mut() else {
+        return false;
+    };
+    let Some(field) = book.cells.get_mut(index).filter(|f| !f.is_composing()) else {
+        return false;
+    };
+    if redo {
+        field.redo();
+    } else {
+        field.undo();
+    }
+    book.completions = None;
+    buffer.update_cell(index);
+    true
 }

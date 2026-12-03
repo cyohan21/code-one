@@ -221,7 +221,7 @@ const FIXED: &[(&str, &[(&str, &str)])] = &[
             ("Find in file", "Mod+F"),
             ("Scroll to start or end of file", "Mod+Home / Mod+End"),
             ("Undo grouped edits", "Mod+Z"),
-            ("Redo edits", "Mod+Shift+Z / Ctrl+Y"),
+            ("Redo edits", "Mod+Y / Mod+Shift+Z / Ctrl+Y"),
             ("Insert four spaces", "Tab"),
             ("Insert an indented line", "Enter"),
         ],
