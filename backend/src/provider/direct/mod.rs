@@ -316,6 +316,7 @@ pub(super) fn stream_bound(
     if !pictures.is_empty() {
         add_pictures(&mut body, id, prompt, pictures);
     }
+    super::instructions::direct(&mut body, id);
     enum Frame {
         Text(String),
         End(ResponseUsage),

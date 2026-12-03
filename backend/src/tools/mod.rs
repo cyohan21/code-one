@@ -174,15 +174,15 @@ impl Host {
     pub fn context(&self, db: &Connection, task: &str) -> Result<Option<String>> {
         let mode = self.authorized_mode(db, task)?;
         if mode == Mode::Manual {
-            return Ok(None);
+            return Ok(Some("Current mode: manual. The human writes the implementation. Explain and review only; file, edit and command tools are unavailable in this mode.".into()));
         }
         let Some(project) = scope::binding(db, task)? else {
-            return Ok(None);
+            return Ok(Some("No folder is granted to this session yet. Ask the user to open a folder or select a project in Code: One to enable file and command tools; changing between Agent and Editor layouts does not grant access.".into()));
         };
         let start = scope::start(db, task, &project)?;
         let roots = scope::roots(db, &project)?;
         if roots.is_empty() {
-            return Ok(None);
+            return Ok(Some("This session's project has no enabled source folders. Ask the user to add a source folder to the project to enable file and command tools.".into()));
         }
         let mut instructions = format!(
             "Current mode: {}. To request exactly one tool, reply with a single JSON object matching {{\"code_one_proposal\":{{\"tool\":\"read_file\",\"root\":0,\"path\":\"relative/file\"}}}}. All actions require a separate human approval. Never claim you executed a pending action. Root indexes and directories: {}. Reads and edits are limited to 64 KiB. ",
@@ -202,7 +202,7 @@ impl Host {
         if mode == Mode::BuildUnrestricted {
             instructions.push_str("For run_command provide root and args, an array beginning with an absolute executable followed by arguments. Commands can affect files outside the project after local approval.");
         } else {
-            instructions.push_str("For run_command provide root and args as one of [\"pwd\"], [\"ls\"], [\"ls\",\"relative-directory\"], [\"wc\",\"-l\",\"relative-file\"].");
+            instructions.push_str("For run_command provide root and args as one of [\"pwd\"], [\"ls\"], [\"ls\",\"relative-directory\"], [\"wc\",\"-l\",\"relative-file\"]. These are host-executed directory inspection commands, not an arbitrary shell. To compile or run code (such as cargo build, cargo run, rustc, or tests), ask the user to select Build: Unrestricted in the mode picker and approve the command in the desktop app.");
         }
         Ok(Some(instructions))
     }

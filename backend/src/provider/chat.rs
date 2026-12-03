@@ -1,6 +1,5 @@
-//! Codex's sampling RPC returns one text response and discards attempted tool calls.
-//! It requires a completed turn on a private, persistent root thread. No user input
-//! is ever sent to a normal agent turn or to a shell.
+//! Codex sampling returns text; Code: One dispatches host tool proposals from that text.
+//! Provider-native tools stay disabled so they cannot bypass host grants and reviews.
 use super::{
     account,
     rpc::{Error, Rpc},
@@ -73,7 +72,7 @@ impl SampleThread {
             "approvalPolicy":"never", "cwd":scratch.0, "runtimeWorkspaceRoots":[],
             "selectedCapabilityRoots":[], "dynamicTools":[], "modelProvider":"openai",
             "model":model, "allowProviderModelFallback":false,
-            "baseInstructions":"Answer using only the conversation. You have no access to tools.",
+            "baseInstructions":super::instructions::HOST_TOOLS,
             "config":{"web_search":"disabled", "features.shell_tool":false,
                 "features.plugins":false, "features.apps":false, "features.hooks":false,
                 "features.code_mode":false, "features.memories":false,
@@ -123,7 +122,7 @@ impl SampleThread {
                 return Err(Error::Cancelled);
             }
             if Instant::now() >= deadline {
-                return Err("Codex could not prepare a tool-free sample.".into());
+                return Err("Codex could not prepare a response.".into());
             }
             std::thread::sleep(Duration::from_millis(75));
         }
@@ -183,7 +182,7 @@ impl SampleThread {
                 .as_str()
                 .filter(|s| !s.trim().is_empty())
                 .map(|s| (s.to_owned(), usage))
-                .ok_or("Codex returned no text for this tool-free request.".into());
+                .ok_or("Codex returned no text for this request.".into());
         }
     }
 }

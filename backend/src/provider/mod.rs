@@ -1,5 +1,6 @@
 //! Text providers use the local Codex login. Credentials stay with the installed client.
 mod chat;
+mod instructions;
 mod receipt;
 pub use chat::{ChatError, stream};
 use code_one_protocol::response_usage::{ContextLimit, ResponseUsage};
