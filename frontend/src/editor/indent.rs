@@ -78,6 +78,11 @@ pub(super) fn cell_key(buffer: &mut super::Buffer, index: usize, ev: &KeyEvent) 
     let Some(field) = book.cells.get_mut(index) else {
         return false;
     };
+    if let Some(edit) = buffer.indentation.plan(field, Some(language), ev) {
+        edit.apply(field);
+        buffer.update_cell(index);
+        return true;
+    }
     let Some(edit) = plan(field, Some(language), ev) else {
         return false;
     };
@@ -211,7 +216,7 @@ pub(super) fn plan(edit: &TextEdit, lang: Option<&str>, ev: &KeyEvent) -> Option
     })
 }
 
-fn leading(line: &str) -> &str {
+pub(super) fn leading(line: &str) -> &str {
     &line[..line.len() - line.trim_start_matches([' ', '\t']).len()]
 }
 fn remove_width(indent: &str, unit: &str) -> usize {
@@ -325,7 +330,7 @@ fn keyword_block(code: &str, lang: &str) -> bool {
         _ => false,
     }
 }
-fn unit(text: &str, line_start: usize, indent: &str, lang: &str) -> String {
+pub(super) fn unit(text: &str, line_start: usize, indent: &str, lang: &str) -> String {
     if indent.contains('\t') {
         return "\t".into();
     }

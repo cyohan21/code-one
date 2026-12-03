@@ -14,6 +14,7 @@ mod history;
 mod image;
 mod indent;
 mod indent_lex;
+mod indent_selection;
 mod multi_text;
 mod notebook;
 mod notebook_completion;

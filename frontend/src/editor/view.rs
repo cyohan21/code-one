@@ -1059,6 +1059,15 @@ pub(super) fn shortcut(s: &mut Workspace, path: &str, ev: &KeyEvent, tx: &mut Tx
         return true;
     }
     let b = s.editor.files.get_mut(path).unwrap();
+    if let Some(edit) = b
+        .indentation
+        .plan(&b.edit, rune_kit::syntax::lang_for_path(path), ev)
+    {
+        b.finish_burst();
+        edit.apply(&mut b.edit);
+        b.changed();
+        return true;
+    }
     if let Some(edit) = super::indent::plan(&b.edit, rune_kit::syntax::lang_for_path(path), ev) {
         edit.apply(b.editing());
         b.note_change();
