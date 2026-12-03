@@ -13,6 +13,7 @@ mod history;
 mod image;
 mod indent;
 mod indent_lex;
+mod multi_text;
 mod notebook;
 mod notebook_completion;
 mod output;
@@ -54,6 +55,7 @@ pub struct Editor {
     selected: Option<String>,
     tree_selection: tree_selection::Selection,
     batch: file_batch::Batch,
+    multi_text: multi_text::Gesture,
     target: Option<TextEdit>,
     deleted: deleted::History,
     discard: Option<String>,

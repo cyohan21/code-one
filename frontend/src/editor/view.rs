@@ -706,7 +706,8 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                 .unwrap_or("python")
                 .to_owned();
             let code = cell["cell_type"] == "code";
-            let mut field = code_field(&book.cells[i])
+            let field = code_field(&book.cells[i]);
+            let mut field = super::multi_text::field(field, path, Some(i), false)
                 .key(format!("cell/{i}"))
                 .label(format!("Edit cell {}", i + 1))
                 .w_full()
@@ -739,6 +740,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                     }
                 })
                 .on_input_change(move |s: &mut Workspace, _| {
+                    s.editor.multi_text.clear();
                     let buffer = s.editor.files.get_mut(&changed).unwrap();
                     if code && let Some(book) = buffer.book.as_mut() {
                         super::indent::after_input(&mut book.cells[i], before, Some(&language));
@@ -746,6 +748,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                     buffer.update_cell(i);
                 })
                 .on_key_preview(move |s: &mut Workspace, ev, tx| {
+                    s.editor.multi_text.key(ev);
                     super::notebook::keyboard(s, &completion_path, i, ev, tx)
                         || s.editor
                             .files
@@ -795,7 +798,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
     let focus = k.clone();
     let key = k.clone();
     let before = super::indent::before(&b.edit);
-    let field = code_field(&b.edit)
+    let field = super::multi_text::field(code_field(&b.edit), path, None, false)
         .wrap()
         .min_w(b.viewport.width(code_style()))
         .key("editor-source")
@@ -809,6 +812,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
         .spans(b.viewport.paint(path, &b.edit.text))
         .on_edit(move |s: &mut Workspace| s.editor.files.get_mut(&k).unwrap().editing())
         .on_input_change(move |s: &mut Workspace, _| {
+            s.editor.multi_text.clear();
             let b = s.editor.files.get_mut(&c).unwrap();
             super::indent::after_input(&mut b.edit, before, rune_kit::syntax::lang_for_path(&c));
             b.note_change();
@@ -1026,6 +1030,7 @@ pub(super) fn code_style() -> TextStyle {
         .mono()
 }
 pub(super) fn shortcut(s: &mut Workspace, path: &str, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    s.editor.multi_text.key(ev);
     if (ev.mods.cmd || ev.mods.ctrl)
         && matches!(ev.key, Key::Home | Key::End)
         && let Some(buf) = s.editor.files.get(path)
