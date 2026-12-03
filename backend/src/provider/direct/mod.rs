@@ -3,7 +3,6 @@ mod connection;
 mod stream;
 use super::{ChatError, ModelInfo};
 use code_one_protocol::response_usage::ResponseUsage;
-pub(crate) use connection::host;
 pub use connection::{choice, forget_key, save_key, set_choice, set_host, statuses};
 use serde_json::{Value, json};
 use std::{
@@ -225,7 +224,7 @@ pub fn stream(
     stream_at(&host, id, prompt, model, cancel, on_delta)
 }
 
-/// Binds an explicit model/host selection to this request, including inline completions.
+/// Binds an explicit model/host selection to this request.
 pub fn stream_at(
     expected_host: &str,
     id: &str,

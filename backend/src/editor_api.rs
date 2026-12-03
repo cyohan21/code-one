@@ -1,7 +1,6 @@
 //! Human editor requests only. Native grant paths originate in Rune's picker;
 //! browser clients use the host picker. The service rejects browser-originated "grant".
 mod folders;
-mod inline;
 mod recovery;
 mod view;
 use crate::{
@@ -20,7 +19,6 @@ use uuid::Uuid;
 type KernelSlot = Arc<Mutex<Option<Kernel>>>;
 #[derive(Default)]
 pub struct EditorApi {
-    inline: inline::Inline,
     terminals: crate::terminal::TerminalApi,
     projects: Mutex<HashMap<String, Arc<Project>>>,
 }
@@ -72,9 +70,6 @@ impl EditorApi {
     }
 
     fn perform(&self, op: &str, r: &Value) -> io::Result<Value> {
-        if matches!(op, "inlineSettings" | "inlineModels" | "inlineSet") {
-            return self.inline.settings(op, r);
-        }
         if matches!(op, "grant" | "pick" | "restoreFolder") {
             let session = r["session"].as_str().map(folders::key).transpose()?;
             let owner = session
@@ -211,12 +206,6 @@ impl EditorApi {
         }
         let path = field(r, "path")?;
         match op {
-            "inlineComplete" | "inlineCancel" => {
-                if op == "inlineComplete" {
-                    workspace.tool_directory(root, path)?;
-                }
-                self.inline.complete(op, r)
-            }
             "list" => Ok(json!(workspace.list(root, path)?)),
             "reveal" | "openExternal" => {
                 if op == "reveal" {

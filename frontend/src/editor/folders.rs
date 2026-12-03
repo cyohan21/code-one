@@ -84,8 +84,7 @@ impl Workspace {
             let previous = std::mem::replace(&mut self.folders.active, owner.clone());
             let (mut editor, terminal) = self.folders.parked.remove(&owner).unwrap_or_default();
             editor.wake.clone_from(&self.editor.wake);
-            let mut old = std::mem::replace(&mut self.editor, editor);
-            old.inline.stop();
+            let old = std::mem::replace(&mut self.editor, editor);
             let terminal = std::mem::replace(&mut self.terminal, terminal);
             if !previous.is_empty() && (!old.workspace.is_empty() || !old.pending.is_empty()) {
                 self.folders.parked.insert(previous, (old, terminal));

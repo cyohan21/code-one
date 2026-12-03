@@ -102,13 +102,6 @@ fn send(s: &mut Workspace, input: Value) {
 }
 
 impl Providers {
-    pub(crate) fn inline_sources(&self) -> impl Iterator<Item = (&str, bool)> {
-        self.connections
-            .rows()
-            .iter()
-            .filter_map(|row| Some((row["id"].as_str()?, row["auth"] != "Missing key")))
-    }
-
     pub(crate) fn choose_model(&mut self) {
         self.connections.picker = true;
     }

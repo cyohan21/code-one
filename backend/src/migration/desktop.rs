@@ -115,6 +115,6 @@ pub(super) fn copy(c: &mut Copy<'_>) -> Result<()> {
     }
     c.note("Desktop project names and folder hints are copied per source/server. Folder grants, skill registrations and automatic invocation require review and explicit selection in the new app.");
     c.note("Coaching turns retain their order and Manual mode. Use the legacy server ID as the source profile key to attach them to previously imported matching service sessions. Unmatched threads become separate Manual tasks.");
-    c.note("Window draft text is restored; rich attachments, undo, browser IndexedDB and unsaved editor buffers require separate recovery. Existing destination layout takes precedence. Inline suggestions require selecting a provider and model.");
+    c.note("Window draft text is restored; rich attachments, undo, browser IndexedDB and unsaved editor buffers require separate recovery. Existing destination layout takes precedence.");
     Ok(())
 }
