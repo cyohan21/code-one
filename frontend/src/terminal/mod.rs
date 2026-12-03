@@ -1,6 +1,7 @@
 //! Human-operated terminal tabs backed by parsed PTY snapshots.
 use crate::Workspace;
 use rune::{Key, KeyEvent, Tx};
+mod resize;
 mod selection;
 mod view;
 use serde_json::{Value, json};
@@ -37,6 +38,8 @@ struct Pending {
 #[derive(Default)]
 pub struct Terminal {
     maximized: bool,
+    height: f32,
+    available_height: f32,
     cursor_on: bool,
     blink_at: f64,
     tabs: Vec<Tab>,
