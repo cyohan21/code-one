@@ -1,5 +1,6 @@
 //! Rune settings surfaces. The host supplies the selected project key, queues returned requests
 //! through its authenticated command transport and forwards replies or {"error": "..."}.
+mod deadline;
 mod schedules;
 mod skill_library;
 mod tasks;
@@ -8,17 +9,12 @@ use crate::Workspace;
 use rune::{El, TextEdit, col, el, row, text, text_input, tok};
 use serde_json::{Value, json};
 
-#[derive(Clone)]
-struct FocusApp {
-    id: String,
-    name: String,
-}
-
-#[derive(Default, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq)]
 enum TaskTab {
     #[default]
-    Lists,
-    Focus,
+    Todo,
+    Overdue,
+    Completed,
 }
 
 #[derive(Default, PartialEq)]
@@ -44,11 +40,13 @@ pub struct Management {
     task_list_name: TextEdit,
     task_title: TextEdit,
     task_list: String,
-    task_repeat: String,
-    task_domains: Vec<String>,
-    task_domain_input: TextEdit,
-    task_apps: Vec<FocusApp>,
+    task_due: TextEdit,
+    deadline_picker: Option<deadline::Picker>,
     task_tab: TaskTab,
+    task_status_menu: Option<String>,
+    subtask_parent: Option<String>,
+    subtask_title: TextEdit,
+    expanded_tasks: std::collections::BTreeSet<String>,
 }
 
 impl Management {
@@ -127,37 +125,34 @@ impl Management {
             Some("automations.result") => {
                 self.result = reply["result"].clone();
             }
-            Some("tasks.create_list") => self.task_list_name.clear(),
-            Some("tasks.create_item") => self.task_title.clear(),
+            Some("tasks.create_list") => {
+                self.task_list_name.clear();
+                self.task_list = items(&reply, "lists")
+                    .last()
+                    .map(|list| string(list, "id").to_owned())
+                    .unwrap_or_default();
+                self.task_tab = TaskTab::Todo;
+                self.deadline_picker = None;
+                self.task_due.clear();
+            }
+            Some("tasks.delete_list") => {
+                self.deadline_picker = None;
+                self.task_due.clear();
+            }
+            Some("tasks.create_item") if reply["created_parent"].is_string() => {
+                self.subtask_title.clear();
+            }
+            Some("tasks.create_item") => {
+                self.task_title.clear();
+                self.task_due.clear();
+            }
+            Some("tasks.set_due") => {
+                self.task_due.clear();
+                self.deadline_picker = None;
+            }
             _ => {}
         }
         if self.page == Page::Tasks {
-            let focus = &reply["focus"];
-            self.task_domains = focus["domains"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect();
-            self.task_apps = focus["apps"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|app| {
-                    if let Some(id) = app.as_str() {
-                        Some(FocusApp {
-                            id: id.to_owned(),
-                            name: id.to_owned(),
-                        })
-                    } else {
-                        Some(FocusApp {
-                            id: app["id"].as_str()?.to_owned(),
-                            name: app["name"].as_str()?.to_owned(),
-                        })
-                    }
-                })
-                .collect();
             if !items(&reply, "lists")
                 .iter()
                 .any(|list| string(list, "id") == self.task_list)
@@ -170,7 +165,7 @@ impl Management {
         }
         self.snapshot = reply;
     }
-    pub fn view(&self, model_picker: Option<El>) -> El {
+    pub fn view(&self, model_picker: Option<El>, overlays: &mut Vec<El>) -> El {
         let p = crate::appearance::palette();
         let title = match self.page {
             Page::Skills => "Skills",
@@ -211,7 +206,7 @@ impl Management {
         scroll = scroll.child(match self.page {
             Page::Skills => self.skills_view(),
             Page::Automations => self.schedules_view(),
-            Page::Tasks => self.tasks_view(),
+            Page::Tasks => self.tasks_view(overlays),
         });
         scroll
     }

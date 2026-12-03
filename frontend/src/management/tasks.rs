@@ -1,392 +1,357 @@
 use super::*;
-use rune::{FileDialogOptions, Key, Tx};
-use std::path::Path;
-#[cfg(target_os = "macos")]
-use std::process::Command;
+use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
+use rune_kit::{Menu, MenuItem};
 
 impl Management {
-    pub(super) fn tasks_view(&self) -> El {
-        let p = crate::appearance::palette();
-        let tabs = row()
-            .w_full()
-            .gap(6.)
-            .child(
-                task_tab_button(
-                    "To-do lists",
-                    self.task_tab == TaskTab::Lists,
-                    "tasks-tab-lists",
-                )
-                .on_press(|s: &mut Workspace| s.management.task_tab = TaskTab::Lists),
-            )
-            .child(
-                task_tab_button("Focus", self.task_tab == TaskTab::Focus, "tasks-tab-focus")
-                    .on_press(|s: &mut Workspace| s.management.task_tab = TaskTab::Focus),
+    fn task_status(
+        &self,
+        id: &str,
+        completed: bool,
+        can_complete: bool,
+        overlays: &mut Vec<El>,
+    ) -> El {
+        let toggle_id = id.to_owned();
+        let trigger = button(
+            if completed { "✓" } else { "○" },
+            &format!("todo-complete-{id}"),
+        )
+        .label(if completed {
+            "Task status: Completed"
+        } else {
+            "Task status: Not completed"
+        })
+        .size(30., 30.)
+        .disabled(self.busy)
+        .on_press(move |s: &mut Workspace| {
+            s.management.task_status_menu =
+                if s.management.task_status_menu.as_deref() == Some(&toggle_id) {
+                    None
+                } else {
+                    Some(toggle_id.clone())
+                };
+        });
+        let mut menu = Menu::new(format!("todo-status-{id}"))
+            .label("Task status")
+            .trigger(trigger)
+            .open(self.task_status_menu.as_deref() == Some(id))
+            .on_close(|s: &mut Workspace| s.management.task_status_menu = None);
+        if !can_complete {
+            menu = menu.group_label("Finish subtasks first");
+        }
+        for (caption, value) in [("Not completed", false), ("Completed", true)] {
+            let id = id.to_owned();
+            menu = menu.item(
+                MenuItem::new(caption)
+                    .checked(completed == value)
+                    .disabled(self.busy || (value && !can_complete))
+                    .on_select(move |s: &mut Workspace| {
+                        s.management.task_status_menu = None;
+                        if completed != value {
+                            send(
+                                s,
+                                json!({"action":"tasks.complete", "id":id, "completed":value}),
+                            );
+                        }
+                    }),
             );
-        let content = match self.task_tab {
-            TaskTab::Lists => self.task_lists_view(),
-            TaskTab::Focus => self.focus_settings_view(),
-        };
-        col()
-            .w_full()
-            .gap(12.)
-            .child(
-                text(format!("Today · {}", string(&self.snapshot, "date")))
-                    .font(tok::type_::LABEL)
-                    .color(p.text_secondary),
-            )
-            .child(tabs)
-            .child(content)
+        }
+        menu.build(crate::appearance::kit(), overlays)
     }
 
-    fn task_lists_view(&self) -> El {
-        let mut view = col().w_full().gap(10.);
-        if !self.snapshot.is_null() {
-            let create = row()
-                .w_full()
-                .center_y()
-                .gap(8.)
-                .child(
-                    text_input(&self.task_list_name, tok::type_::BODY)
-                        .key("todo-list-name")
-                        .label("New to-do list")
-                        .placeholder("Add a to-do list", crate::appearance::palette().text_secondary)
-                        .single_line()
-                        .align_y(rune::Align::Center)
-                        .grow(1.)
-                        .min_w(0.)
-                        .h(36.)
-                        .px(10.)
-                        .color(crate::appearance::palette().text)
-                        .fill(crate::appearance::palette().control_off)
-                        .radius(5.)
-                        .disabled(self.busy)
-                        .on_edit(|s: &mut Workspace| &mut s.management.task_list_name),
-                )
-                .child(
-                    button("Add list", "todo-list-create")
-                        .disabled(self.busy || self.task_list_name.text.trim().is_empty())
-                        .on_press(|s: &mut Workspace| {
-                            send(s, json!({"action":"tasks.create_list","name":s.management.task_list_name.text.trim()}))
-                        }),
-                );
-            view = view.child(create);
+    pub(super) fn tasks_view(&self, overlays: &mut Vec<El>) -> El {
+        let p = crate::appearance::palette();
+        let mut tabs = row().w_full().gap(8.);
+        for (caption, tab) in [
+            ("Todo", TaskTab::Todo),
+            ("Overdue", TaskTab::Overdue),
+            ("Completed", TaskTab::Completed),
+        ] {
+            tabs = tabs.child(
+                task_button(caption, self.task_tab == tab, caption).on_press(
+                    move |s: &mut Workspace| {
+                        s.management.task_tab = tab;
+                        s.management.deadline_picker = None;
+                        s.management.task_status_menu = None;
+                    },
+                ),
+            );
         }
-
-        let lists = items(&self.snapshot, "lists");
-        if lists.is_empty() && !self.snapshot.is_null() {
-            view = view.child(card().child(title("No to-do lists yet")));
-        }
-        for list in lists {
+        let mut lists = row().w_full().gap(8.).flex_wrap();
+        for list in items(&self.snapshot, "lists") {
             let id = string(list, "id").to_owned();
-            let name = string(list, "name").to_owned();
-            let selected = self.task_list == id;
-            let select_id = id.clone();
-            let mut card_view = card().child(
+            lists = lists.child(
+                task_button(
+                    string(list, "name"),
+                    self.task_list == id,
+                    &format!("todo-list-{id}"),
+                )
+                .on_press(move |s: &mut Workspace| {
+                    s.management.task_list = id.clone();
+                    s.management.subtask_parent = None;
+                    s.management.subtask_title.clear();
+                    s.management.task_status_menu = None;
+                    s.management.deadline_picker = None;
+                    s.management.task_due.clear();
+                }),
+            );
+        }
+        let mut view = col().w_full().gap(16.).child(tabs).child(lists);
+        if self.task_tab == TaskTab::Todo {
+            let create_list = row().w_full().center_y().gap(8.)
+            .child(task_input(&self.task_list_name,"New list", "todo-list-name").on_edit(|s: &mut Workspace| &mut s.management.task_list_name))
+            .child(button("Add list", "todo-list-create").disabled(self.busy || self.task_list_name.text.trim().is_empty())
+                .on_press(|s: &mut Workspace| send(s,json!({"action":"tasks.create_list","name":s.management.task_list_name.text.trim()}))));
+            view = view.child(create_list);
+        }
+        let Some(list) = items(&self.snapshot, "lists")
+            .into_iter()
+            .find(|list| string(list, "id") == self.task_list)
+        else {
+            return view.child(label("Add a list to get started."));
+        };
+        let list_id = self.task_list.clone();
+        let deleting = self.confirm.as_deref() == Some(list_id.as_str());
+        let delete_id = list_id.clone();
+        if self.task_tab == TaskTab::Todo {
+            view = view.child(
                 row()
                     .w_full()
                     .center_y()
                     .gap(8.)
-                    .child(text(name).font(tok::type_::BODY).grow(1.).min_w(0.))
+                    .child(title(string(list, "name")).grow(1.).min_w(0.))
                     .child(
                         button(
-                            if selected { "Default" } else { "Make default" },
-                            &format!("todo-select-{id}"),
-                        )
-                        .on_press(move |s: &mut Workspace| {
-                            s.management.task_list = select_id.clone()
-                        }),
-                    )
-                    .child(
-                        button("Archive", &format!("todo-archive-{id}"))
-                            .disabled(self.busy)
-                            .on_press(move |s: &mut Workspace| {
-                                send(s, json!({"action":"tasks.archive_list","id":id}))
-                            }),
-                    ),
-            );
-
-            for item in items(list, "items") {
-                let item_id = string(item, "id").to_owned();
-                let complete_id = item_id.clone();
-                let item_title = string(item, "title").to_owned();
-                let completed = item["completed"].as_bool().unwrap_or(false);
-                let repeat = string(item, "repeat");
-                let status = if completed { "✓" } else { "○" };
-                card_view = card_view.child(
-                    row()
-                        .w_full()
-                        .min_h(42.)
-                        .center_y()
-                        .gap(10.)
-                        .px(10.)
-                        .py(6.)
-                        .radius(6.)
-                        .fill(crate::appearance::palette().control_off)
-                        .child(
-                            button(status, &format!("todo-complete-{item_id}"))
-                                .size(28., 28.)
-                            .disabled(self.busy)
-                                .on_press(move |s: &mut Workspace| {
-                                    send(
-                                        s,
-                                        json!({"action":"tasks.complete","id":complete_id,"completed":!completed}),
-                                    )
-                                }),
-                        )
-                        .child(
-                            text(item_title)
-                                .grow(1.)
-                                .min_w(0.)
-                                .wrap()
-                                .font(tok::type_::LABEL)
-                                .color(if completed {
-                                    crate::appearance::palette().text_secondary
-                                } else {
-                                    crate::appearance::palette().text
-                                }),
-                        )
-                        .child(label(if repeat == "once" { "One-time" } else { "Daily" }))
-                        .child(
-                            button("×", &format!("todo-delete-{item_id}"))
-                                .size(28., 28.)
-                                .disabled(self.busy)
-                                .on_press(move |s: &mut Workspace| {
-                                    send(s, json!({"action":"tasks.delete_item","id":item_id}))
-                                }),
-                        ),
-                );
-            }
-            if selected {
-                card_view = card_view.child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .gap(8.)
-                        .child(
-                            button(
-                                if self.task_repeat == "once" {
-                                    "One-time"
-                                } else {
-                                    "Daily"
-                                },
-                                "todo-repeat-toggle",
-                            )
-                            .disabled(self.busy)
-                            .on_press(|s: &mut Workspace| {
-                                s.management.task_repeat = if s.management.task_repeat == "once" {
-                                    "daily"
-                                } else {
-                                    "once"
-                                }
-                                .into();
-                            }),
-                        )
-                        .child(
-                            text_input(&self.task_title, tok::type_::BODY)
-                                .key("todo-item-title")
-                                .label("New task")
-                                .placeholder(
-                                    "What needs to get done?",
-                                    crate::appearance::palette().text_secondary,
-                                )
-                                .grow(1.)
-                                .min_w(0.)
-                                .min_h(36.)
-                                .px(10.)
-                                .color(crate::appearance::palette().text)
-                                .fill(crate::appearance::palette().control_off)
-                                .radius(5.)
-                                .disabled(self.busy)
-                                .on_edit(|s: &mut Workspace| &mut s.management.task_title),
-                        )
-                        .child(
-                            button(
-                                "Add task",
-                                "todo-item-create",
-                            )
-                            .disabled(self.busy || self.task_title.text.trim().is_empty())
-                            .on_press(move |s: &mut Workspace| {
-                                send(
-                                    s,
-                                    json!({
-                                        "action":"tasks.create_item",
-                                        "list":s.management.task_list,
-                                        "title":s.management.task_title.text.trim(),
-                                        "repeat":if s.management.task_repeat == "once" {"once"} else {"daily"}
-                                    }),
-                                )
-                            }),
-                        ),
-                );
-            }
-            view = view.child(card_view);
-        }
-
-        view
-    }
-
-    fn focus_settings_view(&self) -> El {
-        let focus = &self.snapshot["focus"];
-        let selected = focus["lists"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        let mut card_view = card().child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(8.)
-                .child(title("Focus mode").grow(1.))
-                .child(label(if focus["active"].as_bool().unwrap_or(false) {"Active"} else {"Unavailable"})),
-        )
-        .child(label("Focus unlocks when Code: One, browser extensions, and macOS app blocking are ready.").w_full().wrap_anywhere());
-        let task_lists = items(&self.snapshot, "lists");
-        card_view = card_view.child(label(if task_lists.is_empty() {
-            "Create a to-do list first"
-        } else {
-            "Complete these lists"
-        }));
-        let mut lists_row = row().w_full().gap(6.).flex_wrap();
-        for list in task_lists {
-            let id = string(list, "id").to_owned();
-            let name = string(list, "name").to_owned();
-            let checked = selected.iter().any(|value| value == &id);
-            let caption = if checked {
-                format!("✓ {name}")
-            } else {
-                name.clone()
-            };
-            let lists = if checked {
-                selected
-                    .iter()
-                    .filter(|value| *value != &id)
-                    .cloned()
-                    .collect::<Vec<_>>()
-            } else {
-                let mut values = selected.clone();
-                values.push(id.clone());
-                values
-            };
-            lists_row = lists_row.child(
-                task_tab_button(&caption, checked, &format!("focus-list-{id}"))
-                    .disabled(self.busy)
-                    .on_press(move |s: &mut Workspace| save_focus(s, lists.clone())),
-            );
-        }
-        card_view = card_view.child(lists_row).child(label("Websites"));
-        let mut websites = row().w_full().gap(8.).flex_wrap();
-        for (index, domain) in self.task_domains.iter().enumerate() {
-            let value = domain.clone();
-            websites = websites.child(
-                row()
-                    .key(format!("focus-website-{index}"))
-                    .h(32.)
-                    .gap(8.)
-                    .center_y()
-                    .px(10.)
-                    .radius(16.)
-                    .fill(crate::appearance::palette().control_off)
-                    .child(text(domain.clone()).font(tok::type_::LABEL))
-                    .child(
-                        button("×", &format!("focus-remove-website-{index}"))
-                            .size(22., 22.)
-                            .on_press(move |s: &mut Workspace| {
-                                s.management.task_domains.retain(|site| site != &value);
-                                let lists = selected_focus_lists(s);
-                                save_focus(s, lists);
-                            }),
-                    ),
-            );
-        }
-        card_view = card_view.child(websites).child(
-            row()
-                .w_full()
-                .gap(8.)
-                .center_y()
-                .child(
-                    text_input(&self.task_domain_input, tok::type_::BODY)
-                        .key("focus-website-url")
-                        .label("Website URL")
-                        .placeholder(
-                            "Add a website URL",
-                            crate::appearance::palette().text_secondary,
-                        )
-                        .single_line()
-                        .align_y(rune::Align::Center)
-                        .grow(1.)
-                        .min_w(0.)
-                        .min_h(36.)
-                        .px(10.)
-                        .color(crate::appearance::palette().text)
-                        .fill(crate::appearance::palette().control_off)
-                        .radius(5.)
-                        .disabled(self.busy)
-                        .on_edit(|s: &mut Workspace| &mut s.management.task_domain_input)
-                        .on_input_key(|s: &mut Workspace, event, _| {
-                            if event.key == Key::Enter {
-                                add_website(s);
-                                true
+                            if deleting {
+                                "Delete list and tasks"
                             } else {
-                                false
+                                "Delete list"
+                            },
+                            "todo-list-delete",
+                        )
+                        .disabled(self.busy)
+                        .on_press(move |s: &mut Workspace| {
+                            if s.management.confirm.as_deref() == Some(delete_id.as_str()) {
+                                send(s, json!({"action":"tasks.delete_list","id":delete_id}));
+                            } else {
+                                s.management.confirm = Some(delete_id.clone());
                             }
                         }),
-                )
-                .child(
-                    button("Add website", "focus-add-website")
-                        .disabled(self.busy || self.task_domain_input.text.trim().is_empty())
-                        .on_press(add_website),
-                ),
-        );
-        card_view = card_view.child(label("Apps"));
-        let mut apps = col().w_full().gap(6.);
-        for (index, app) in self.task_apps.iter().enumerate() {
-            let id = app.id.clone();
-            apps = apps.child(
-                row()
-                    .key(format!("focus-app-{index}"))
-                    .w_full()
-                    .min_h(40.)
-                    .gap(8.)
-                    .center_y()
-                    .px(10.)
-                    .radius(6.)
-                    .fill(crate::appearance::palette().control_off)
-                    .child(
-                        text(app.name.clone())
-                            .font(tok::type_::LABEL)
-                            .grow(1.)
-                            .min_w(0.),
                     )
-                    .child(label(app.id.clone()).shrink())
+                    .children(if deleting {
+                        Some(
+                            button("Cancel", "todo-delete-cancel")
+                                .on_press(|s: &mut Workspace| s.management.confirm = None),
+                        )
+                    } else {
+                        None
+                    }),
+            );
+        }
+        if self.task_tab == TaskTab::Todo {
+            view = view.child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(8.)
                     .child(
-                        button("×", &format!("focus-remove-app-{index}"))
-                            .size(24., 24.)
-                            .on_press(move |s: &mut Workspace| {
-                                s.management.task_apps.retain(|item| item.id != id);
-                                let lists = selected_focus_lists(s);
-                                save_focus(s, lists);
-                            }),
+                        task_input(&self.task_title, "Add a task…", "todo-item-title")
+                            .on_edit(|s: &mut Workspace| &mut s.management.task_title),
+                    )
+                    .child(
+                        button("Add task", "todo-item-create")
+                            .disabled(self.busy || self.task_title.text.trim().is_empty())
+                            .on_press(|s: &mut Workspace| create_task(s)),
                     ),
             );
         }
-        card_view = card_view.child(apps).child(
-            button("Add app…", "focus-choose-app")
-                .disabled(self.busy)
-                .on_press_tx(|s: &mut Workspace, tx| pick_app(s, tx)),
-        );
-        card_view
+        if self.task_tab == TaskTab::Todo {
+            let caption = NaiveDateTime::parse_from_str(&self.task_due.text, "%Y-%m-%d %H:%M")
+                .map(|date| date.format("%b %-d · %-I:%M %p").to_string())
+                .unwrap_or_else(|_| "Set due date".into());
+            view = view.child(self.deadline_button(None, &caption, &self.task_due.text, overlays));
+        }
+        let mut visible = 0;
+        let all = items(list, "items");
+        let mut ordered = Vec::new();
+        for parent in all.iter().filter(|item| item["parent"].is_null()) {
+            let parent_id = string(parent, "id");
+            let parent_visible = matches_tab(parent, self.task_tab);
+            if parent_visible {
+                ordered.push((parent, None));
+            }
+            if !parent_visible || self.expanded_tasks.contains(parent_id) {
+                for child in all.iter().filter(|item| {
+                    item["parent"].as_str() == Some(parent_id) && matches_tab(item, self.task_tab)
+                }) {
+                    ordered.push((child, Some(parent)));
+                }
+            }
+        }
+        for (item, parent) in ordered {
+            let completed = item["completed"].as_bool().unwrap_or(false);
+            let due = DateTime::parse_from_rfc3339(string(item, "due_at")).ok();
+            let overdue = !completed
+                && due.is_some_and(|d| d.timestamp_millis() < Local::now().timestamp_millis());
+            visible += 1;
+            let id = string(item, "id").to_owned();
+
+            let due_value = due
+                .map(|d| d.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string())
+                .unwrap_or_default();
+            let due_caption = due
+                .map(|d| {
+                    d.with_timezone(&Local)
+                        .format("%b %-d · %-I:%M %p")
+                        .to_string()
+                })
+                .unwrap_or_else(|| "Set due date".into());
+            let (background, foreground) = if completed {
+                (
+                    crate::appearance::color("state-bg-success"),
+                    crate::appearance::color("state-fg-success"),
+                )
+            } else if overdue {
+                (
+                    crate::appearance::color("task-overdue-bg"),
+                    crate::appearance::color("task-overdue-fg"),
+                )
+            } else {
+                (p.card, p.text)
+            };
+            let deadline = if self.task_tab == TaskTab::Todo {
+                self.deadline_button(Some(&id), &due_caption, &due_value, overlays)
+            } else {
+                text(if due.is_some() {
+                    due_caption
+                } else {
+                    "No due date".into()
+                })
+                .font(tok::type_::LABEL)
+                .color(foreground)
+            };
+            let child_count = all
+                .iter()
+                .filter(|item| item["parent"].as_str() == Some(id.as_str()))
+                .count();
+            let done_count = all
+                .iter()
+                .filter(|item| {
+                    item["parent"].as_str() == Some(id.as_str())
+                        && item["completed"].as_bool() == Some(true)
+                })
+                .count();
+            let mut controls = row().gap(6.).center_y();
+            if parent.is_none() {
+                if child_count > 0 {
+                    let expand_id = id.clone();
+                    controls = controls.child(
+                        button(
+                            &format!("{done_count}/{child_count}"),
+                            &format!("subtasks-toggle-{id}"),
+                        )
+                        .label("Show or hide subtasks")
+                        .on_press(move |s: &mut Workspace| {
+                            if !s.management.expanded_tasks.remove(&expand_id) {
+                                s.management.expanded_tasks.insert(expand_id.clone());
+                            }
+                        }),
+                    );
+                }
+                if self.task_tab == TaskTab::Todo {
+                    let parent_id = id.clone();
+                    controls = controls.child(
+                        task_icon_button("+", "Add subtask", &format!("subtask-new-{id}"))
+                            .disabled(self.busy)
+                            .on_press(move |s: &mut Workspace| {
+                                s.management.expanded_tasks.insert(parent_id.clone());
+                                s.management.subtask_parent = Some(parent_id.clone());
+                                s.management.subtask_title.clear();
+                            }),
+                    );
+                }
+            }
+            let display_title = match parent {
+                Some(parent) if !matches_tab(parent, self.task_tab) => {
+                    format!("{} · {}", string(parent, "title"), string(item, "title"))
+                }
+                _ => string(item, "title").to_owned(),
+            };
+            let delete_id = id.clone();
+            view = view.child(
+                row()
+                    .key(format!("todo-row-{id}"))
+                    .w_full()
+                    .min_h(48.)
+                    .center_y()
+                    .gap(12.)
+                    .px(if parent.is_some() { 30. } else { 10. })
+                    .py(6.)
+                    .radius(6.)
+                    .fill(background)
+                    .child(self.task_status(&id, completed, done_count == child_count, overlays))
+                    .child(
+                        text(display_title)
+                            .font(tok::type_::BODY)
+                            .color(foreground)
+                            .grow(1.)
+                            .min_w(0.)
+                            .wrap(),
+                    )
+                    .child(controls)
+                    .child(deadline)
+                    .child(
+                        task_icon_button("×", "Delete task", &format!("todo-delete-{id}"))
+                            .disabled(self.busy)
+                            .on_press(move |s: &mut Workspace| {
+                                send(s, json!({"action":"tasks.delete_item","id":delete_id}))
+                            }),
+                    ),
+            );
+            if self.task_tab == TaskTab::Todo
+                && self.subtask_parent.as_deref() == Some(id.as_str())
+                && parent.is_none()
+                && self.expanded_tasks.contains(&id)
+            {
+                let parent_id = id.clone();
+                view = view.child(row().w_full().gap(8.).px(30.).center_y()
+                    .child(task_input(&self.subtask_title,"Add a subtask…", "todo-subtask-title").on_edit(|s: &mut Workspace| &mut s.management.subtask_title))
+                    .child(button("Add subtask","todo-subtask-create").disabled(self.busy || self.subtask_title.text.trim().is_empty()).on_press(move |s: &mut Workspace| {
+                        send(s,json!({"action":"tasks.create_item","list":s.management.task_list,"title":s.management.subtask_title.text.trim(),"parent":parent_id}));
+                    }))
+                    .child(button("Cancel","todo-subtask-cancel").on_press(|s: &mut Workspace| s.management.subtask_parent=None)));
+            }
+        }
+        if visible == 0 {
+            view = view.child(label(match self.task_tab {
+                TaskTab::Todo => "No tasks to do.",
+                TaskTab::Overdue => "No overdue tasks.",
+                TaskTab::Completed => "No completed tasks.",
+            }));
+        }
+        view
     }
 }
-
-fn task_tab_button(label: &str, selected: bool, key: &str) -> El {
+fn task_input(state: &TextEdit, placeholder: &str, key: &str) -> El {
     let p = crate::appearance::palette();
-    let c = &crate::appearance::kit().c;
+    text_input(state, tok::type_::BODY)
+        .key(key)
+        .label(placeholder)
+        .placeholder(placeholder, p.text_secondary)
+        .single_line()
+        .align_y(rune::Align::Center)
+        .grow(1.)
+        .min_w(0.)
+        .h(36.)
+        .px(10.)
+        .color(p.text)
+        .fill(p.control_off)
+        .radius(6.)
+}
+fn task_button(caption: &str, selected: bool, key: &str) -> El {
+    let p = crate::appearance::palette();
     el().key(key)
         .role("button")
-        .label(label)
+        .label(caption)
         .focusable(true)
         .w_fit()
         .h(32.)
@@ -394,143 +359,67 @@ fn task_tab_button(label: &str, selected: bool, key: &str) -> El {
         .px(12.)
         .radius(6.)
         .fill(if selected { p.control_off } else { p.bg })
-        .hover(c.hover)
-        .press(c.pressed)
+        .hover(p.hover)
+        .press(p.press)
         .child(
-            text(label.to_owned())
+            text(caption.to_owned())
                 .font(tok::type_::LABEL)
-                .color(if selected {
-                    p.indicator
-                } else {
-                    p.text_secondary
-                }),
+                .color(if selected { p.indicator } else { p.text }),
         )
 }
-
-fn add_website(s: &mut Workspace) {
-    let input = s.management.task_domain_input.text.trim();
-    let Some(host) = normalize_website(input) else {
-        s.management.error = "Enter a valid website URL, such as https://example.com.".into();
-        return;
-    };
-    if !s.management.task_domains.contains(&host) {
-        s.management.task_domains.push(host);
+pub(super) fn local_deadline(value: &str) -> Result<Option<String>, String> {
+    if value.trim().is_empty() {
+        return Ok(None);
     }
-    s.management.task_domain_input.clear();
-    s.management.error.clear();
-    let lists = selected_focus_lists(s);
-    save_focus(s, lists);
+    let date = NaiveDateTime::parse_from_str(value.trim(), "%Y-%m-%d %H:%M")
+        .map_err(|_| "Use YYYY-MM-DD HH:MM for the due date and local time".to_owned())?;
+    Local
+        .from_local_datetime(&date)
+        .single()
+        .map(|v| Some(v.to_rfc3339()))
+        .ok_or_else(|| {
+            "Choose an unambiguous local time outside the daylight-saving transition".into()
+        })
 }
-
-fn normalize_website(input: &str) -> Option<String> {
-    let candidate = if input.contains("://") {
-        input.to_owned()
-    } else {
-        format!("https://{input}")
-    };
-    let url = url::Url::parse(&candidate).ok()?;
-    if !matches!(url.scheme(), "http" | "https")
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return None;
+fn create_task(s: &mut Workspace) {
+    match local_deadline(&s.management.task_due.text) {
+        Ok(due) => send(
+            s,
+            json!({"action":"tasks.create_item","list":s.management.task_list,"title":s.management.task_title.text.trim(),"repeat":"once","due_at":due}),
+        ),
+        Err(error) => s.management.error = error,
     }
-    let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
-    (!host.is_empty()).then_some(host)
 }
 
-fn selected_focus_lists(s: &Workspace) -> Vec<String> {
-    s.management.snapshot["focus"]["lists"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect()
-}
-
-fn save_focus(s: &mut Workspace, lists: Vec<String>) {
-    let domains = s.management.task_domains.clone();
-    let apps = s
-        .management
-        .task_apps
-        .iter()
-        .map(|app| json!({"id":app.id,"name":app.name}))
-        .collect::<Vec<_>>();
-    send(
-        s,
-        json!({"action":"focus.save","enabled":false,"lists":lists,"domains":domains,"apps":apps}),
-    );
-}
-
-fn pick_app(_s: &mut Workspace, tx: &mut Tx) {
-    tx.pick_file(
-        FileDialogOptions {
-            title: "Choose an app to restrict".into(),
-            ..Default::default()
+fn matches_tab(item: &Value, tab: TaskTab) -> bool {
+    let completed = item["completed"].as_bool().unwrap_or(false);
+    match tab {
+        TaskTab::Todo => !completed,
+        TaskTab::Completed => completed,
+        TaskTab::Overdue => {
+            !completed
+                && DateTime::parse_from_rfc3339(string(item, "due_at"))
+                    .ok()
+                    .is_some_and(|date| date.timestamp_millis() < Local::now().timestamp_millis())
         }
-        .filter("Applications", &["app"]),
-        |s: &mut Workspace, picked, _| {
-            let app = match picked {
-                Ok(Some(file)) => {
-                    let Some(path) = file.path() else {
-                        s.management.error =
-                            "Choose apps from the desktop app's file picker.".into();
-                        return;
-                    };
-                    match identify_app(path) {
-                        Ok(app) => app,
-                        Err(error) => {
-                            s.management.error = error;
-                            return;
-                        }
-                    }
-                }
-                Ok(None) => return,
-                Err(error) => {
-                    s.management.error = error.to_string();
-                    return;
-                }
-            };
-            if s.management
-                .task_apps
-                .iter()
-                .any(|existing| existing.id == app.id)
-            {
-                return;
-            }
-            s.management.task_apps.push(app);
-            s.management.error.clear();
-            let lists = selected_focus_lists(s);
-            save_focus(s, lists);
-        },
-    );
+    }
 }
 
-fn identify_app(path: &Path) -> Result<FocusApp, String> {
-    let name = path
-        .file_stem()
-        .or_else(|| path.file_name())
-        .map(|part| part.to_string_lossy().into_owned())
-        .ok_or_else(|| "Could not read the selected app name.".to_owned())?;
-    #[cfg(target_os = "macos")]
-    let id = {
-        let plist = path.join("Contents/Info.plist");
-        let output = Command::new("/usr/libexec/PlistBuddy")
-            .arg("-c")
-            .arg("Print :CFBundleIdentifier")
-            .arg(plist)
-            .output()
-            .map_err(|_| "Could not read this app's bundle identifier.".to_owned())?;
-        if !output.status.success() {
-            return Err("Choose a macOS app bundle (.app).".into());
-        }
-        String::from_utf8_lossy(&output.stdout).trim().to_owned()
-    };
-    #[cfg(not(target_os = "macos"))]
-    let id = path.to_string_lossy().into_owned();
-    if id.is_empty() {
-        return Err("The selected app has no usable identifier.".into());
-    }
-    Ok(FocusApp { id, name })
+fn task_icon_button(symbol: &str, label: &str, key: &str) -> El {
+    let p = crate::appearance::palette();
+    el().key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .size(30., 30.)
+        .center()
+        .radius(6.)
+        .fill(p.control_off)
+        .hover(p.hover)
+        .press(p.press)
+        .child(
+            text(symbol.to_owned())
+                .font(rune::TextStyle::new(22., 500.).lh(24.))
+                .color(p.text),
+        )
 }
