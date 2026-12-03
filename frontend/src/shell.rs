@@ -192,6 +192,14 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 panel.h(224.)
             });
         }
+        if !s.terminal_panel && s.terminal.has_running() {
+            primary = primary.child(crate::terminal::reopen_button().pin(
+                None,
+                None,
+                Some(12.),
+                Some(12.),
+            ));
+        }
         let card = |element| kit().elevate(element, &kit().elevation.raised);
         primary = primary
             .key("editor-files-panel")

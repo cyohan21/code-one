@@ -4,6 +4,7 @@ use rune::{Key, KeyEvent, Tx};
 mod view;
 use serde_json::{Value, json};
 use std::{collections::HashMap, time::Duration};
+pub(crate) use view::reopen_button;
 
 #[derive(Default)]
 struct Tab {
@@ -47,6 +48,9 @@ impl Terminal {
     }
     pub(crate) fn attached(&self) -> bool {
         !self.tabs.is_empty() || !self.pending.is_empty() || self.startup.is_some()
+    }
+    pub(crate) fn has_running(&self) -> bool {
+        self.tabs.iter().any(|tab| !tab.exited)
     }
     fn active_mut(&mut self) -> Option<&mut Tab> {
         self.tabs.iter_mut().find(|t| t.id == self.active)

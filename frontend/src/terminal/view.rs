@@ -11,12 +11,12 @@ impl Terminal {
     pub fn view(&self, _: &mut Cx<Workspace>) -> El {
         let p = crate::appearance::palette();
         let mut tabs = col()
-            .w(156.)
+            .w(120.)
             .min_w(80.)
             .shrink()
             .h_full()
             .min_h(0.)
-            .gap(4.)
+            .gap(2.)
             .scroll(rune::ScrollSpec::default());
         for tab in &self.tabs {
             let id = tab.id.clone();
@@ -27,9 +27,9 @@ impl Terminal {
                     .key(format!("terminal-tab-{id}"))
                     .w_full()
                     .center_y()
-                    .min_h(32.)
+                    .min_h(28.)
                     .gap(4.)
-                    .px(6.)
+                    .px(4.)
                     .radius(6.)
                     .fill(if active { p.control_off } else { p.bg })
                     .hover(p.hover)
@@ -41,7 +41,6 @@ impl Terminal {
                         )
                         .grow(1.)
                         .min_w(0.)
-                        .fill(if active { p.control_off } else { p.bg })
                         .on_press_tx(move |s: &mut Workspace, tx| {
                             s.terminal.active = id.clone();
                             s.terminal.status.clear();
@@ -214,8 +213,6 @@ fn control(label: &str, key: &str) -> El {
         .h(26.)
         .px(7.)
         .radius(5.)
-        .fill(p.control_off)
-        .hover(p.hover)
         .press(p.press)
         .child(text(label.to_owned()).font(tok::type_::LABEL).color(p.text))
 }
@@ -249,4 +246,25 @@ fn icon_action(glyph: &'static rune::Icon, label: &str, key: &str) -> El {
         .hover(p.hover)
         .press(p.press)
         .child(rune::icon(glyph, 18.).color(p.text))
+}
+
+const REOPEN: rune::Icon = rune::Icon {
+    name: "terminal-reopen",
+    view: 20.,
+    body: r#"<path d="M5 12L10 7L15 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+pub(crate) fn reopen_button() -> El {
+    let p = crate::appearance::palette();
+    el().key("terminal-reopen")
+        .role("button")
+        .label("Show terminal panel")
+        .focusable(true)
+        .size(28., 28.)
+        .center()
+        .radius(6.)
+        .fill(p.control_off)
+        .hover(p.hover)
+        .press(p.press)
+        .child(rune::icon(&REOPEN, 16.).color(p.text))
+        .on_press_tx(|s: &mut Workspace, tx| super::toggle(s, tx))
 }
