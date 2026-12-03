@@ -71,7 +71,7 @@ pub(crate) fn quick_open(s: &mut Workspace, tx: &mut rune::Tx) {
     if s.editor.grant().is_none() {
         view::choose(s, tx);
     }
-    tx.focus_when_shown("explorer-filter", true);
+    explorer::open_search(s, tx);
 }
 impl Editor {
     pub fn set_waker(&mut self, wake: rune::Waker) {
@@ -229,11 +229,13 @@ impl Editor {
         match op {
             "grant" | "pick" | "restoreFolder" if !value.is_null() => {
                 let wake = self.wake.clone();
+                let search_open = self.explorer.search_open;
                 *self = Self {
                     folder_checked: true,
                     wake,
                     ..Default::default()
                 };
+                self.explorer.search_open = search_open;
                 self.workspace = string(value, "id");
                 self.name = string(value, "name");
                 self.primary_path = string(value, "primaryPath");

@@ -136,6 +136,15 @@ pub(super) fn editor(e: &Editor, footer: Option<El>) -> El {
                 .min_w(0.)
                 .truncate_fade(),
         );
+    head = head.child(
+        explorer_action("explorer-search", "Search files", &icons::MAGNIFYING_GLASS)
+            .fill(if e.explorer.search_open {
+                tone("overlay-simple-overlay-pressed")
+            } else {
+                rune::Color::TRANSPARENT
+            })
+            .on_press_tx(super::explorer::toggle_search),
+    );
     for (action, label, glyph) in [
         ("newFile", "New file", &NEW_FILE),
         ("newFolder", "New folder", &icons::FOLDER_ADD_LEFT),
@@ -165,7 +174,7 @@ pub(super) fn editor(e: &Editor, footer: Option<El>) -> El {
         .w(content_width)
         .h_full()
         .child(head)
-        .child(super::explorer::filter(e));
+        .children(super::explorer::filter(e));
     let mut tree = col().w_full().items_center().px(8.).pt(4.);
     if e.folders.get("").is_some_and(Vec::is_empty) && e.explorer.form.is_none() {
         tree = tree.child(
@@ -324,7 +333,7 @@ const NEW_FILE: rune::Icon = rune::Icon {
     body: r#"<path d="M11 2.5H4.5v15h7M11 2.5v5h4.5L11 2.5ZM15.5 7.5v3M15 12v6M12 15h6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
-fn explorer_action(key: &str, label: &str, glyph: &'static rune::Icon) -> El {
+pub(super) fn explorer_action(key: &str, label: &str, glyph: &'static rune::Icon) -> El {
     el().key(key)
         .role("button")
         .label(label)
