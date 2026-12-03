@@ -1355,6 +1355,7 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     .pt(8.)
                     .items_center()
                     .key("transcript-scroll")
+                    .on_at_bottom_if(crate::transcript_scroll::at_bottom)
                     .on_layout_tx(|s: &mut Workspace, rect, _| {
                         s.transcript_find.viewport_height = rect[3];
                     })
@@ -1363,24 +1364,14 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     })
                     .child(messages),
             )
-            .children(task.newer.map(|_| {
-                let id = task.task.id.clone();
-                ghost("Latest messages", "latest-messages").on_press(move |s: &mut Workspace| {
-                    s.transcript_find.reset();
-                    s.request(code_one_protocol::tasks::Command::History {
-                        id: id.clone(),
-                        anchor: i64::MAX,
-                        older: true,
-                    });
-                })
-            }))
             .child(
                 col()
                     .w_full()
                     .items_center()
                     .px(gutter)
                     .pt(12.)
-                    .child(compose),
+                    .child(compose)
+                    .children(crate::transcript_scroll::button(s)),
             );
     } else {
         body = body.px(gutter).py(12.).gap(12.);
