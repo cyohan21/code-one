@@ -24,6 +24,7 @@ mod save_copy;
 pub(crate) mod selection;
 mod session;
 mod side;
+mod tab_order;
 mod tree_refresh;
 mod tree_selection;
 mod view;
