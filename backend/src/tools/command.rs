@@ -1,22 +1,36 @@
-//! Only reached for an individually approved command after local native confirmation.
-//! No shell interpolation. Scoped commands do not spawn external processes.
+//! Individually approved commands. Build uses an OS sandbox; unrestricted commands
+//! require local native confirmation. Neither path interpolates a shell.
 use super::Result;
-#[cfg(not(windows))]
 use serde_json::Value;
-#[cfg(not(windows))]
-use std::path::Path;
+use std::{ffi::OsString, path::Path, time::Duration};
+mod sandbox;
+pub(super) use sandbox::scoped;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub(super) use windows::run;
+pub(super) use windows::{configured, run};
 
 #[cfg(not(any(unix, windows)))]
 pub(super) fn run(_: &Path, _: &[String]) -> Result<Value> {
     Err("Unrestricted execution is unavailable on this host".into())
 }
+#[cfg(not(any(unix, windows)))]
+fn configured(_: &Path, _: &[String], _: &[(OsString, OsString)], _: Duration) -> Result<Value> {
+    Err("Sandboxed execution is unavailable on this host".into())
+}
 
 #[cfg(unix)]
 pub(super) fn run(cwd: &Path, args: &[String]) -> Result<Value> {
+    configured(cwd, args, &[], Duration::from_secs(30))
+}
+
+#[cfg(unix)]
+fn configured(
+    cwd: &Path,
+    args: &[String],
+    env: &[(OsString, OsString)],
+    limit: Duration,
+) -> Result<Value> {
     use rustix::{
         fs::{OFlags, fcntl_getfl, fcntl_setfl},
         process::{Pid, Signal, kill_process_group},
@@ -52,6 +66,7 @@ pub(super) fn run(cwd: &Path, args: &[String]) -> Result<Value> {
             cmd.env(key, v);
         }
     }
+    cmd.envs(env.iter().cloned());
     let mut child = cmd.spawn().map_err(super::e)?;
     let pid = Pid::from_child(&child);
     let mut stdout = child.stdout.take().expect("pipe");
@@ -65,7 +80,26 @@ pub(super) fn run(cwd: &Path, args: &[String]) -> Result<Value> {
         loop {
             drain(&mut stdout, &mut out)?;
             drain(&mut stderr, &mut err)?;
-            if let Some(status) = child.try_wait()? {
+            // Observe exit without reaping first, so the PID cannot be reused
+            // before we terminate helpers left in this command's process group.
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            let status = {
+                use rustix::process::{WaitId, WaitIdOptions, waitid};
+                if waitid(
+                    WaitId::Pid(pid),
+                    WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+                )?
+                .is_some()
+                {
+                    let _ = kill_process_group(pid, Signal::KILL);
+                    Some(child.wait()?)
+                } else {
+                    None
+                }
+            };
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            let status = child.try_wait()?;
+            if let Some(status) = status {
                 drain(&mut stdout, &mut out)?;
                 drain(&mut stderr, &mut err)?;
                 let stderr = String::from_utf8_lossy(&err);
@@ -78,10 +112,10 @@ pub(super) fn run(cwd: &Path, args: &[String]) -> Result<Value> {
                     serde_json::json!({"exit_code":status.code(),"stdout":String::from_utf8_lossy(&out),"stderr":stderr}),
                 );
             }
-            if start.elapsed() > Duration::from_secs(30) {
+            if start.elapsed() > limit {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
-                    "Command exceeded 30 seconds",
+                    "Command exceeded its time limit",
                 ));
             }
             std::thread::sleep(Duration::from_millis(20));

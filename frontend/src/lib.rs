@@ -156,6 +156,7 @@ impl Workspace {
                 last_user: c.last_user,
             });
         let request = code_one_protocol::tasks::RunRequest {
+            editor_layout: self.editor_layout,
             observed,
             editor: self.agent_editor_context(&task),
             id,
@@ -803,6 +804,7 @@ fn setup(s: &mut Workspace, wake: Waker) {
         }
     });
     s.pictures.set_waker(redraw.clone());
+    s.permissions.set_waker(redraw.clone());
     s.editor.set_waker(redraw);
     s.status = "Connecting…".into();
     #[cfg(not(target_arch = "wasm32"))]
@@ -850,6 +852,7 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
         pictures::refresh(s);
     }
     if s.connected {
+        changed |= permissions::enforce_editor(s);
         changed |= s.sync_editor_folder(tx);
         location::tick(s);
         transcript_find::tick(s, tx);

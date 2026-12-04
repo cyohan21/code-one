@@ -3,15 +3,19 @@
 use crate::Workspace;
 use rune::{Cx, El, ScrollSpec, col, el, row, text, tok};
 use serde_json::{Value, json};
+mod plans;
+pub(crate) use plans::dialog;
 
 pub struct Permissions {
     task: Option<String>,
     mode: String,
     expanded: bool,
+    editor_guarded: bool,
     busy: bool,
     reviews: Vec<Value>,
     diff: Option<(String, crate::editor::diff::ChangeSet, usize)>,
     error: String,
+    plans: plans::Files,
 }
 impl Default for Permissions {
     fn default() -> Self {
@@ -19,14 +23,19 @@ impl Default for Permissions {
             task: None,
             mode: "build".into(),
             expanded: false,
+            editor_guarded: false,
             busy: false,
             reviews: vec![],
             diff: None,
             error: String::new(),
+            plans: Default::default(),
         }
     }
 }
 impl Permissions {
+    pub(crate) fn set_waker(&mut self, wake: rune::Waker) {
+        self.plans.images = Some(rune::ImageCache::new(wake));
+    }
     pub(crate) fn choose_mode(&mut self) {
         self.expanded = true;
     }
@@ -35,12 +44,16 @@ impl Permissions {
         &self.mode
     }
     pub fn new_task(&mut self) {
+        let images = self.plans.images.take();
         *self = Self::default();
+        self.plans.images = images;
     }
     pub fn open(&mut self, task: &str) -> Value {
+        self.editor_guarded = false;
         self.task = Some(task.to_owned());
         self.mode = "build".into();
         self.reviews.clear();
+        self.plans.clear();
         self.diff = None;
         self.error.clear();
         self.expanded = false;
@@ -63,6 +76,11 @@ impl Permissions {
             return;
         }
         self.error.clear();
+        if v["action"] == "tools.plan_read" {
+            self.plans.document = Some(v);
+            self.plans.source = false;
+            return;
+        }
         if v["action"] == "tools.preview" {
             if let (Some(id), Some(before), Some(after)) =
                 (v["id"].as_str(), v["before"].as_str(), v["after"].as_str())
@@ -79,10 +97,11 @@ impl Permissions {
             }
             return;
         }
+        self.plans.files = v["plans"].as_array().cloned().unwrap_or_default();
         self.mode = v["mode"].as_str().unwrap_or("build").into();
         self.reviews = v["reviews"].as_array().cloned().unwrap_or_default();
     }
-    pub fn mode_view(&self, _cx: &mut Cx<Workspace>) -> El {
+    pub fn mode_view(&self, _cx: &mut Cx<Workspace>, editor: bool) -> El {
         let mut c = col().gap(4.).child(
             crate::composer::picker("agent-mode", None, mode_label(&self.mode), false)
                 .disabled(self.busy)
@@ -97,36 +116,40 @@ impl Permissions {
                 let detail = mode_label(m);
                 let selected = self.mode == m;
                 let disabled = self.busy
+                    || (editor && matches!(m, "build" | "build_unrestricted"))
                     || (m == "build_unrestricted"
                         && (cfg!(target_arch = "wasm32") || self.task.is_none()));
-                menu = menu.child(
-                    crate::composer::choice(detail, &format!("agent-mode-{m}"), selected)
-                        .disabled(disabled)
-                        .on_press(move |s: &mut Workspace| {
-                            s.permissions.expanded = false;
-                            if selected {
-                                return;
+                let choice = crate::composer::choice(detail, &format!("agent-mode-{m}"), selected)
+                    .disabled(disabled)
+                    .opacity(if disabled { 0.4 } else { 1. });
+                let choice = if disabled {
+                    choice
+                        .hover(rune::Color::TRANSPARENT)
+                        .press(rune::Color::TRANSPARENT)
+                } else {
+                    choice.on_press(move |s: &mut Workspace| {
+                        s.permissions.expanded = false;
+                        if selected {
+                            return;
+                        }
+                        if let Some(task) = s.permissions.task.clone() {
+                            if m == "build_unrestricted" {
+                                send(s, json!({"action":"tools.arm","task":task}));
+                            } else {
+                                send(s, json!({"action":"tools.set_mode","task":task,"mode":m}));
                             }
-                            if let Some(task) = s.permissions.task.clone() {
-                                if m == "build_unrestricted" {
-                                    send(s, json!({"action":"tools.arm","task":task}));
-                                } else {
-                                    send(
-                                        s,
-                                        json!({"action":"tools.set_mode","task":task,"mode":m}),
-                                    );
-                                }
-                            } else if m != "build_unrestricted" {
-                                s.permissions.mode = m.into();
-                            }
-                        }),
-                );
+                        } else if m != "build_unrestricted" {
+                            s.permissions.mode = m.into();
+                        }
+                    })
+                };
+                menu = menu.child(choice);
             }
             c = c.child(menu);
         }
         c
     }
-    pub fn review_view(&self, _cx: &mut Cx<Workspace>) -> El {
+    pub fn review_view(&self, _cx: &mut Cx<Workspace>, editor: bool) -> El {
         let p = crate::appearance::palette();
         let mut area = col().w_full().gap(6.);
         if !self.error.is_empty() {
@@ -149,6 +172,8 @@ impl Permissions {
                 Some("edit_file") => "Replace file contents",
                 Some("run_command") => "Run command",
                 Some("save_skill") => "Save project skill",
+                Some("read_plan") => "Read plan document",
+                Some("write_plan") => "Save plan document",
                 _ => "Agent action",
             };
             let mut card = col()
@@ -236,8 +261,9 @@ impl Permissions {
                     );
                 }
             }
-            let allow =
-                self.busy || (r["mode"] == "build_unrestricted" && cfg!(target_arch = "wasm32"));
+            let allow = self.busy
+                || (editor && matches!(r["mode"].as_str(), Some("build" | "build_unrestricted")))
+                || (r["mode"] == "build_unrestricted" && cfg!(target_arch = "wasm32"));
             let mut actions = row().gap(6.);
             for (a, caption, disabled) in [
                 ("tools.approve", "Approve once", allow),
@@ -252,8 +278,32 @@ impl Permissions {
             }
             area = area.child(card.child(actions));
         }
-        area
+        area.child(self.plans.view(self.task.as_deref(), self.busy))
     }
+}
+/// Layout changes, startup restoration, and opening another session all pass here.
+/// Switching away from Build also invalidates old proposals in the host.
+pub(crate) fn enforce_editor(s: &mut Workspace) -> bool {
+    if !s.editor_layout {
+        s.permissions.editor_guarded = false;
+        return false;
+    }
+    if s.permissions.busy
+        || s.permissions.editor_guarded
+        || !matches!(s.permissions.mode.as_str(), "build" | "build_unrestricted")
+    {
+        return false;
+    }
+    s.permissions.editor_guarded = true;
+    if let Some(task) = s.permissions.task.clone() {
+        send(
+            s,
+            json!({"action":"tools.set_mode","task":task,"mode":"manual"}),
+        );
+    } else {
+        s.permissions.mode = "manual".into();
+    }
+    true
 }
 fn send(s: &mut Workspace, r: Value) {
     if !s.permissions.busy {

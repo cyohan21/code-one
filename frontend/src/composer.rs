@@ -391,13 +391,13 @@ pub(super) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .on_press_tx(context::pick)
                 .child(icon(&icons::PLUS, 16.).color(p.icon_muted)),
         )
-        .child(s.permissions.mode_view(cx))
+        .child(s.permissions.mode_view(cx, s.editor_layout))
         .children((!compact).then(|| s.providers.chat_picker(false)))
         .child(crate::activity::indicator(s))
         .child(el().grow(1.))
         .child(submit);
     form = form
-        .child(s.permissions.review_view(cx))
+        .child(s.permissions.review_view(cx, s.editor_layout))
         .children(compact.then(|| col().w_full().px(8.).child(s.providers.chat_picker(true))))
         .child(toolbar);
     if let Some(menu) = history::menu(s) {

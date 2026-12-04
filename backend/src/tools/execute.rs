@@ -59,6 +59,31 @@ impl Execution {
     fn perform(&self) -> Result<Value> {
         let ws = &self.grant.workspace;
         match &self.proposal {
+            Proposal::ReadPlan { path } => Ok(json!(
+                ws.read_bounded(0, path, MAX_CONTENT as u64).map_err(e)?
+            )),
+            Proposal::WritePlan {
+                path,
+                content,
+                expected_revision,
+            } => {
+                let revision = if let Some(revision) = expected_revision {
+                    match ws.save(0, path, revision, content).map_err(e)? {
+                        SaveResult::Saved { revision } => revision,
+                        SaveResult::Conflict { .. } => {
+                            return Err("Plan file changed since it was read".into());
+                        }
+                    }
+                } else {
+                    ws.create(0, path, content.as_bytes()).map_err(e)?;
+                    ws.read_bounded(0, path, MAX_CONTENT as u64)
+                        .map_err(e)?
+                        .revision
+                };
+                Ok(
+                    json!({"path":self.grant.path.join(path),"revision":revision,"bytes":content.len()}),
+                )
+            }
             Proposal::SaveSkill { .. } => {
                 Err("Skill registration requires an authenticated store".into())
             }
@@ -84,6 +109,9 @@ impl Execution {
             }
             Proposal::RunCommand { args, .. } if self.mode == Mode::BuildUnrestricted => {
                 super::command::run(&self.grant.path, args)
+            }
+            Proposal::RunCommand { args, .. } if self.mode == Mode::Build => {
+                super::command::scoped(&self.grant, args)
             }
             Proposal::RunCommand { args, .. } => match args[0].as_str() {
                 "pwd" => Ok(json!({"directory":self.grant.path})),
