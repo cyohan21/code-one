@@ -4,6 +4,9 @@ use rune::{Tx, time::Instant};
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 
+const POLL_INTERVAL: Duration = Duration::from_millis(500);
+const RECONCILE_POLLS: u8 = 60; // Keep the full reconciliation interval at 30 seconds.
+
 #[derive(Default)]
 pub(super) struct Refresh {
     next: Option<Instant>,
@@ -45,10 +48,10 @@ impl Editor {
                     .cloned(),
             )
             .collect::<Vec<_>>();
-        self.tree_refresh.next = Some(now + Duration::from_secs(2));
-        tx.wake_after(Duration::from_secs(2));
+        self.tree_refresh.next = Some(now + POLL_INTERVAL);
+        tx.wake_after(POLL_INTERVAL);
         // Periodically reconcile even on filesystems with coarse directory timestamps.
-        self.tree_refresh.polls = (self.tree_refresh.polls + 1) % 15;
+        self.tree_refresh.polls = (self.tree_refresh.polls + 1) % RECONCILE_POLLS;
         Some(self.track(json!({"op":"refreshTree","paths":paths,
             "versions":self.tree_refresh.versions,"full":self.tree_refresh.polls == 0})))
     }
