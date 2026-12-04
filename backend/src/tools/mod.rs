@@ -199,7 +199,7 @@ impl Host {
         let mode = self.authorized_mode(db, task)?;
         let permissions = match mode {
             Mode::Manual => {
-                "Read-only coaching: inspect granted files and directory listings to explain and review. The human writes the implementation. Never generate implementation code, edit files or save skills."
+                "Manual: explain, review, and show implementation code or complete examples in chat, including fenced code blocks. You may inspect granted files and directory listings with read-only tools. Never request tools to write or edit files, save plans or skills, or run commands that modify the computer. The human applies any suggested code."
             }
             Mode::Plan => {
                 "Planning: source folders remain read-only. Inspect granted files and directory listings; write design documents only with write_plan in the separate AI plans folder. Never edit project files or save skills."

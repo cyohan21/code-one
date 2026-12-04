@@ -360,9 +360,6 @@ impl Jobs {
         if let Some(context) = tools::editor_context(&tx, task, editor.as_ref())? {
             prompt.push_str(&context);
         }
-        if tools::mode_for_task(&tx, task)? == tools::Mode::Manual {
-            prompt.push_str("Manual coaching mode. Provide explanations, questions and review feedback only. The human writes the implementation. You may inspect granted files with read-only tools. Do not generate implementation code or request edits.\n\n");
-        }
         for skill in selected {
             prompt.push_str(&format!(
                 "Requested skill {}:\n{}\n\n",
