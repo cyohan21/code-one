@@ -37,7 +37,7 @@ pub(super) fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if letter == Some('c') && (ev.mods.cmd || ev.mods.ctrl) && !ev.mods.alt {
         if selecting && let Some(selection) = tx.text_selection() {
             tx.copy(selection.text().to_owned());
-            clear(s, tx);
+            // Keep the highlight and its frozen output snapshot for repeated copying.
             return true;
         }
         // Ctrl+Shift+C is Copy even when there is no selection. Ctrl+C remains SIGINT.
