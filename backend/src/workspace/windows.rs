@@ -169,7 +169,7 @@ impl Workspace {
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
-            if component(&name).is_err() {
+            if component(&name).is_err() || name.starts_with(".code-one-deleted-") {
                 continue;
             }
             let meta = dir.symlink_metadata(&name)?;
@@ -258,9 +258,18 @@ impl Workspace {
     }
 
     pub fn move_entry(&self, root: usize, from: &str, to: &str) -> io::Result<()> {
+        self.move_between(root, from, root, to)
+    }
+    pub(super) fn move_between(
+        &self,
+        root: usize,
+        from: &str,
+        target_root: usize,
+        to: &str,
+    ) -> io::Result<()> {
         let _guard = writing()?;
         let (src, old) = self.parent(root, from)?;
-        let (dst, new) = self.parent(root, to)?;
+        let (dst, new) = self.parent(target_root, to)?;
         let meta = src.symlink_metadata(old)?;
         if meta.file_attributes() & REPARSE != 0 || !(meta.is_file() || meta.is_dir()) {
             return Err(invalid("Choose a regular file or directory"));

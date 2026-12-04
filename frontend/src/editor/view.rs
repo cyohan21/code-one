@@ -211,13 +211,6 @@ pub(super) fn editor(e: &Editor, footer: Option<El>) -> El {
                     },
                 ));
         }
-        if e.confirm_trash {
-            let src = path.clone();
-            content =
-                content.child(button("Move to Trash", "editor-confirm-trash").on_press(
-                    move |s: &mut Workspace| request(s, json!({"op":"trash","path":src})),
-                ));
-        }
     }
     if e.explorer.narrow {
         content = content.child(
@@ -228,6 +221,8 @@ pub(super) fn editor(e: &Editor, footer: Option<El>) -> El {
     content = content.children(footer.map(|controls| controls.w_full().pl(4.).justify_start()));
     let side = col()
         .key("editor-tree")
+        .focusable(true)
+        .on_key_preview(super::deleted::shortcut)
         .w(content_width)
         .h_full()
         .items_start()
@@ -432,7 +427,6 @@ fn folder(e: &Editor, mut out: El, dir: &str, depth: usize, width: f32) -> El {
                     })
                     .on_press(move |s: &mut Workspace| {
                         s.editor.target = None;
-                        s.editor.confirm_trash = false;
                         s.editor.explorer.form = None;
                         if is_dir {
                             s.editor.selected = Some(dest.clone());
