@@ -746,6 +746,7 @@ fn export_session(path: &Path, id: &str) -> Result<Reply, Failure> {
 }
 fn read_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
     Ok(Message {
+        sequence: Some(row.get(0)?),
         role: row.get(1)?,
         text: row.get(2)?,
         attachments: sent_attachments::read(row, 3)?,

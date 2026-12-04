@@ -1176,6 +1176,8 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 },
             ));
         }
+        let timeline = std::sync::Arc::new(crate::tool_groups::rows(&task.messages));
+        let row_keys = timeline.clone();
         messages = messages.child(
             col()
                 .key(format!(
@@ -1186,10 +1188,18 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 .gap(10.)
                 .growth(rune::GrowthSpec::default())
                 .virtual_rows(
-                    task.messages.len(),
+                    timeline.len(),
                     80.,
-                    |_: &Workspace, index| index.to_string().into(),
-                    |s: &Workspace, index| {
+                    move |s: &Workspace, index| {
+                        crate::tool_groups::row_key(s, row_keys[index]).into()
+                    },
+                    move |s: &Workspace, row| {
+                        let index = match timeline[row] {
+                            crate::tool_groups::Row::Message(index) => index,
+                            crate::tool_groups::Row::Tools { start, end } => {
+                                return crate::tool_groups::view(s, start, end);
+                            }
+                        };
                         let Some(message) = s.current.as_ref().and_then(|c| c.messages.get(index))
                         else {
                             return el();

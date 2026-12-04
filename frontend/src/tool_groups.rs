@@ -1,0 +1,291 @@
+//! Collapse contiguous tool receipts without changing transcript storage or order.
+use crate::{Workspace, appearance::kit};
+use code_one_protocol::tasks::Message;
+use rune::{El, ScrollSpec, col, icon, row, text, tok};
+use rune_kit::{ScrollBar, ScrollBarStyle};
+use rune_theme_opencode::icons as glyph;
+use std::collections::BTreeSet;
+
+type Key = (String, i64);
+#[derive(Default)]
+pub(crate) struct State {
+    groups: BTreeSet<Key>,
+    outputs: BTreeSet<Key>,
+}
+fn toggle(set: &mut BTreeSet<Key>, key: Key) {
+    if !set.remove(&key) {
+        if set.len() >= 512 {
+            set.clear();
+        }
+        set.insert(key);
+    }
+}
+#[derive(Clone, Copy)]
+pub(crate) enum Row {
+    Message(usize),
+    Tools { start: usize, end: usize },
+}
+pub(crate) fn rows(messages: &[Message]) -> Vec<Row> {
+    let mut rows = vec![];
+    let mut at = 0;
+    while at < messages.len() {
+        if messages[at].role != "tool" {
+            rows.push(Row::Message(at));
+            at += 1;
+            continue;
+        }
+        let start = at;
+        while at < messages.len() && messages[at].role == "tool" {
+            at += 1;
+        }
+        rows.push(Row::Tools { start, end: at });
+    }
+    rows
+}
+fn key(task: &str, message: &Message, index: usize) -> Key {
+    (task.into(), message.sequence.unwrap_or(-1 - index as i64))
+}
+pub(crate) fn row_key(s: &Workspace, row: Row) -> String {
+    let Some(task) = &s.current else {
+        return String::new();
+    };
+    let (index, kind) = match row {
+        Row::Message(i) => (i, "message"),
+        Row::Tools { start, .. } => (start, "actions"),
+    };
+    let id = task
+        .messages
+        .get(index)
+        .and_then(|m| m.sequence)
+        .unwrap_or(-1 - index as i64);
+    format!("{kind}-{id}")
+}
+fn receipt(message: &Message) -> (&str, &str) {
+    message
+        .text
+        .lines()
+        .next()
+        .unwrap_or("")
+        .split_once(" · ")
+        .unwrap_or(("tool", "recorded"))
+}
+fn summary(messages: &[Message]) -> (String, usize, usize) {
+    let mut counts = [0usize; 7];
+    let (mut failed, mut refused) = (0, 0);
+    for message in messages {
+        let (name, status) = receipt(message);
+        counts[match name {
+            "read_file" => 0,
+            "edit_file" => 1,
+            "run_command" => 2,
+            "read_plan" => 3,
+            "write_plan" => 4,
+            "save_skill" => 5,
+            _ => 6,
+        }] += 1;
+        failed += usize::from(status == "failed");
+        refused += usize::from(status == "refused");
+    }
+    let labels = [
+        "file read",
+        "file edit",
+        "command",
+        "plan read",
+        "plan save",
+        "skill save",
+        "tool call",
+    ];
+    let label = counts
+        .into_iter()
+        .zip(labels)
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, noun)| format!("{n} {noun}{}", if n == 1 { "" } else { "s" }))
+        .collect::<Vec<_>>()
+        .join(" · ");
+    (label, failed, refused)
+}
+fn disclosure(label: &str, id: &str, open: bool) -> El {
+    let k = kit();
+    row()
+        .key(id)
+        .role("button")
+        .label(label)
+        .expanded(open)
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .min_w(0.)
+        .gap(7.)
+        .center_y()
+        .py(6.)
+        .px(4.)
+        .radius(5.)
+        .hover(k.c.hover)
+        .focus_ring(1., -1., k.c.border_focus)
+        .child(
+            icon(
+                if open {
+                    &glyph::CHEVRON_DOWN
+                } else {
+                    &glyph::CHEVRON_RIGHT
+                },
+                12.,
+            )
+            .color(k.c.icon_muted),
+        )
+}
+pub(crate) fn view(s: &Workspace, start: usize, end: usize) -> El {
+    let Some(task) = &s.current else {
+        return col();
+    };
+    let Some(messages) = task.messages.get(start..end).filter(|m| !m.is_empty()) else {
+        return col();
+    };
+    let k = kit();
+    let group = key(&task.task.id, &messages[0], start);
+    let found = (start..end).any(|i| s.transcript_find.range_for_row(i).is_some());
+    let open = found || s.tool_groups.groups.contains(&group);
+    let (mut label, failed, refused) = summary(messages);
+    if end == task.messages.len() && s.running() {
+        label = format!(
+            "{} · {label}",
+            if s.run
+                .as_ref()
+                .is_some_and(|r| r.state == "awaiting_approval")
+            {
+                "Waiting for approval"
+            } else {
+                "Working"
+            }
+        );
+    }
+    let mut accessible = format!(
+        "{} action{}: {label}",
+        messages.len(),
+        if messages.len() == 1 { "" } else { "s" }
+    );
+    if failed > 0 {
+        accessible.push_str(&format!(" · {failed} failed"));
+    }
+    if refused > 0 {
+        accessible.push_str(&format!(" · {refused} declined"));
+    }
+    let id = format!("action-group-{}", group.1);
+    let toggle_group = group.clone();
+    let mut header = disclosure(&accessible, &id, open)
+        .child(icon(&glyph::TERMINAL, 14.).color(k.c.icon_muted))
+        .child(
+            text(label)
+                .wrap()
+                .min_w(0.)
+                .shrink()
+                .font(tok::type_::LABEL)
+                .color(k.c.text_muted),
+        )
+        .on_press(move |s: &mut Workspace| toggle(&mut s.tool_groups.groups, toggle_group.clone()));
+    if failed > 0 {
+        header = header.child(
+            text(format!("{failed} failed"))
+                .font(tok::type_::LABEL)
+                .color(k.c.danger.fg),
+        );
+    }
+    if refused > 0 {
+        header = header.child(
+            text(format!("{refused} declined"))
+                .font(tok::type_::LABEL)
+                .color(k.c.warning.fg),
+        );
+    }
+    let mut body = col().w_full().min_w(0.).gap(3.).child(header);
+    if !open {
+        return body;
+    }
+    for (offset, message) in messages.iter().enumerate() {
+        let index = start + offset;
+        let action = key(&task.task.id, message, index);
+        let hit = s.transcript_find.range_for_row(index);
+        let expanded = hit.is_some() || s.tool_groups.outputs.contains(&action);
+        let (name, status) = receipt(message);
+        let name = match name {
+            "read_file" => "Read file",
+            "edit_file" => "Edit file",
+            "run_command" => "Run command",
+            "read_plan" => "Read plan",
+            "write_plan" => "Save plan",
+            "save_skill" => "Save skill",
+            _ => "Tool action",
+        };
+        let label = format!("{name} · {status}");
+        let toggle_action = action.clone();
+        let mut call = col().w_full().min_w(0.).pl(18.).child(
+            disclosure(&label, &format!("action-{}", action.1), expanded)
+                .child(text(&label).w_full().wrap().font(tok::type_::LABEL).color(
+                    if status == "failed" {
+                        k.c.danger.fg
+                    } else {
+                        k.c.text_muted
+                    },
+                ))
+                .on_press(move |s: &mut Workspace| {
+                    toggle(&mut s.tool_groups.outputs, toggle_action.clone())
+                }),
+        );
+        if expanded {
+            let copy = message.text.clone();
+            let output = rune::memo(
+                format!("action-output-{}", action.1),
+                (k.dark, &message.text, &hit),
+                || {
+                    let mut output = text(&message.text)
+                        .w_full()
+                        .wrap_anywhere()
+                        .selectable(true)
+                        .font(tok::type_::MONO_CAPTION)
+                        .color(k.c.text_base);
+                    if let Some(hit) = hit.clone() {
+                        output = output.text_highlights(Some(
+                            rune::TextHighlight::new(hit, k.c.text_accent)
+                                .color(k.c.bg_deep)
+                                .key("transcript-active-match"),
+                        ));
+                    }
+                    output
+                },
+            );
+            call = call
+                .child(
+                    col()
+                        .w_full()
+                        .min_w(0.)
+                        .h(((message
+                            .text
+                            .lines()
+                            .map(|line| 1 + line.len() / 48)
+                            .sum::<usize>()
+                            .min(12)
+                            * 16
+                            + 20) as f32)
+                            .clamp(56., 220.))
+                        .padding(10.)
+                        .radius(6.)
+                        .fill(k.c.layer_02)
+                        .scroll(ScrollSpec::default())
+                        .child(output)
+                        .scroll_bar_styled(ScrollBarStyle::from_kit(k).inside().always_visible()),
+                )
+                .child(
+                    crate::shell::tool(
+                        &glyph::COPY,
+                        "Copy action output",
+                        &format!("copy-action-{}", action.1),
+                    )
+                    .self_start()
+                    .size(24., 24.)
+                    .on_press_tx(move |_: &mut Workspace, tx| tx.copy(&copy)),
+                );
+        }
+        body = body.child(call);
+    }
+    body
+}

@@ -24,6 +24,7 @@ mod settings;
 mod shell;
 mod sidebar;
 mod terminal;
+mod tool_groups;
 mod transcript_find;
 mod transcript_scroll;
 #[cfg(target_arch = "wasm32")]
@@ -66,6 +67,7 @@ pub struct Workspace {
     session_name: TextEdit,
     transcript_find: transcript_find::Find,
     transcript_scroll: transcript_scroll::Scroll,
+    tool_groups: tool_groups::State,
     reveal_tail: bool,
     settings_filter: TextEdit,
     shortcuts: settings::shortcuts::Shortcuts,
@@ -493,6 +495,7 @@ impl Workspace {
                                     }
                                     let (text, parts) = code_one_protocol::pastes::render(sent);
                                     c.messages.push(code_one_protocol::tasks::Message {
+                                        sequence: None,
                                         attachments: Some(parts),
                                         role: "user".into(),
                                         text: text.into_owned(),
