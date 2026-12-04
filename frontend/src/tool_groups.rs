@@ -4,13 +4,14 @@ use code_one_protocol::tasks::Message;
 use rune::{El, ScrollSpec, col, icon, row, text, tok};
 use rune_kit::{ScrollBar, ScrollBarStyle};
 use rune_theme_opencode::icons as glyph;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Key = (String, i64);
 #[derive(Default)]
 pub(crate) struct State {
     groups: BTreeSet<Key>,
     outputs: BTreeSet<Key>,
+    replies: BTreeMap<Key, String>,
 }
 fn toggle(set: &mut BTreeSet<Key>, key: Key) {
     if !set.remove(&key) {
@@ -24,6 +25,7 @@ fn toggle(set: &mut BTreeSet<Key>, key: Key) {
 pub(crate) enum Row {
     Message(usize),
     Tools { start: usize, end: usize },
+    Live,
 }
 pub(crate) fn rows(messages: &[Message]) -> Vec<Row> {
     let mut rows = vec![];
@@ -50,8 +52,23 @@ pub(crate) fn row_key(s: &Workspace, row: Row) -> String {
         return String::new();
     };
     let (index, kind) = match row {
-        Row::Message(i) => (i, "message"),
+        Row::Message(i) => {
+            if let Some(reply) =
+                s.tool_groups
+                    .replies
+                    .get(&key(&task.task.id, &task.messages[i], i))
+            {
+                return reply.clone();
+            }
+            (i, "message")
+        }
         Row::Tools { start, .. } => (start, "actions"),
+        Row::Live => {
+            return s
+                .run
+                .as_ref()
+                .map_or_else(String::new, |r| format!("reply-{}", r.id));
+        }
     };
     let id = task
         .messages
@@ -59,6 +76,47 @@ pub(crate) fn row_key(s: &Workspace, row: Row) -> String {
         .and_then(|m| m.sequence)
         .unwrap_or(-1 - index as i64);
     format!("{kind}-{id}")
+}
+
+/// Preserve the live row's identity after saving, including when the next turn starts.
+pub(crate) fn remember_reply(s: &mut Workspace) {
+    let Some(task) = &s.current else { return };
+    let Some(run) = &s.run else { return };
+    let Some(message) = task.messages.last() else {
+        return;
+    };
+    if run.task != task.task.id
+        || task.latest_run.as_deref() != Some(run.id.as_str())
+        || message.sequence.is_none()
+        || message.role != "assistant"
+        || message.text != run.text
+    {
+        return;
+    }
+    let id = key(&task.task.id, message, task.messages.len() - 1);
+    if s.tool_groups.replies.contains_key(&id) {
+        return;
+    }
+    if s.tool_groups.replies.len() >= 512 {
+        s.tool_groups.replies.pop_first();
+    }
+    s.tool_groups
+        .replies
+        .insert(id, format!("reply-{}", run.id));
+}
+
+/// Keep the live row mounted until its saved message arrives, without showing it on older pages.
+pub(crate) fn live(s: &Workspace) -> bool {
+    let Some(task) = &s.current else { return false };
+    let Some(run) = &s.run else { return false };
+    run.task == task.task.id
+        && task.newer.is_none()
+        && (s.running() || !run.text.is_empty())
+        && !(task.latest_run.as_deref() == Some(run.id.as_str())
+            && task
+                .messages
+                .last()
+                .is_some_and(|m| m.role == "assistant" && m.text == run.text))
 }
 fn receipt(message: &Message) -> (&str, &str) {
     message

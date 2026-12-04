@@ -840,9 +840,21 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     }
     changed |= session_delete::tick(s, tx);
     while let Some(event) = s.inbox.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        // Data wakes normally mount instantly. Fade only the first arriving reply,
+        // leaving history refreshes, typing, and subsequent token updates undisturbed.
+        if let Event::Reply(_, Ok(Reply::Run(run)), _) = &event
+            && !run.text.is_empty()
+            && s.current.as_ref().is_some_and(|c| c.task.id == run.task)
+            && s.run
+                .as_ref()
+                .is_some_and(|before| before.id == run.id && before.text.is_empty() && s.running())
+        {
+            tx.animated();
+        }
         s.handle(event);
         changed = true;
     }
+    tool_groups::remember_reply(s);
     changed |= s.status.tick(tx);
     changed |= s.editor.tick_notice(tx);
     if s.connected {
