@@ -2,6 +2,7 @@
 //! browser clients use the host picker. The service rejects browser-originated "grant".
 mod folders;
 mod recovery;
+mod tree;
 mod view;
 use crate::{
     notebook::{Kernel, Notebook},
@@ -202,6 +203,9 @@ impl EditorApi {
             .unwrap_or_default()
             .try_into()
             .map_err(io::Error::other)?;
+        if op == "refreshTree" {
+            return tree::refresh(workspace, root, r);
+        }
         if op == "filterFiles" {
             let (paths, limited) = workspace.filter_files(root, field(r, "query")?)?;
             return Ok(json!({"paths":paths,"limited":limited}));

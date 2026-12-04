@@ -904,7 +904,13 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
         tx,
     );
     if s.connected
-        && let Some(request) = s.editor.tick(tx)
+        && let Some(request) = s.editor.tick(
+            tx,
+            s.editor_layout
+                && s.settings.is_none()
+                && s.activity.is_none()
+                && s.editor.shows_tree(),
+        )
     {
         s.editor_request(request);
     }
