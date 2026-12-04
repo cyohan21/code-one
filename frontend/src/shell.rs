@@ -133,7 +133,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 )
                 .max_w(icon_width)
                 .max_h(TITLEBAR_HEIGHT)
-                .on_press(|s: &mut Workspace| s.terminal_panel = !s.terminal_panel),
+                .on_press_tx(|s: &mut Workspace, tx| crate::terminal::toggle(s, tx)),
             );
             bar = bar.trailing(
                 picked(
@@ -175,14 +175,39 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     let surface = if s.settings.is_some() {
         crate::settings::view(s, _cx)
     } else if s.editor_layout {
-        let mut primary = col().grow(1.).shrink().h_full().child(
-            col().grow(1.).shrink().min_h(0.).w_full().child(
-                s.editor
-                    .view(explorer_footer.then(|| settings_controls(s, false))),
-            ),
-        );
+        let mut primary = col()
+            .grow(1.)
+            .shrink()
+            .h_full()
+            .on_layout_tx(|s: &mut Workspace, bounds, tx| s.terminal.measure_panel(bounds[3], tx));
+        if !(s.terminal_panel && s.terminal.maximized()) {
+            primary = primary.child(
+                col().grow(1.).shrink().min_h(0.).w_full().child(
+                    s.editor
+                        .view(explorer_footer.then(|| settings_controls(s, false))),
+                ),
+            );
+        }
         if s.terminal_panel {
-            primary = primary.child(col().h(224.).w_full().child(s.terminal.view(_cx)));
+            let panel = col().w_full().min_h(0.).child(s.terminal.view(_cx));
+            primary = primary.child(if s.terminal.maximized() {
+                panel.grow(1.)
+            } else {
+                col()
+                    .w_full()
+                    .min_h(0.)
+                    .h(s.terminal.panel_height())
+                    .child(s.terminal.divider())
+                    .child(panel.grow(1.))
+            });
+        }
+        if !s.terminal_panel && s.terminal.has_running() {
+            primary = primary.child(crate::terminal::reopen_button().pin(
+                None,
+                None,
+                Some(12.),
+                Some(12.),
+            ));
         }
         let card = |element| kit().elevate(element, &kit().elevation.raised);
         primary = primary
@@ -384,9 +409,13 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     }
     if s.editor_layout && s.settings.is_none() {
         root = root.children(s.editor.context_layers());
+        if s.terminal_panel {
+            root = root.children(s.terminal.clipboard_layers());
+        }
     }
     let root = session_actions::layer(s, root.children(crate::new_drafts::menu(s)));
     let root = crate::pasted_text::dialog(s, root);
+    let root = crate::permissions::dialog(s, root);
     crate::fork::view(
         s,
         crate::composer::commands::palette(
@@ -394,6 +423,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             root.on_key_preview(crate::composer::commands::shortcut),
         ),
     )
+    .on_paste(crate::terminal::paste)
 }
 
 const INTRO_FADE_OUT: &[rune::Beat] = &[
@@ -955,7 +985,11 @@ pub(super) fn inbox_card(
     )
 }
 
-fn reply_markdown(source: &str, streaming: bool, hit: Option<std::ops::Range<usize>>) -> El {
+pub(crate) fn reply_markdown(
+    source: &str,
+    streaming: bool,
+    hit: Option<std::ops::Range<usize>>,
+) -> El {
     let k = kit();
     let style = rune_kit::MarkdownStyle::from_kit(k)
         .inline_code_font(1., 530.)
@@ -979,6 +1013,7 @@ fn reply_markdown(source: &str, streaming: bool, hit: Option<std::ops::Range<usi
         }))
         .selectable(true)
         .streaming(streaming)
+        .reveal(0.12)
         .scroll_wide(true)
         .wrap_anywhere(true)
         .tasks_read_only()
@@ -990,6 +1025,48 @@ fn reply_markdown(source: &str, streaming: bool, hit: Option<std::ops::Range<usi
             }
         })
         .build(k)
+        .key("reply-content")
+        .w_full()
+        .min_w(0.)
+        .transition(rune::Transition::opacity())
+        .transition_motion(
+            rune::Curve::tween(0.12, rune::Easing::EASE_OUT),
+            rune::Anim::INSTANT,
+        )
+}
+
+fn assistant_reply(source: &str, streaming: bool, hit: Option<std::ops::Range<usize>>) -> El {
+    let copy = source.to_owned();
+    col()
+        .w_full()
+        .min_w(0.)
+        .gap(8.)
+        .items_start()
+        .child(reply_markdown(source, streaming, hit))
+        .children((!streaming).then(|| {
+            tool(&glyph::COPY, "Copy response", "copy-response")
+                .size(24., 24.)
+                .on_press_tx(move |_: &mut Workspace, tx| tx.copy(&copy))
+        }))
+}
+
+fn live_reply(s: &Workspace) -> El {
+    let Some(run) = &s.run else { return el() };
+    if !run.text.is_empty() {
+        return assistant_reply(&run.text, s.running(), None);
+    }
+    col().w_full().min_w(0.).items_start().child(
+        text(if run.state == "awaiting_approval" {
+            "Waiting for your approval…"
+        } else {
+            "Thinking"
+        })
+        .key("reply-status")
+        .w_full()
+        .wrap_anywhere()
+        .font(kit().ty.body)
+        .color(palette().text_secondary),
+    )
 }
 
 fn conversation_message(role: &str, source: &str, hit: Option<std::ops::Range<usize>>) -> El {
@@ -1041,19 +1118,7 @@ fn conversation_message(role: &str, source: &str, hit: Option<std::ops::Range<us
                     ),
                 )
         }
-        "assistant" => {
-            let copy = source.to_owned();
-            col()
-                .w_full()
-                .gap(8.)
-                .items_start()
-                .child(reply_markdown(source, false, hit))
-                .child(
-                    tool(&glyph::COPY, "Copy response", "copy-response")
-                        .size(24., 24.)
-                        .on_press_tx(move |_: &mut Workspace, tx| tx.copy(&copy)),
-                )
-        }
+        "assistant" => assistant_reply(source, false, hit),
         _ => col()
             .w_full()
             .gap(4.)
@@ -1146,6 +1211,12 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 },
             ));
         }
+        let mut timeline = crate::tool_groups::rows(&task.messages);
+        if crate::tool_groups::live(s) {
+            timeline.push(crate::tool_groups::Row::Live);
+        }
+        let timeline = std::sync::Arc::new(timeline);
+        let row_keys = timeline.clone();
         messages = messages.child(
             col()
                 .key(format!(
@@ -1156,10 +1227,19 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 .gap(10.)
                 .growth(rune::GrowthSpec::default())
                 .virtual_rows(
-                    task.messages.len(),
+                    timeline.len(),
                     80.,
-                    |_: &Workspace, index| index.to_string().into(),
-                    |s: &Workspace, index| {
+                    move |s: &Workspace, index| {
+                        crate::tool_groups::row_key(s, row_keys[index]).into()
+                    },
+                    move |s: &Workspace, row| {
+                        let index = match timeline[row] {
+                            crate::tool_groups::Row::Live => return live_reply(s),
+                            crate::tool_groups::Row::Message(index) => index,
+                            crate::tool_groups::Row::Tools { start, end } => {
+                                return crate::tool_groups::view(s, start, end);
+                            }
+                        };
                         let Some(message) = s.current.as_ref().and_then(|c| c.messages.get(index))
                         else {
                             return el();
@@ -1228,44 +1308,33 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         }
         if let Some(run) = &s.run
             && run.task == task.task.id
+            && !s.running()
+            && !run.error.is_empty()
         {
-            if s.running() {
-                messages = messages.child(if run.text.is_empty() {
-                    text(if run.state == "awaiting_approval" {
-                        "Waiting for your approval…"
-                    } else {
-                        "Thinking"
-                    })
-                    .color(p.text_secondary)
-                } else {
-                    reply_markdown(&run.text, true, None)
-                });
-            } else if !run.error.is_empty() {
+            messages = messages.child(
+                text(&run.error)
+                    .role("alert")
+                    .w_full()
+                    .wrap_anywhere()
+                    .selectable(true)
+                    .color(p.text_secondary),
+            );
+            if run.state == "failed" && task.messages.last().is_some_and(|m| m.role == "user") {
+                let task_id = task.task.id.clone();
                 messages = messages.child(
-                    text(&run.error)
-                        .role("alert")
-                        .w_full()
-                        .wrap_anywhere()
-                        .selectable(true)
-                        .color(p.text_secondary),
+                    button("Retry reply", "retry-reply")
+                        .self_start()
+                        .disabled(s.busy || !s.connected)
+                        .on_press(move |s: &mut Workspace| {
+                            if !s.busy && !s.running() {
+                                s.start_run(
+                                    task_id.clone(),
+                                    None,
+                                    uuid::Uuid::new_v4().to_string(),
+                                );
+                            }
+                        }),
                 );
-                if run.state == "failed" && task.messages.last().is_some_and(|m| m.role == "user") {
-                    let task_id = task.task.id.clone();
-                    messages = messages.child(
-                        button("Retry reply", "retry-reply")
-                            .self_start()
-                            .disabled(s.busy || !s.connected)
-                            .on_press(move |s: &mut Workspace| {
-                                if !s.busy && !s.running() {
-                                    s.start_run(
-                                        task_id.clone(),
-                                        None,
-                                        uuid::Uuid::new_v4().to_string(),
-                                    );
-                                }
-                            }),
-                    );
-                }
             }
         }
         let project = s
@@ -1339,6 +1408,7 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     .pt(8.)
                     .items_center()
                     .key("transcript-scroll")
+                    .on_at_bottom_if(crate::transcript_scroll::at_bottom)
                     .on_layout_tx(|s: &mut Workspace, rect, _| {
                         s.transcript_find.viewport_height = rect[3];
                     })
@@ -1347,24 +1417,14 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                     })
                     .child(messages),
             )
-            .children(task.newer.map(|_| {
-                let id = task.task.id.clone();
-                ghost("Latest messages", "latest-messages").on_press(move |s: &mut Workspace| {
-                    s.transcript_find.reset();
-                    s.request(code_one_protocol::tasks::Command::History {
-                        id: id.clone(),
-                        anchor: i64::MAX,
-                        older: true,
-                    });
-                })
-            }))
             .child(
                 col()
                     .w_full()
                     .items_center()
                     .px(gutter)
                     .pt(12.)
-                    .child(compose),
+                    .child(compose)
+                    .children(crate::transcript_scroll::button(s)),
             );
     } else {
         body = body.px(gutter).py(12.).gap(12.);

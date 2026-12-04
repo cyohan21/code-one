@@ -36,6 +36,15 @@ impl Mode {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "tool", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Proposal {
+    ReadPlan {
+        path: String,
+    },
+    WritePlan {
+        path: String,
+        content: String,
+        #[serde(default)]
+        expected_revision: Option<String>,
+    },
     ReadFile {
         root: usize,
         path: String,
@@ -59,6 +68,7 @@ pub enum Proposal {
 impl Proposal {
     pub(super) fn root(&self) -> usize {
         match self {
+            Self::ReadPlan { .. } | Self::WritePlan { .. } => 0,
             Self::ReadFile { root, .. }
             | Self::EditFile { root, .. }
             | Self::SaveSkill { root, .. }
@@ -67,6 +77,8 @@ impl Proposal {
     }
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::ReadPlan { .. } => "read_plan",
+            Self::WritePlan { .. } => "write_plan",
             Self::ReadFile { .. } => "read_file",
             Self::EditFile { .. } => "edit_file",
             Self::RunCommand { .. } => "run_command",
@@ -74,10 +86,30 @@ impl Proposal {
         }
     }
     pub(super) fn validate(&self, mode: Mode) -> Result<()> {
-        if mode == Mode::Manual {
-            return Err("Manual mode has no agent tools".into());
-        }
         match self {
+            Self::ReadPlan { path } | Self::WritePlan { path, .. } => {
+                if mode != Mode::Plan {
+                    return Err("Plan documents require Plan mode".into());
+                }
+                super::plans::filename(path)?;
+                if let Self::WritePlan {
+                    content,
+                    expected_revision,
+                    ..
+                } = self
+                {
+                    if content.len() > MAX_CONTENT || content.contains('\0') {
+                        return Err("Plan document exceeds the 64 KiB text limit".into());
+                    }
+                    if expected_revision
+                        .as_ref()
+                        .is_some_and(|r| r.len() != 64 || !r.bytes().all(|b| b.is_ascii_hexdigit()))
+                    {
+                        return Err("Read the current plan revision before replacing it".into());
+                    }
+                }
+                Ok(())
+            }
             Self::ReadFile { path, .. } => relative(path),
             Self::EditFile {
                 path,
@@ -85,8 +117,8 @@ impl Proposal {
                 content,
                 ..
             } => {
-                if mode == Mode::Plan {
-                    return Err("Plan mode can only inspect".into());
+                if matches!(mode, Mode::Manual | Mode::Plan) {
+                    return Err("Manual and Plan modes can only inspect".into());
                 }
                 relative(path)?;
                 if expected_revision.len() != 64
@@ -104,7 +136,7 @@ impl Proposal {
                 name,
                 content,
             } => {
-                if mode == Mode::Plan || *root != 0 {
+                if matches!(mode, Mode::Manual | Mode::Plan) || *root != 0 {
                     return Err(
                         "Saving a skill requires Build mode and the approved primary folder".into(),
                     );
@@ -126,7 +158,10 @@ impl Proposal {
                 {
                     return Err("Invalid command arguments".into());
                 }
-                if mode == Mode::BuildUnrestricted {
+                if matches!(mode, Mode::Build | Mode::BuildUnrestricted) {
+                    if mode == Mode::Build {
+                        return Ok(());
+                    }
                     if !Path::new(&args[0]).is_absolute() {
                         return Err("Use the absolute executable path in unrestricted mode".into());
                     }
@@ -155,7 +190,7 @@ impl Proposal {
 fn valid_display(s: &str) -> bool {
     !s.chars().any(|c|c.is_control()||matches!(c,'\u{061c}'|'\u{200e}'|'\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
 }
-fn relative(s: &str) -> Result<()> {
+pub(super) fn relative(s: &str) -> Result<()> {
     if s.is_empty()
         || s.len() > 4096
         || !valid_display(s)
@@ -197,6 +232,13 @@ pub(super) fn open_verified(path: PathBuf, identity: String) -> Result<Grant> {
     let f = cap_std::fs::Dir::open_ambient_dir(&path, cap_std::ambient_authority())
         .map_err(e)?
         .into_std_file();
+    let grant = from_handle(path, f)?;
+    if grant.identity != identity {
+        return Err("Folder grant changed. Choose the folder again.".into());
+    }
+    Ok(grant)
+}
+pub(super) fn from_handle(path: PathBuf, f: std::fs::File) -> Result<Grant> {
     let meta = f.metadata().map_err(e)?;
     if !meta.is_dir() {
         return Err("The selected directory changed".into());
@@ -208,13 +250,10 @@ pub(super) fn open_verified(path: PathBuf, identity: String) -> Result<Grant> {
     };
     #[cfg(windows)]
     let actual = projects::windows_identity(&f)?;
-    if actual != identity {
-        return Err("Folder grant changed. Choose the folder again.".into());
-    }
     let workspace = Workspace::open_handles(vec![f.try_clone().map_err(e)?]).map_err(e)?;
     Ok(Grant {
         path,
-        identity,
+        identity: actual,
         workspace,
         handle: f,
     })

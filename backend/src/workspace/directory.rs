@@ -61,7 +61,7 @@ impl Root {
             let Ok(name) = item.file_name().to_str() else {
                 continue;
             };
-            if validate(name).is_err() {
+            if validate(name).is_err() || name.starts_with(".code-one-deleted-") {
                 continue;
             }
             let stat = match fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW) {

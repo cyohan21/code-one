@@ -1,8 +1,7 @@
-use super::inline::Surface;
 use super::{
     Editor, Workspace,
     buffer::{Buffer, multiline, spans},
-    editing_keys, history, kernel, open_file, request, save,
+    history, kernel, open_file, request, save,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use rune::FileDialogOptions;
@@ -121,36 +120,51 @@ pub(super) fn editor(e: &Editor, footer: Option<El>) -> El {
         }
         return empty;
     }
-    let head = row()
+    let mut head = row()
         .key("editor-folder-header")
         .on_secondary_press(|s: &mut Workspace, at, _| super::explorer::show(s, "", true, at))
         .w_full()
         .h(48.)
-        .px(36.)
+        .px(8.)
+        .gap(2.)
         .center()
         .child(
             text(&e.name)
-                .align(rune::Align::Center)
                 .font(UI)
                 .color(tone("text-text-base"))
                 .grow(1.)
                 .min_w(0.)
                 .truncate_fade(),
-        )
-        .child(
-            el().key("editor-change-folder")
-                .role("button")
-                .label("Change folder")
-                .help("Change folder")
-                .focusable(true)
-                .size(28., 28.)
-                .pin(None, Some(10.), Some(8.), None)
-                .center()
-                .radius(5.)
-                .hover(tone("overlay-simple-overlay-hover"))
-                .child(icon(&icons::FILE_TREE_ACTIVE, 16.).color(tone("icon-icon-muted")))
-                .on_press_tx(choose),
         );
+    head = head.child(
+        explorer_action("explorer-search", "Search files", &icons::MAGNIFYING_GLASS)
+            .fill(if e.explorer.search_open {
+                tone("overlay-simple-overlay-pressed")
+            } else {
+                rune::Color::TRANSPARENT
+            })
+            .on_press_tx(super::explorer::toggle_search),
+    );
+    for (action, label, glyph) in [
+        ("newFile", "New file", &NEW_FILE),
+        ("newFolder", "New folder", &icons::FOLDER_ADD_LEFT),
+    ] {
+        head = head.child(
+            explorer_action(action, label, glyph)
+                .disabled(e.explorer.form.as_ref().is_some_and(|f| f.ticket.is_some()))
+                .on_press_tx(move |s: &mut Workspace, tx| {
+                    super::explorer::create_in_selection(s, action, tx);
+                }),
+        );
+    }
+    head = head.child(
+        explorer_action(
+            "editor-change-folder",
+            "Change folder",
+            &icons::FILE_TREE_ACTIVE,
+        )
+        .on_press_tx(choose),
+    );
     let content_width = if e.explorer.narrow {
         e.explorer.available_width
     } else {
@@ -160,9 +174,9 @@ pub(super) fn editor(e: &Editor, footer: Option<El>) -> El {
         .w(content_width)
         .h_full()
         .child(head)
-        .child(super::explorer::filter(e));
+        .children(super::explorer::filter(e));
     let mut tree = col().w_full().items_center().px(8.).pt(4.);
-    if e.folders.get("").is_some_and(Vec::is_empty) {
+    if e.folders.get("").is_some_and(Vec::is_empty) && e.explorer.form.is_none() {
         tree = tree.child(
             small("No files to show in this folder.")
                 .w_full()
@@ -201,16 +215,10 @@ pub(super) fn editor(e: &Editor, footer: Option<El>) -> El {
                 .child(button("Move here", "editor-confirm-move").on_press(
                     move |s: &mut Workspace| {
                         if let Some(input) = &s.editor.target {
-                            request(s, json!({"op":"move","path":src,"target":input.text}));
+                            let target = input.text.clone();
+                            super::file_batch::move_to(s, &src, &target);
                         }
                     },
-                ));
-        }
-        if e.confirm_trash {
-            let src = path.clone();
-            content =
-                content.child(button("Move to Trash", "editor-confirm-trash").on_press(
-                    move |s: &mut Workspace| request(s, json!({"op":"trash","path":src})),
                 ));
         }
     }
@@ -223,6 +231,10 @@ pub(super) fn editor(e: &Editor, footer: Option<El>) -> El {
     content = content.children(footer.map(|controls| controls.w_full().pl(4.).justify_start()));
     let side = col()
         .key("editor-tree")
+        .role("tree")
+        .multiselectable(true)
+        .focusable(true)
+        .on_key_preview(super::deleted::shortcut)
         .w(content_width)
         .h_full()
         .items_start()
@@ -274,6 +286,12 @@ pub(super) fn editor(e: &Editor, footer: Option<El>) -> El {
     let pane = super::side::view(e, pane);
     let body = row()
         .key("editor-workspace-content")
+        .on_key(|s: &mut Workspace, ev, tx| {
+            s.editor
+                .active
+                .clone()
+                .is_some_and(|path| super::file_actions::shortcut(s, &path, ev, tx))
+        })
         .grow(1.)
         .h_full()
         .min_w(0.)
@@ -318,7 +336,30 @@ pub(super) fn file_icon(path: &str) -> El {
     icon(glyph, 16.).color(kind.color(crate::appearance::kit().dark))
 }
 
+const NEW_FILE: rune::Icon = rune::Icon {
+    name: "explorer-new-file",
+    view: 20.,
+    body: r#"<path d="M11 2.5H4.5v15h7M11 2.5v5h4.5L11 2.5ZM15.5 7.5v3M15 12v6M12 15h6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+pub(super) fn explorer_action(key: &str, label: &str, glyph: &'static rune::Icon) -> El {
+    el().key(key)
+        .role("button")
+        .label(label)
+        .help(label)
+        .focusable(true)
+        .size(24., 28.)
+        .center()
+        .radius(5.)
+        .hover(tone("overlay-simple-overlay-hover"))
+        .press(tone("overlay-simple-overlay-pressed"))
+        .child(icon(glyph, 16.).color(tone("icon-icon-base")))
+}
+
 fn folder(e: &Editor, mut out: El, dir: &str, depth: usize, width: f32) -> El {
+    if let Some(form) = super::explorer::inline_form(e, dir, depth, width) {
+        out = out.child(form);
+    }
     if let Some(entries) = e.folders.get(dir) {
         for item in entries {
             let Some(path) = item["path"].as_str() else {
@@ -351,10 +392,11 @@ fn folder(e: &Editor, mut out: El, dir: &str, depth: usize, width: f32) -> El {
             } else {
                 leaf.to_owned()
             };
-            let selected = e.selected.as_deref() == Some(path);
+            let selected = e.tree_selection.paths.contains(path);
             let mut entry = row()
                 .key(format!("entry/{path}"))
-                .role("button")
+                .role("treeitem")
+                .focus_selected(selected)
                 .label(path)
                 .focusable(true)
                 .h(28.)
@@ -393,7 +435,9 @@ fn folder(e: &Editor, mut out: El, dir: &str, depth: usize, width: f32) -> El {
             let source = path.to_owned();
             entry = entry
                 .drag_threshold(5.)
-                .on_drag(move |s: &mut Workspace, g, tx| super::drag::drag(s, &source, g, tx));
+                .on_drag(move |s: &mut Workspace, g, tx| {
+                    super::tree_selection::drag(s, &source, g, tx)
+                });
             let dest = path.to_owned();
             let secondary = dest.clone();
             out = out.child(
@@ -402,9 +446,11 @@ fn folder(e: &Editor, mut out: El, dir: &str, depth: usize, width: f32) -> El {
                     .on_secondary_press(move |s: &mut Workspace, at, _| {
                         super::explorer::show(s, &secondary, is_dir, at);
                     })
-                    .on_press(move |s: &mut Workspace| {
+                    .on_press_tx(move |s: &mut Workspace, tx| {
+                        if super::tree_selection::click(s, &dest, tx) {
+                            return;
+                        }
                         s.editor.target = None;
-                        s.editor.confirm_trash = false;
                         s.editor.explorer.form = None;
                         if is_dir {
                             s.editor.selected = Some(dest.clone());
@@ -455,9 +501,6 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
         );
     }
     if !b.preview {
-        if let Some(selection) = super::selection::button(b, false) {
-            bar = bar.child(selection);
-        }
         let id = path.to_owned();
         bar = bar.child(
             button("Find", "editor-find").on_press_tx(move |s: &mut Workspace, tx| {
@@ -467,29 +510,6 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             }),
         );
     }
-    let copy_path = path.to_owned();
-    bar = bar.child(
-        button("Save a copy…", "editor-save-copy")
-            .disabled(e.copy_result.is_some())
-            .on_press_tx(move |s: &mut Workspace, tx| super::save_copy::choose(s, &copy_path, tx)),
-    );
-    let saved_path = path.to_owned();
-    let disk_path = path.to_owned();
-    bar = bar
-        .child(
-            button("Review edits", "editor-review-edits").on_press(move |s: &mut Workspace| {
-                if let Some(b) = s.editor.files.get_mut(&saved_path) {
-                    b.compare(super::diff::Kind::Saved);
-                }
-            }),
-        )
-        .child(
-            button("Compare disk", "editor-compare-disk")
-                .disabled(e.busy(path, "readDisk"))
-                .on_press(move |s: &mut Workspace| {
-                    request(s, json!({"op":"readDisk","path":disk_path}));
-                }),
-        );
     bar = bar.child(
         button("Save", "editor-save")
             .disabled(!b.dirty || e.busy(path, "save"))
@@ -585,7 +605,6 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             }
         }
         let title = match review.kind {
-            Kind::Saved => "Saved → Working copy",
             Kind::DiskToWorking => "Disk → Working copy",
             Kind::SavedToDisk => "Saved → Disk",
         };
@@ -679,9 +698,16 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             let on_blur = edit.clone();
             let changed = edit.clone();
             let completion_path = edit.clone();
-            let surface = Surface::Cell(i);
+            let before = super::indent::before(&book.cells[i]);
+            let language = cell["metadata"]["vscode"]["languageId"]
+                .as_str()
+                .or(book.doc["metadata"]["language_info"]["name"].as_str())
+                .or(book.doc["metadata"]["kernelspec"]["language"].as_str())
+                .unwrap_or("python")
+                .to_owned();
             let code = cell["cell_type"] == "code";
-            let mut field = code_field(&book.cells[i])
+            let field = code_field(&book.cells[i]);
+            let mut field = super::multi_text::field(field, path, Some(i), false)
                 .key(format!("cell/{i}"))
                 .label(format!("Edit cell {}", i + 1))
                 .w_full()
@@ -702,9 +728,6 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                         .cells[i]
                 })
                 .on_focus_change(move |s: &mut Workspace, has, _| {
-                    if !has {
-                        s.editor.inline.blurred(surface);
-                    }
                     if !has
                         && let Some(book) = s
                             .editor
@@ -717,15 +740,21 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                     }
                 })
                 .on_input_change(move |s: &mut Workspace, _| {
-                    s.editor.files.get_mut(&changed).unwrap().update_cell(i);
-                    if code {
-                        s.editor.inline.edited(surface);
+                    s.editor.multi_text.clear();
+                    let buffer = s.editor.files.get_mut(&changed).unwrap();
+                    if code && let Some(book) = buffer.book.as_mut() {
+                        super::indent::after_input(&mut book.cells[i], before, Some(&language));
                     }
+                    buffer.update_cell(i);
                 })
                 .on_key_preview(move |s: &mut Workspace, ev, tx| {
+                    s.editor.multi_text.key(ev);
                     super::notebook::keyboard(s, &completion_path, i, ev, tx)
-                        || (code && super::inline::key(s, &completion_path, surface, ev))
                         || (code && super::notebook::editor_key(s, &completion_path, i, ev))
+                        || s.editor
+                            .files
+                            .get_mut(&completion_path)
+                            .is_some_and(|b| super::indent::cell_key(b, i, ev))
                 });
             if cell["cell_type"] == "code" {
                 let lang = cell["metadata"]["vscode"]["languageId"]
@@ -736,10 +765,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                 field = field.spans(spans(lang, &book.cells[i].text, book.cells[i].focus));
             }
             block = block
-                .child(
-                    e.inline
-                        .preview(col().w_full().child(field), path, surface, b),
-                )
+                .child(col().w_full().child(field))
                 .children(super::notebook_completion::choices(b, book, path, i));
             for (idx, output) in cell["outputs"].as_array().into_iter().flatten().enumerate() {
                 if let Some(rendered) = super::output::render(e, book, i, idx, output) {
@@ -772,7 +798,8 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
     let c = k.clone();
     let focus = k.clone();
     let key = k.clone();
-    let field = code_field(&b.edit)
+    let before = super::indent::before(&b.edit);
+    let field = super::multi_text::field(code_field(&b.edit), path, None, false)
         .wrap()
         .min_w(b.viewport.width(code_style()))
         .key("editor-source")
@@ -786,10 +813,11 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
         .spans(b.viewport.paint(path, &b.edit.text))
         .on_edit(move |s: &mut Workspace| s.editor.files.get_mut(&k).unwrap().editing())
         .on_input_change(move |s: &mut Workspace, _| {
+            s.editor.multi_text.clear();
             let b = s.editor.files.get_mut(&c).unwrap();
+            super::indent::after_input(&mut b.edit, before, rune_kit::syntax::lang_for_path(&c));
             b.note_change();
             b.changed();
-            s.editor.inline.edited(Surface::Source);
         })
         .on_focus_change(move |s: &mut Workspace, has, _| {
             if has {
@@ -797,12 +825,9 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             }
             if !has && let Some(b) = s.editor.files.get_mut(&focus) {
                 b.finish_burst();
-                s.editor.inline.blurred(Surface::Source);
             }
         })
-        .on_key_preview(move |s: &mut Workspace, ev, tx| {
-            shortcut(s, &key, Surface::Source, ev, tx)
-        });
+        .on_key_preview(move |s: &mut Workspace, ev, tx| shortcut(s, &key, ev, tx));
     let mut scroller = col()
         .key("code-one-source-scroll")
         .grow(1.)
@@ -826,7 +851,6 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                     .grow(1.)
                     .min_w(b.viewport.width(code_style()))
                     .child(field);
-                let paper = e.inline.preview(paper, path, Surface::Source, b);
                 row()
                     .w_full()
                     .pl(8.)
@@ -1006,13 +1030,8 @@ pub(super) fn code_style() -> TextStyle {
         .lh(super::viewport::LINE_HEIGHT)
         .mono()
 }
-pub(super) fn shortcut(
-    s: &mut Workspace,
-    path: &str,
-    surface: Surface,
-    ev: &KeyEvent,
-    tx: &mut Tx,
-) -> bool {
+pub(super) fn shortcut(s: &mut Workspace, path: &str, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    s.editor.multi_text.key(ev);
     if (ev.mods.cmd || ev.mods.ctrl)
         && matches!(ev.key, Key::Home | Key::End)
         && let Some(buf) = s.editor.files.get(path)
@@ -1026,18 +1045,11 @@ pub(super) fn shortcut(
             },
         );
     }
-    if ev.is_command('f') && !ev.mods.shift && !ev.mods.alt {
-        if let Some(b) = s.editor.files.get_mut(path) {
-            super::find::open(b, tx);
-        }
-        return true;
-    }
-    if super::inline::key(s, path, surface, ev) {
+    if super::file_actions::shortcut(s, path, ev, tx) {
         return true;
     }
     if let Some(redo) = history::shortcut(ev) {
         let b = s.editor.files.get_mut(path).unwrap();
-        s.editor.inline.stop();
         b.finish_burst();
         if redo {
             b.edit.redo();
@@ -1047,31 +1059,33 @@ pub(super) fn shortcut(
         b.changed();
         return true;
     }
-    let pairs = rune_kit::syntax::lang_for_path(path).is_some();
     let b = s.editor.files.get_mut(path).unwrap();
-    if pairs && editing_keys::skip_closer(&mut b.edit, ev) {
+    if rune_kit::syntax::lang_for_path(path).is_some() && matches!(ev.key, Key::Text(_)) {
+        if super::editing_keys::skip_closer(&mut b.edit, ev) {
+            return true;
+        }
+        if super::editing_keys::will_handle(&b.edit, ev, true)
+            && super::editing_keys::handle(b.editing(), ev, true)
+        {
+            b.note_change();
+            b.changed();
+            return true;
+        }
+    }
+    if let Some(edit) = b
+        .indentation
+        .plan(&b.edit, rune_kit::syntax::lang_for_path(path), ev)
+    {
+        b.finish_burst();
+        edit.apply(&mut b.edit);
+        b.changed();
         return true;
     }
-    if editing_keys::will_handle(&b.edit, ev, pairs) && editing_keys::handle(b.editing(), ev, pairs)
-    {
+    if let Some(edit) = super::indent::plan(&b.edit, rune_kit::syntax::lang_for_path(path), ev) {
+        edit.apply(b.editing());
         b.note_change();
         b.changed();
-        s.editor.inline.edited(surface);
         return true;
     }
-    let letter = match &ev.key {
-        Key::Command(c) => c.eq_ignore_ascii_case(&'s'),
-        Key::Text(t) => t.eq_ignore_ascii_case("s"),
-        _ => false,
-    };
-    if letter && (ev.mods.cmd || ev.mods.ctrl) && !ev.mods.alt {
-        if ev.mods.shift {
-            super::save_copy::choose(s, path, tx);
-        } else {
-            save(s, path);
-        }
-        true
-    } else {
-        false
-    }
+    false
 }

@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 use std::{
+    ffi::OsString,
     fs::File,
     io::{self, Read},
     os::windows::io::OwnedHandle,
@@ -36,6 +37,24 @@ pub(in crate::tools) fn run(cwd: &Path, args: &[String]) -> super::Result<Value>
 }
 
 fn execute(cwd: &Path, args: &[String], limit: Duration) -> io::Result<Value> {
+    capture_command(cwd, args, &[], limit)
+}
+
+pub(in crate::tools) fn configured(
+    cwd: &Path,
+    args: &[String],
+    env: &[(OsString, OsString)],
+    limit: Duration,
+) -> super::Result<Value> {
+    capture_command(cwd, args, env, limit).map_err(super::super::e)
+}
+
+fn capture_command(
+    cwd: &Path,
+    args: &[String],
+    env: &[(OsString, OsString)],
+    limit: Duration,
+) -> io::Result<Value> {
     let start = Instant::now();
     let job = Job::create(&JobLimits::new().kill_on_close(true))?;
     let (out, out_child) = anonymous_pipe()?;
@@ -66,6 +85,9 @@ fn execute(cwd: &Path, args: &[String], limit: Duration) -> io::Result<Value> {
         if let Some(value) = std::env::var_os(key) {
             launch.env(key, value);
         }
+    }
+    for (key, value) in env {
+        launch.env(key, value);
     }
     // Job membership and the explicit inherited handle list are applied by
     // CreateProcess. The child cannot run between creation and assignment.

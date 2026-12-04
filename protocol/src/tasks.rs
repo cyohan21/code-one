@@ -5,14 +5,30 @@ pub const COMMAND: &str = "/api/command";
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct RunRequest {
+    #[serde(default)]
+    pub editor_layout: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed: Option<DraftVersion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editor: Option<EditorContext>,
     pub id: String,
     pub task: String,
     pub message: Option<String>,
     pub model: Option<String>,
     pub provider: Option<String>,
     pub host: Option<String>,
+}
+
+/// Relative editor paths provide context, never authority to open a directory.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct EditorContext {
+    #[serde(default)]
+    pub scope: Option<String>,
+    pub root: usize,
+    pub active: Option<String>,
+    pub open_files: Vec<String>,
+    #[serde(default)]
+    pub unsaved_files: Vec<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -245,6 +261,8 @@ pub struct Task {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Message {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachments: Option<Vec<crate::pastes::SentAttachment>>,
     pub role: String,

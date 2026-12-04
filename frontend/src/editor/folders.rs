@@ -69,6 +69,14 @@ impl Folders {
 }
 
 impl Workspace {
+    pub(crate) fn agent_editor_context(
+        &self,
+        task: &str,
+    ) -> Option<code_one_protocol::tasks::EditorContext> {
+        (self.folders.active == task)
+            .then(|| self.editor.agent_context())
+            .flatten()
+    }
     pub(crate) fn sync_editor_folder(&mut self, tx: &mut Tx) -> bool {
         if self.current.is_none() {
             self.folders.blank_id();
@@ -84,8 +92,7 @@ impl Workspace {
             let previous = std::mem::replace(&mut self.folders.active, owner.clone());
             let (mut editor, terminal) = self.folders.parked.remove(&owner).unwrap_or_default();
             editor.wake.clone_from(&self.editor.wake);
-            let mut old = std::mem::replace(&mut self.editor, editor);
-            old.inline.stop();
+            let old = std::mem::replace(&mut self.editor, editor);
             let terminal = std::mem::replace(&mut self.terminal, terminal);
             if !previous.is_empty() && (!old.workspace.is_empty() || !old.pending.is_empty()) {
                 self.folders.parked.insert(previous, (old, terminal));
@@ -102,10 +109,15 @@ impl Workspace {
         // Flush any recovery copies and tab positions before releasing an idle grant.
         let mut outgoing = Vec::new();
         self.folders.parked.retain(|_, (e, terminal)| {
-            if let Some(req) = e.recovery_tick(tx).or_else(|| e.view_tick(tx)) {
+            if let Some(req) = e
+                .batch_request()
+                .or_else(|| e.recovery_tick(tx))
+                .or_else(|| e.view_tick(tx))
+            {
                 outgoing.push(req);
             }
-            if !e.pending.is_empty()
+            if e.batch.active()
+                || !e.pending.is_empty()
                 || e.session.saving_view()
                 || e.dirty() > 0
                 || terminal.attached()

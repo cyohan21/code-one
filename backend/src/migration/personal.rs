@@ -305,7 +305,7 @@ pub(super) fn preferences(c: &mut Copy<'_>) -> Result<()> {
             c.archive(
                 "inline-suggestion-preference",
                 &json!([ns, key]).to_string(),
-                json!({"enabled":enabled,"requires_model_selection":enabled}),
+                json!({"enabled":enabled}),
             )?;
         }
     }

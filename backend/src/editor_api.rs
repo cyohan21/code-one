@@ -1,8 +1,9 @@
 //! Human editor requests only. Native grant paths originate in Rune's picker;
 //! browser clients use the host picker. The service rejects browser-originated "grant".
+pub(crate) mod agent_scope;
 mod folders;
-mod inline;
 mod recovery;
+mod tree;
 mod view;
 use crate::{
     notebook::{Kernel, Notebook},
@@ -20,7 +21,6 @@ use uuid::Uuid;
 type KernelSlot = Arc<Mutex<Option<Kernel>>>;
 #[derive(Default)]
 pub struct EditorApi {
-    inline: inline::Inline,
     terminals: crate::terminal::TerminalApi,
     projects: Mutex<HashMap<String, Arc<Project>>>,
 }
@@ -31,6 +31,7 @@ struct Project {
     life: Arc<()>,
     workspace: Workspace,
     kernels: Mutex<HashMap<(usize, String), KernelSlot>>,
+    deleted: Mutex<Vec<crate::workspace::Deleted>>,
 }
 
 impl EditorApi {
@@ -72,9 +73,6 @@ impl EditorApi {
     }
 
     fn perform(&self, op: &str, r: &Value) -> io::Result<Value> {
-        if matches!(op, "inlineSettings" | "inlineModels" | "inlineSet") {
-            return self.inline.settings(op, r);
-        }
         if matches!(op, "grant" | "pick" | "restoreFolder") {
             let session = r["session"].as_str().map(folders::key).transpose()?;
             let owner = session
@@ -165,6 +163,11 @@ impl EditorApi {
             }
             // A successful re-pick replaces the grant held by this editor window.
             let previous = r["workspace"].as_str().and_then(|old| projects.remove(old));
+            let agent_scope = session.as_ref().and_then(|key| {
+                folders::identity(drafts.as_deref())
+                    .ok()
+                    .map(|identity| format!("editor:{key}:{identity}"))
+            });
             projects.insert(
                 id.clone(),
                 Arc::new(Project {
@@ -174,12 +177,13 @@ impl EditorApi {
                     drafts,
                     workspace,
                     kernels: Default::default(),
+                    deleted: Default::default(),
                 }),
             );
             drop(projects);
             drop(previous);
             return Ok(
-                json!({"id":id,"name":label,"primaryPath":paths[0].to_string_lossy(),"entries":entries,"view":previous_view,"drafts":recovered,"roots":paths.iter().map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy()).collect::<Vec<_>>()}),
+                json!({"id":id,"name":label,"primaryPath":paths[0].to_string_lossy(),"agentScope":agent_scope,"entries":entries,"view":previous_view,"drafts":recovered,"roots":paths.iter().map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy()).collect::<Vec<_>>()}),
             );
         }
         let id = field(r, "workspace")?;
@@ -205,18 +209,15 @@ impl EditorApi {
             .unwrap_or_default()
             .try_into()
             .map_err(io::Error::other)?;
+        if op == "refreshTree" {
+            return tree::refresh(workspace, root, r);
+        }
         if op == "filterFiles" {
             let (paths, limited) = workspace.filter_files(root, field(r, "query")?)?;
             return Ok(json!({"paths":paths,"limited":limited}));
         }
         let path = field(r, "path")?;
         match op {
-            "inlineComplete" | "inlineCancel" => {
-                if op == "inlineComplete" {
-                    workspace.tool_directory(root, path)?;
-                }
-                self.inline.complete(op, r)
-            }
             "list" => Ok(json!(workspace.list(root, path)?)),
             "reveal" | "openExternal" => {
                 if op == "reveal" {
@@ -300,13 +301,31 @@ impl EditorApi {
                 }
                 Ok(result)
             }
-            "move" | "trash" => {
+            "undoDelete" => {
+                let mut history = lock(&project.deleted)?;
+                let last = history
+                    .last()
+                    .ok_or_else(|| bad("No file deletions to undo"))?;
+                if last.root != root {
+                    return Err(bad("Undo the deletion in its original folder"));
+                }
+                let restored = last.path.clone();
+                last.restore(workspace)?;
+                history.pop();
+                let parent = restored.rsplit_once('/').map_or("", |(p, _)| p);
+                Ok(
+                    json!({"target":restored,"directories":{parent:workspace.list(root,parent).ok()},"undoAvailable":!history.is_empty()}),
+                )
+            }
+            "move" | "trash" | "delete" => {
                 let kernels = lock(&project.kernels)?;
                 if kernels
                     .keys()
                     .any(|(n, p)| *n == root && (p == path || p.starts_with(&format!("{path}/"))))
                 {
-                    return Err(bad("Shut down the notebook kernel before moving this item"));
+                    return Err(bad(
+                        "Shut down the notebook kernel before moving or deleting this item",
+                    ));
                 }
                 let mut parents = vec![path.rsplit_once('/').map(|(d, _)| d).unwrap_or("")];
                 let mut result = json!({});
@@ -318,6 +337,10 @@ impl EditorApi {
                     }
                     result["target"] = json!(target);
                     parents.push(target.rsplit_once('/').map(|(d, _)| d).unwrap_or(""));
+                } else if op == "delete" {
+                    let mut history = lock(&project.deleted)?;
+                    history.push(workspace.delete(root, path)?);
+                    result["undoAvailable"] = json!(true);
                 } else {
                     workspace.trash(root, path)?;
                 }

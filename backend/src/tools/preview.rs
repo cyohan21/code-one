@@ -1,6 +1,5 @@
 //! Human-only read of the exact saved revision named by a pending edit proposal.
-use super::{Host, Mode, Proposal, Result, e, policy};
-use crate::projects;
+use super::{Host, Mode, Proposal, Result, e, policy, scope};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 impl Host {
@@ -19,9 +18,9 @@ impl Host {
         let current = self.authorized_mode(db, task)?;
         if current.value() != mode
             || (current == Mode::BuildUnrestricted && !native)
-            || projects::bound_project(db, task)?.as_deref() != Some(&project)
+            || scope::binding(db, task)?.as_deref() != Some(&project)
         {
-            return Err("The project or mode changed. Request a fresh review.".into());
+            return Err("Folder access or mode changed. Request a fresh review.".into());
         }
         let proposal: Proposal = serde_json::from_str(&raw).map_err(e)?;
         proposal.validate(current)?;
@@ -34,7 +33,7 @@ impl Host {
         else {
             return Err("Choose a pending file edit".into());
         };
-        let grant = policy::grant(db, &project, index)?;
+        let grant = scope::grant(db, &project, index)?;
         if grant.path.to_str() != Some(&root) || grant.identity != identity {
             return Err("The folder grant changed".into());
         }

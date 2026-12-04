@@ -1,6 +1,5 @@
-//! Codex's sampling RPC returns one text response and discards attempted tool calls.
-//! It requires a completed turn on a private, persistent root thread. No user input
-//! is ever sent to a normal agent turn or to a shell.
+//! Codex sampling returns text; Code: One dispatches host tool proposals from that text.
+//! Provider-native tools stay disabled so they cannot bypass host grants and reviews.
 use super::{
     account,
     rpc::{Error, Rpc},
@@ -63,7 +62,11 @@ struct SampleThread {
     _scratch: Scratch,
 }
 impl SampleThread {
-    fn start(model: Option<&str>, cancel: &AtomicBool) -> Result<Self, Error> {
+    fn start(
+        model: Option<&str>,
+        policy: Option<&str>,
+        cancel: &AtomicBool,
+    ) -> Result<Self, Error> {
         let mut rpc = Rpc::connect(cancel)?;
         account(&mut rpc, cancel)?;
 
@@ -73,7 +76,7 @@ impl SampleThread {
             "approvalPolicy":"never", "cwd":scratch.0, "runtimeWorkspaceRoots":[],
             "selectedCapabilityRoots":[], "dynamicTools":[], "modelProvider":"openai",
             "model":model, "allowProviderModelFallback":false,
-            "baseInstructions":"Answer using only the conversation. You have no access to tools.",
+            "baseInstructions":super::instructions::message(policy),
             "config":{"web_search":"disabled", "features.shell_tool":false,
                 "features.plugins":false, "features.apps":false, "features.hooks":false,
                 "features.code_mode":false, "features.memories":false,
@@ -123,7 +126,7 @@ impl SampleThread {
                 return Err(Error::Cancelled);
             }
             if Instant::now() >= deadline {
-                return Err("Codex could not prepare a tool-free sample.".into());
+                return Err("Codex could not prepare a response.".into());
             }
             std::thread::sleep(Duration::from_millis(75));
         }
@@ -150,9 +153,15 @@ impl SampleThread {
         if !content.is_empty() {
             self.rpc.call("thread/inject_items",json!({"threadId":self.id,"items":[{"type":"message","role":"user","content":content}]}),cancel)?;
         }
-        let id = self.rpc.start("thread/sample",json!({
-            "threadId":self.id,"expectedTurnId":turn,"prompt":instruction,"disableMcp":true,"interruptOnCancel":true
-        }))?;
+        let id = self.rpc.start(
+            "thread/sample",
+            json!({
+                "threadId":self.id,"expectedTurnId":turn,"prompt":instruction,
+                // Native calls are discarded by sampling. Host actions must arrive as text
+                // proposals, including on models that otherwise prefer a native tool call.
+                "responses":{"tool_choice":"none"},"disableMcp":true,"interruptOnCancel":true
+            }),
+        )?;
         let deadline = Instant::now() + Duration::from_secs(180);
         loop {
             let reply = match self.rpc.next(deadline, cancel) {
@@ -183,7 +192,7 @@ impl SampleThread {
                 .as_str()
                 .filter(|s| !s.trim().is_empty())
                 .map(|s| (s.to_owned(), usage))
-                .ok_or("Codex returned no text for this tool-free request.".into());
+                .ok_or("Codex returned no text for this request.".into());
         }
     }
 }
@@ -243,17 +252,30 @@ pub fn stream(
     cancel: &AtomicBool,
     on_text: impl FnMut(&str),
 ) -> Result<(), ChatError> {
-    stream_bound((prompt, &[]), model, cancel, |_| Ok(()), on_text).map(|_| ())
+    stream_bound(
+        super::Input {
+            text: prompt,
+            pictures: &[],
+            policy: None,
+        },
+        model,
+        cancel,
+        |_| Ok(()),
+        on_text,
+    )
+    .map(|_| ())
 }
 
 pub(super) fn stream_bound(
-    input: (&str, &[code_one_protocol::images::Picture]),
+    input: super::Input<'_>,
     model: Option<&str>,
     cancel: &AtomicBool,
     bind: impl FnOnce(Option<String>) -> Result<(), String>,
     mut on_text: impl FnMut(&str),
 ) -> Result<ResponseUsage, ChatError> {
-    if input.0.trim().is_empty() || input.0.len() > code_one_protocol::pastes::MAX_PROVIDER_BYTES {
+    if input.text.trim().is_empty()
+        || input.text.len() > code_one_protocol::pastes::MAX_PROVIDER_BYTES
+    {
         return Err(ChatError::Unavailable(
             "Send between 1 byte and 2 MiB of conversation text.".into(),
         ));
@@ -261,8 +283,8 @@ pub(super) fn stream_bound(
     if cancel.load(Ordering::Acquire) {
         return Err(ChatError::Cancelled);
     }
-    let mut thread = SampleThread::start(model, cancel)?;
-    let (reply, usage) = thread.sample(input, cancel, bind)?;
+    let mut thread = SampleThread::start(model, input.policy, cancel)?;
+    let (reply, usage) = thread.sample((input.text, input.pictures), cancel, bind)?;
     if cancel.load(Ordering::Acquire) {
         return Err(ChatError::Cancelled);
     }

@@ -323,6 +323,11 @@ pub(super) fn keyboard(
     ev: &rune::KeyEvent,
     tx: &mut rune::Tx,
 ) -> bool {
+    if let Some(buffer) = s.editor.files.get_mut(path)
+        && super::history::cell_key(buffer, i, ev)
+    {
+        return true;
+    }
     if ev.key != rune::Key::Enter || !(ev.mods.ctrl || ev.mods.cmd || ev.mods.shift || ev.mods.alt)
     {
         return super::notebook_completion::key(s, path, i, ev, tx);
@@ -351,8 +356,11 @@ pub(super) fn keyboard(
     true
 }
 
-/// Apply code-editor indentation and bracket behavior inside a notebook code cell.
+/// Pair printable brackets; Enter and Tab use the shared language-aware indentation path.
 pub(super) fn editor_key(s: &mut Workspace, path: &str, index: usize, ev: &rune::KeyEvent) -> bool {
+    if !matches!(ev.key, rune::Key::Text(_)) {
+        return false;
+    }
     let changed = {
         let Some(buffer) = s.editor.files.get_mut(path) else {
             return false;
@@ -376,7 +384,6 @@ pub(super) fn editor_key(s: &mut Workspace, path: &str, index: usize, ev: &rune:
         if let Some(buffer) = s.editor.files.get_mut(path) {
             buffer.update_cell(index);
         }
-        s.editor.inline.edited(super::inline::Surface::Cell(index));
     }
     changed
 }

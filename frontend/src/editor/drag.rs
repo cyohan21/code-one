@@ -1,4 +1,4 @@
-use super::{Workspace, request};
+use super::Workspace;
 use rune::{Drag, Phase, Tx};
 use serde_json::json;
 
@@ -10,6 +10,10 @@ pub(super) fn drag(s: &mut Workspace, source: &str, gesture: &Drag, tx: &mut Tx)
     let [x, y] = gesture.window_point();
     let released = gesture.phase == Phase::Up;
     let source = source.to_owned();
+    if gesture.phase == Phase::Down && !s.editor.tree_selection.paths.contains(&source) {
+        s.editor.tree_selection.only(&source);
+        s.editor.selected = Some(source.clone());
+    }
     tx.read_elements(move |s: &mut Workspace, nodes, _| {
         let contains = |r: [f32; 4]| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3];
         let target = nodes
@@ -32,20 +36,32 @@ pub(super) fn drag(s: &mut Workspace, source: &str, gesture: &Drag, tx: &mut Tx)
                 if dir { path.into() } else { parent.into() }
             })
             .filter(|dest| {
-                dest != &source
-                    && !dest.starts_with(&format!("{source}/"))
-                    && dest != source.rsplit_once('/').map_or("", |(p, _)| p)
+                s.editor
+                    .tree_selection
+                    .roots(&source)
+                    .iter()
+                    .all(|p| dest != p && !dest.starts_with(&format!("{p}/")))
             });
         if released {
             s.editor.drop_dir = None;
             if let Some(dest) = target {
-                let name = source.rsplit('/').next().unwrap();
-                let target = if dest.is_empty() {
-                    name.into()
-                } else {
-                    format!("{dest}/{name}")
-                };
-                request(s, json!({"op":"move","path":source,"target":target}));
+                let actions = s
+                    .editor
+                    .tree_selection
+                    .roots(&source)
+                    .iter()
+                    .filter(|p| dest != p.rsplit_once('/').map_or("", |(dir, _)| dir))
+                    .map(|p| {
+                        let name = p.rsplit('/').next().unwrap();
+                        let target = if dest.is_empty() {
+                            name.into()
+                        } else {
+                            format!("{dest}/{name}")
+                        };
+                        json!({"op":"move","path":p,"target":target})
+                    })
+                    .collect();
+                super::file_batch::begin(s, actions);
             }
         } else {
             s.editor.drop_dir = target;

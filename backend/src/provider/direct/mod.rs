@@ -3,7 +3,6 @@ mod connection;
 mod stream;
 use super::{ChatError, ModelInfo};
 use code_one_protocol::response_usage::ResponseUsage;
-pub(crate) use connection::host;
 pub use connection::{choice, forget_key, save_key, set_choice, set_host, statuses};
 use serde_json::{Value, json};
 use std::{
@@ -225,7 +224,7 @@ pub fn stream(
     stream_at(&host, id, prompt, model, cancel, on_delta)
 }
 
-/// Binds an explicit model/host selection to this request, including inline completions.
+/// Binds an explicit model/host selection to this request.
 pub fn stream_at(
     expected_host: &str,
     id: &str,
@@ -237,7 +236,11 @@ pub fn stream_at(
     stream_bound(
         Some(expected_host),
         id,
-        (prompt, &[]),
+        super::Input {
+            text: prompt,
+            pictures: &[],
+            policy: None,
+        },
         model,
         cancel,
         |_| Ok(()),
@@ -249,12 +252,17 @@ pub fn stream_at(
 pub(super) fn stream_bound(
     expected_host: Option<&str>,
     id: &str,
-    (prompt, pictures): (&str, &[code_one_protocol::images::Picture]),
+    input: super::Input<'_>,
     model: &str,
     cancel: &AtomicBool,
     bind: impl FnOnce(Option<String>) -> Result<(), String>,
     mut on_delta: impl FnMut(&str),
 ) -> Result<ResponseUsage, ChatError> {
+    let super::Input {
+        text: prompt,
+        pictures,
+        policy,
+    } = input;
     if prompt.trim().is_empty()
         || prompt.len() > code_one_protocol::pastes::MAX_PROVIDER_BYTES
         || model.is_empty()
@@ -317,6 +325,7 @@ pub(super) fn stream_bound(
     if !pictures.is_empty() {
         add_pictures(&mut body, id, prompt, pictures);
     }
+    super::instructions::direct(&mut body, id, policy);
     enum Frame {
         Text(String),
         End(ResponseUsage),

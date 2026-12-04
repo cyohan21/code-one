@@ -1,5 +1,4 @@
 //! The secondary editor uses the same working copy, save checks and undo history as the main tab.
-use super::inline::Surface;
 use super::{
     Editor, Workspace, request, save,
     view::{button, code_field, code_style, small, tone},
@@ -94,7 +93,7 @@ pub(super) fn view(e: &Editor, main: El) -> El {
         let blur = edit.clone();
         let keys = edit.clone();
         let saving = edit.clone();
-        let field = code_field(&buf.edit)
+        let field = super::multi_text::field(code_field(&buf.edit), path, None, true)
             .key("explorer-side-source")
             .label(format!("Edit {path} in side editor"))
             .w_full()
@@ -107,10 +106,10 @@ pub(super) fn view(e: &Editor, main: El) -> El {
             .spans(buf.viewport.paint(path, &buf.edit.text))
             .on_edit(move |s: &mut Workspace| s.editor.files.get_mut(&edit).unwrap().editing())
             .on_input_change(move |s: &mut Workspace, _| {
+                s.editor.multi_text.clear();
                 if let Some(b) = s.editor.files.get_mut(&change) {
                     b.note_change();
                     b.changed();
-                    s.editor.inline.edited(Surface::Side);
                 }
             })
             .on_focus_change(move |s: &mut Workspace, focused, _| {
@@ -119,11 +118,10 @@ pub(super) fn view(e: &Editor, main: El) -> El {
                 }
                 if !focused && let Some(b) = s.editor.files.get_mut(&blur) {
                     b.finish_burst();
-                    s.editor.inline.blurred(Surface::Side);
                 }
             })
             .on_key_preview(move |s: &mut Workspace, ev, tx| {
-                super::view::shortcut(s, &keys, Surface::Side, ev, tx)
+                super::view::shortcut(s, &keys, ev, tx)
             });
         side = side
             .child(
@@ -152,10 +150,7 @@ pub(super) fn view(e: &Editor, main: El) -> El {
                     .min_h(0.)
                     .grow(1.)
                     .scroll_xy()
-                    .child(
-                        e.inline
-                            .preview(col().w_full().child(field), path, Surface::Side, buf),
-                    ),
+                    .child(col().w_full().child(field)),
             );
     } else {
         side = side.child(small("Opening file…"));

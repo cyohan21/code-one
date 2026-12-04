@@ -16,7 +16,6 @@ pub enum Page {
     Appearance,
     Shortcuts,
     About,
-    Editor,
     Usage,
     Connections,
     Skills,
@@ -54,7 +53,7 @@ impl Workspace {
                 self.management_request(req);
             }
             Page::Archive => self.request(Command::List { archived: true }),
-            Page::Connections | Page::Editor => {
+            Page::Connections => {
                 let req = self.providers.connections_refresh();
                 self.providers_request(req);
             }
@@ -68,7 +67,6 @@ impl Workspace {
 }
 const PAGES: &[(&str, Page, &rune::Icon)] = &[
     ("Preferences", Page::General, &glyph::SLIDERS),
-    ("Editor", Page::Editor, &glyph::SLIDERS),
     ("Appearance", Page::Appearance, &glyph::SLIDERS),
     ("Shortcuts", Page::Shortcuts, &glyph::KEYBOARD),
     ("Archived sessions", Page::Archive, &glyph::ARCHIVE),
@@ -175,10 +173,11 @@ pub fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     let body = match s.settings {
         Some(Page::Shortcuts) => shortcuts::view(s),
         Some(Page::Appearance) => s.appearance.view(&mut overlays),
-        Some(Page::Editor) => s.editor.settings(&s.providers),
-        Some(Page::Skills) => s.management.view(None),
-        Some(Page::Automations) => s.management.view(Some(s.providers.chat_picker(false))),
-        Some(Page::Tasks) => s.management.view(None),
+        Some(Page::Skills) => s.management.view(None, &mut overlays),
+        Some(Page::Automations) => s
+            .management
+            .view(Some(s.providers.chat_picker(false)), &mut overlays),
+        Some(Page::Tasks) => s.management.view(None, &mut overlays),
         Some(Page::Connections) => s.providers.connections_view(cx),
         Some(Page::Usage) => s.providers.view(cx),
         Some(Page::Archive) => archive(s),

@@ -1,15 +1,22 @@
 mod buffer;
 mod data;
+mod deleted;
 pub(crate) mod diff;
 mod drag;
 mod editing_keys;
 mod exit;
 mod explorer;
+mod file_actions;
+pub(crate) use file_actions::close_shortcut;
+mod file_batch;
 mod find;
 pub(crate) mod folders;
 mod history;
 mod image;
-mod inline;
+mod indent;
+mod indent_lex;
+mod indent_selection;
+mod multi_text;
 mod notebook;
 mod notebook_completion;
 mod output;
@@ -18,25 +25,29 @@ mod save_copy;
 pub(crate) mod selection;
 mod session;
 mod side;
+mod tab_order;
+mod tree_refresh;
+mod tree_selection;
 mod view;
 mod viewport;
 use crate::Workspace;
 use buffer::Buffer;
-use rune::{El, TextEdit};
+use rune::{El, TextEdit, Tx, time::Instant};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Default)]
 pub struct Editor {
     explorer: explorer::Explorer,
+    tree_refresh: tree_refresh::Refresh,
     copy_result: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
-    inline: inline::Suggestions,
     session: session::SessionState,
     exit: exit::Exit,
     wake: Option<rune::Waker>,
     images: std::cell::OnceCell<rune::ImageCache>,
     folder_checked: bool,
     workspace: String,
+    agent_scope: Option<String>,
     name: String,
     primary_path: String,
     root: usize,
@@ -46,8 +57,11 @@ pub struct Editor {
     active: Option<String>,
     status: crate::notice::Notice,
     selected: Option<String>,
+    tree_selection: tree_selection::Selection,
+    batch: file_batch::Batch,
+    multi_text: multi_text::Gesture,
     target: Option<TextEdit>,
-    confirm_trash: bool,
+    deleted: deleted::History,
     discard: Option<String>,
     close_on_save: Option<String>,
     drop_dir: Option<String>,
@@ -71,9 +85,58 @@ pub(crate) fn quick_open(s: &mut Workspace, tx: &mut rune::Tx) {
     if s.editor.grant().is_none() {
         view::choose(s, tx);
     }
-    tx.focus_when_shown("explorer-filter", true);
+    explorer::open_search(s, tx);
 }
 impl Editor {
+    pub fn set_waker(&mut self, wake: rune::Waker) {
+        self.wake = Some(wake);
+    }
+    pub fn tick(&mut self, tx: &mut Tx, tree_visible: bool) -> Option<Value> {
+        self.advance_after_kernel(tx);
+        self.close_poll(tx);
+        if let Some(rx) = &self.copy_result
+            && let Ok(result) = rx.try_recv()
+        {
+            self.status = result.unwrap_or_else(|e| e).into();
+            self.copy_result = None;
+        }
+        if let Some(due) = self.explorer.due {
+            if let Some(left) = due.checked_duration_since(Instant::now()) {
+                tx.wake_after(left);
+            } else if !self.pending.values().any(|v| v["op"] == "filterFiles") {
+                self.explorer.due = None;
+                let query = self.explorer.filter.text.trim();
+                if !query.is_empty() {
+                    return Some(self.track(json!({"op":"filterFiles","query":query})));
+                }
+            }
+        }
+        if let Some(request) = self.batch_request() {
+            return Some(request);
+        }
+        if let Some(request) = self.recovery_tick(tx) {
+            return Some(request);
+        }
+        self.view_tick(tx).or_else(|| {
+            if tree_visible {
+                self.refresh_tree_tick(tx)
+            } else {
+                None
+            }
+        })
+    }
+    pub(super) fn track(&mut self, mut req: Value) -> Value {
+        let id = uuid::Uuid::new_v4().to_string();
+        req["workspace"] = json!(self.workspace);
+        req["root"] = json!(self.root);
+        req["ticket"] = json!(id);
+        if req["op"] == "read" && req["side"] != true {
+            self.last_read = id.clone();
+        }
+        self.pending.insert(id, req.clone());
+        req
+    }
+
     pub(super) fn tick_notice(&mut self, tx: &mut rune::Tx) -> bool {
         self.status.tick(tx)
     }
@@ -97,6 +160,21 @@ impl Editor {
     pub fn grant(&self) -> Option<(&str, usize)> {
         (!self.workspace.is_empty()).then_some((self.workspace.as_str(), self.root))
     }
+    pub(crate) fn agent_context(&self) -> Option<code_one_protocol::tasks::EditorContext> {
+        self.grant()?;
+        let open_files: Vec<_> = self.files.keys().take(64).cloned().collect();
+        Some(code_one_protocol::tasks::EditorContext {
+            scope: self.agent_scope.clone(),
+            root: self.root,
+            active: self.active.clone(),
+            unsaved_files: open_files
+                .iter()
+                .filter(|path| self.files[*path].dirty)
+                .cloned()
+                .collect(),
+            open_files,
+        })
+    }
 
     pub fn shows_tree(&self) -> bool {
         !self.workspace.is_empty()
@@ -111,6 +189,7 @@ impl Editor {
     pub fn receive(&mut self, response: Value) {
         let ticket = response["ticket"].as_str().unwrap_or_default();
         let request = self.pending.remove(ticket).unwrap_or(Value::Null);
+        self.batch.ack(ticket, !response["error"].is_null());
         let op = response["op"].as_str().unwrap_or_default();
         if matches!(op, "draftPut" | "draftPart" | "draftDrop") {
             if response["workspace"] == self.workspace {
@@ -120,10 +199,6 @@ impl Editor {
             return;
         }
         if op == "viewSet" {
-            return;
-        }
-        if op.starts_with("inline") {
-            self.inline_response(&response, &request);
             return;
         }
         if let Some(old) = response["workspace"].as_str()
@@ -144,6 +219,13 @@ impl Editor {
             return;
         }
         if let Some(err) = response["error"].as_str() {
+            if let Some(form) = &mut self.explorer.form
+                && form.ticket.as_deref() == Some(ticket)
+            {
+                form.ticket = None;
+                form.error = err.into();
+                return;
+            }
             if op == "kernelStatus"
                 && let Some(path) = response["path"].as_str()
             {
@@ -164,23 +246,32 @@ impl Editor {
             self.status = err.into();
             if ticket.is_empty() {
                 self.pending.clear();
+                self.batch = Default::default();
             }
             return;
         }
         let path = response["path"].as_str().unwrap_or_default();
         let value = &response["value"];
+        if op == "refreshTree" {
+            self.refresh_tree_reply(value);
+            return;
+        }
+        if matches!(op, "delete" | "undoDelete") {
+            self.deleted_reply(op, path, value);
+            return;
+        }
         match op {
             "grant" | "pick" | "restoreFolder" if !value.is_null() => {
-                self.inline.stop();
-                let inline = std::mem::take(&mut self.inline);
                 let wake = self.wake.clone();
+                let search_open = self.explorer.search_open;
                 *self = Self {
                     folder_checked: true,
-                    inline,
                     wake,
                     ..Default::default()
                 };
+                self.explorer.search_open = search_open;
                 self.workspace = string(value, "id");
+                self.agent_scope = value["agentScope"].as_str().map(str::to_owned);
                 self.name = string(value, "name");
                 self.primary_path = string(value, "primaryPath");
                 self.restore_tabs(&value["view"]);
@@ -210,7 +301,14 @@ impl Editor {
                 }
             }
             "newFile" | "newFolder" | "copyEntry" => {
-                self.explorer.form = None;
+                if self
+                    .explorer
+                    .form
+                    .as_ref()
+                    .is_some_and(|f| f.ticket.as_deref() == Some(ticket))
+                {
+                    self.explorer.form = None;
+                }
                 if let Some(entries) = value["entries"].as_array() {
                     self.folders
                         .insert(string(value, "parent"), entries.clone());
@@ -379,15 +477,20 @@ impl Editor {
                 }
             }
             "move" | "trash" => {
-                self.explorer.form = None;
-                self.explorer.refresh();
                 if self
                     .explorer
-                    .clipboard
+                    .form
                     .as_ref()
-                    .is_some_and(|(source, cut)| *cut && source == path)
+                    .is_some_and(|f| f.ticket.as_deref() == Some(ticket))
                 {
-                    self.explorer.clipboard = None;
+                    self.explorer.form = None;
+                }
+                self.explorer.refresh();
+                if let Some((sources, true)) = &mut self.explorer.clipboard {
+                    sources.retain(|source| source != path);
+                    if sources.is_empty() {
+                        self.explorer.clipboard = None;
+                    }
                 }
                 if let Some(target) = value["target"].as_str() {
                     self.relocate(path, Some(target));
@@ -400,8 +503,7 @@ impl Editor {
                             .into();
                 }
                 self.target = None;
-                self.selected = None;
-                self.confirm_trash = false;
+                self.selected = self.tree_selection.paths.iter().next_back().cloned();
                 if let Some(entries) = value["directories"].as_object() {
                     for (dir, rows) in entries {
                         if let Some(rows) = rows.as_array() {
@@ -436,7 +538,14 @@ impl Editor {
             .explorer
             .clipboard
             .take()
-            .and_then(|(p, cut)| mapped(&p).map(|next| (next, cut)));
+            .map(|(paths, cut)| (paths.iter().filter_map(|p| mapped(p)).collect(), cut));
+        self.tree_selection.paths = self
+            .tree_selection
+            .paths
+            .iter()
+            .filter_map(|p| mapped(p))
+            .collect();
+        self.selected = self.selected.take().and_then(|p| mapped(&p));
         self.move_tab_records(mapped);
         for (key, mut buf) in std::mem::take(&mut self.files) {
             if let Some(k) = mapped(&key) {
@@ -503,7 +612,11 @@ fn string(v: &Value, key: &str) -> String {
     v[key].as_str().unwrap_or_default().to_owned()
 }
 fn request(s: &mut Workspace, req: Value) {
-    if matches!(req["op"].as_str(), Some("move" | "trash")) && !s.editor.pending.is_empty() {
+    if matches!(
+        req["op"].as_str(),
+        Some("move" | "trash" | "delete" | "undoDelete")
+    ) && (!s.editor.pending.is_empty() || s.editor.batch.active())
+    {
         s.editor.status = "Wait for the current file operation to finish.".into();
         return;
     }
@@ -536,11 +649,11 @@ fn open_file(s: &mut Workspace, path: &str) {
 }
 fn open_file_as(s: &mut Workspace, path: &str, preview: Option<bool>) {
     s.editor.focus_opened_source = false;
-    s.editor.inline.stop();
     s.editor.explorer.comparison = None;
     s.editor.explorer.comparing.clear();
     s.editor.explorer.narrow_tree = false;
     s.editor.selected = Some(path.into());
+    s.editor.tree_selection.only(path);
     s.editor.selection_file = Some(path.into());
     s.editor.export_menu = false;
     if path.to_ascii_lowercase().ends_with(".ipynb") {

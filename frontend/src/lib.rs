@@ -24,7 +24,9 @@ mod settings;
 mod shell;
 mod sidebar;
 mod terminal;
+mod tool_groups;
 mod transcript_find;
+mod transcript_scroll;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -64,6 +66,8 @@ pub struct Workspace {
     deletion: session_delete::State,
     session_name: TextEdit,
     transcript_find: transcript_find::Find,
+    transcript_scroll: transcript_scroll::Scroll,
+    tool_groups: tool_groups::State,
     reveal_tail: bool,
     settings_filter: TextEdit,
     shortcuts: settings::shortcuts::Shortcuts,
@@ -154,7 +158,9 @@ impl Workspace {
                 last_user: c.last_user,
             });
         let request = code_one_protocol::tasks::RunRequest {
+            editor_layout: self.editor_layout,
             observed,
+            editor: self.agent_editor_context(&task),
             id,
             task,
             message,
@@ -489,6 +495,7 @@ impl Workspace {
                                     }
                                     let (text, parts) = code_one_protocol::pastes::render(sent);
                                     c.messages.push(code_one_protocol::tasks::Message {
+                                        sequence: None,
                                         attachments: Some(parts),
                                         role: "user".into(),
                                         text: text.into_owned(),
@@ -628,6 +635,7 @@ impl Workspace {
                                 conversation.newer = before.newer;
                             }
                         } else {
+                            self.transcript_scroll = Default::default();
                             if !parked {
                                 self.restore_wire(&conversation.draft);
                             }
@@ -799,6 +807,7 @@ fn setup(s: &mut Workspace, wake: Waker) {
         }
     });
     s.pictures.set_waker(redraw.clone());
+    s.permissions.set_waker(redraw.clone());
     s.editor.set_waker(redraw);
     s.status = "Connecting…".into();
     #[cfg(not(target_arch = "wasm32"))]
@@ -831,21 +840,34 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
     }
     changed |= session_delete::tick(s, tx);
     while let Some(event) = s.inbox.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        // Data wakes normally mount instantly. Fade only the first arriving reply,
+        // leaving history refreshes, typing, and subsequent token updates undisturbed.
+        if let Event::Reply(_, Ok(Reply::Run(run)), _) = &event
+            && !run.text.is_empty()
+            && s.current.as_ref().is_some_and(|c| c.task.id == run.task)
+            && s.run
+                .as_ref()
+                .is_some_and(|before| before.id == run.id && before.text.is_empty() && s.running())
+        {
+            tx.animated();
+        }
         s.handle(event);
         changed = true;
     }
+    tool_groups::remember_reply(s);
     changed |= s.status.tick(tx);
     changed |= s.editor.tick_notice(tx);
     if s.connected {
         changed |= projects::Projects::save_title(s);
     }
     if std::mem::take(&mut s.reveal_tail) {
-        tx.scroll_to_bottom_instant("transcript-scroll");
+        transcript_scroll::reveal(s, tx);
     }
     if changed && s.connected {
         pictures::refresh(s);
     }
     if s.connected {
+        changed |= permissions::enforce_editor(s);
         changed |= s.sync_editor_folder(tx);
         location::tick(s);
         transcript_find::tick(s, tx);
@@ -904,17 +926,21 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
         tx,
     );
     if s.connected
-        && let Some(request) = s.editor.tick(tx)
+        && let Some(request) = s.editor.tick(
+            tx,
+            s.editor_layout
+                && s.settings.is_none()
+                && s.activity.is_none()
+                && s.editor.shows_tree(),
+        )
     {
         s.editor_request(request);
     }
-    if s.connected
-        && s.terminal_panel
-        && s.editor_layout
-        && s.settings.is_none()
-        && let Some(request) = s.terminal.tick(tx)
-    {
-        s.terminal_request(request);
+    if s.connected && s.terminal_panel && s.editor_layout && s.settings.is_none() {
+        changed |= s.terminal.cursor_tick(now, tx);
+        if let Some(request) = s.terminal.tick(tx) {
+            s.terminal_request(request);
+        }
     }
     if let Some(request) = s.providers.monitor_if_due() {
         s.providers_request(request);
@@ -948,6 +974,8 @@ pub fn app() -> AppSpec<Workspace> {
         families: ("Manrope, Inter", "OpenMono"),
         setup: Some(setup),
         poll: Some(poll),
+        // Modal dialogs block background previews; never let an unhandled Cmd+W close the window.
+        on_key: Some(|_, event, _| event.edit_command() == Some('w')),
         ..AppSpec::new("Code: One", (1280., 800.), Workspace::default, shell::view)
     }
 }

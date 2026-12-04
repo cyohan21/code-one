@@ -1,9 +1,11 @@
 //! Text providers use the local Codex login. Credentials stay with the installed client.
 mod chat;
+mod instructions;
 mod receipt;
 pub use chat::{ChatError, stream};
 use code_one_protocol::response_usage::{ContextLimit, ResponseUsage};
 mod rpc;
+pub(crate) use rpc::executable as sandbox_executable;
 
 use rpc::{Error, Rpc};
 use serde_json::{Value, json};
@@ -170,6 +172,13 @@ pub fn catalog_context(id: &str, host: Option<&str>, model: &str) -> Option<Cont
 }
 pub mod direct;
 
+/// Policy comes from the run's verified mode and folder grants, not conversation text.
+pub struct Input<'a> {
+    pub text: &'a str,
+    pub pictures: &'a [code_one_protocol::images::Picture],
+    pub policy: Option<&'a str>,
+}
+
 /// Route a saved model and bind self-hosted requests to the origin the user selected.
 pub fn stream_selected(
     provider: &str,
@@ -193,14 +202,27 @@ pub fn stream_bound(
     bind: impl FnOnce(Option<String>) -> Result<(), String>,
     collect: impl FnMut(&str),
 ) -> Result<(), ChatError> {
-    stream_metered(provider, model, host, (prompt, &[]), cancel, bind, collect).map(|_| ())
+    stream_metered(
+        provider,
+        model,
+        host,
+        Input {
+            text: prompt,
+            pictures: &[],
+            policy: None,
+        },
+        cancel,
+        bind,
+        collect,
+    )
+    .map(|_| ())
 }
 
 pub fn stream_metered(
     provider: &str,
     model: Option<&str>,
     host: Option<&str>,
-    input: (&str, &[code_one_protocol::images::Picture]),
+    input: Input<'_>,
     cancel: &AtomicBool,
     bind: impl FnOnce(Option<String>) -> Result<(), String>,
     collect: impl FnMut(&str),

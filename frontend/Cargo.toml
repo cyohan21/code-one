@@ -9,6 +9,7 @@ crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 rune.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "wasmbind"] }
 rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "15041b21d7f9728c9c9284be4871d6c0924f11b9" }
 rune-kit = {git="https://github.com/anomalyco/rune", rev="15041b21d7f9728c9c9284be4871d6c0924f11b9",default-features=false,features=["syntax","markdown"]}
 code-one-protocol.workspace = true

@@ -79,7 +79,7 @@ Preserve the chosen behavior when comparing with upstream controls or older scre
 
 - Agent mode uses inbox navigation. Editor mode uses its file workspace and optional resizable agent pane. The old session search, top/side session tabs, home icon, playground footer and running-session relocation were explicitly removed. Editor file tabs, file find and transcript commands have their own purposes.
 - Archived sessions are managed in Settings. Hovering an active inbox row reveals Archive. Archiving is silent. The home automation section is conditional on runs needing attention.
-- The new-task heading is the animated **Code: One** wordmark. Openly credit belongs in About. Inline suggestions are controlled separately in Settings. Model choices are restricted to the requested cloud families and Ollama.
+- The new-task heading is the animated **Code: One** wordmark. Openly credit belongs in About. Model choices are restricted to the requested cloud families and Ollama.
 - The agreed JupyterLab handoff covers advanced notebook tools. Localhost browser preview, the editor's browser file-access mechanisms and the embedded web browser each have distinct entry points and acceptance journeys.
 
 ## Additional verified session behavior

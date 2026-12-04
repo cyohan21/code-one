@@ -6,14 +6,15 @@ use rune_theme_opencode::icons;
 use serde_json::{Value, json};
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
 
-const TAB_STRIP: &str = "editor-tab-strip";
+pub(super) const TAB_STRIP: &str = "editor-tab-strip";
 #[derive(Default)]
 pub(super) struct SessionState {
-    lazy: BTreeMap<String, Value>,
+    pub(super) lazy: BTreeMap<String, Value>,
     first: Option<String>,
     sent: Value,
     dirty_since: Option<Instant>,
-    tab_scroll: Rc<Cell<ScrollPos>>,
+    pub(super) tab_scroll: Rc<Cell<ScrollPos>>,
+    pub(super) order: super::tab_order::Order,
 }
 impl SessionState {
     pub(super) fn saving_view(&self) -> bool {
@@ -23,6 +24,12 @@ impl SessionState {
 impl Editor {
     pub(super) fn restore_tabs(&mut self, previous: &Value) {
         self.session.sent = previous.clone();
+        self.session.order.paths = previous["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v["path"].as_str().map(str::to_owned))
+            .collect();
         self.session.lazy = previous["files"]
             .as_array()
             .into_iter()
@@ -55,6 +62,9 @@ impl Editor {
         }
     }
     pub(super) fn recall_file(&mut self, path: &str) {
+        if !self.session.order.paths.iter().any(|p| p == path) {
+            self.session.order.paths.push(path.into());
+        }
         let Some(view) = self.session.lazy.remove(path) else {
             return;
         };
@@ -76,6 +86,7 @@ impl Editor {
         buf.viewport.restore.set(true);
     }
     pub(super) fn view_tick(&mut self, tx: &mut Tx) -> Option<Value> {
+        super::tab_order::tick(self, tx);
         if self.workspace.is_empty() {
             return None;
         }
@@ -116,15 +127,10 @@ impl Editor {
             }
             true
         });
-        let current=self.files.iter().map(|(path,b)|json!({"path":path,"scroll":b.viewport.scroll.get(),"caret":b.edit.focus,"anchor":b.edit.anchor,"preview":b.preview}));
-        let mut files = self
-            .session
-            .lazy
-            .values()
-            .cloned()
-            .chain(current)
-            .collect::<Vec<_>>();
-        files.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+        let files = self.tab_paths().into_iter().filter_map(|path| {
+            self.files.get(&path).map(|b| json!({"path":path,"scroll":b.viewport.scroll.get(),"caret":b.edit.focus,"anchor":b.edit.anchor,"preview":b.preview}))
+                .or_else(|| self.session.lazy.get(&path).cloned())
+        }).collect::<Vec<_>>();
         if files.len() > 64 {
             return None;
         }
@@ -148,18 +154,14 @@ impl Editor {
             return None;
         }
         let mut line = row().h(34.).px(6.).gap(4.).center_y();
-        let mut paths = self
-            .files
-            .keys()
-            .chain(self.session.lazy.keys())
-            .collect::<Vec<_>>();
-        paths.sort();
+        let paths = self.tab_paths();
         let c = &crate::appearance::kit().c;
-        for path in paths {
+        for path in &paths {
             let name = path.rsplit('/').next().unwrap_or(path);
             let selected = self.active.as_ref() == Some(path);
             let dirty = self.tab_dirty(path);
             let target = path.clone();
+            let source = path.clone();
             let mut select = row()
                 .key(format!("file-tab/{path}"))
                 .role("button")
@@ -173,6 +175,10 @@ impl Editor {
                 .center_y()
                 .radius(4.)
                 .hover(c.hover)
+                .drag_threshold(5.)
+                .on_drag(move |s: &mut Workspace, drag, tx| {
+                    super::tab_order::drag(s, &source, drag, tx)
+                })
                 .child(file_icon(path).a11y_hidden())
                 .child(
                     text(if dirty {
@@ -224,6 +230,16 @@ impl Editor {
                 .fill(if selected { c.layer_03 } else { c.layer_02 })
                 .child(select)
                 .child(close);
+            if let Some((target, after)) = &self.session.order.drop
+                && target == path
+            {
+                chip = chip.child(el().size(2., 22.).fill(c.text_accent).a11y_hidden().pin(
+                    (!after).then_some(-3.),
+                    Some(2.),
+                    after.then_some(-3.),
+                    None,
+                ));
+            }
             if selected {
                 chip = chip.child(el().absolute(0., 0.).a11y_hidden().on_mount(
                     move |_: &mut Workspace, tx| tx.scroll_into_view_in(TAB_STRIP, &chip_key),
@@ -270,6 +286,7 @@ impl Editor {
     }
 
     pub(super) fn forget_tab(&mut self, path: &str) {
+        self.session.order.paths.retain(|p| p != path);
         self.session.lazy.remove(path);
         if self.session.first.as_deref() == Some(path) {
             self.session.first = self.session.lazy.keys().next_back().cloned();
@@ -277,6 +294,13 @@ impl Editor {
     }
 
     pub(super) fn move_tab_records(&mut self, map: impl Fn(&str) -> Option<String>) {
+        self.session.order.paths = self
+            .session
+            .order
+            .paths
+            .iter()
+            .filter_map(|p| map(p))
+            .collect();
         for (path, mut view) in std::mem::take(&mut self.session.lazy) {
             if let Some(new) = map(&path) {
                 view["path"] = json!(&new);
@@ -286,7 +310,7 @@ impl Editor {
     }
 }
 
-fn close_tab(s: &mut Workspace, path: &str) {
+pub(super) fn close_tab(s: &mut Workspace, path: &str) {
     if s.editor.tab_dirty(path) {
         open_file(s, path);
         s.editor.discard = Some(path.to_owned());

@@ -146,11 +146,7 @@ pub(crate) fn paste_files(s: &mut Workspace, c: &rune::ClipboardContent) -> bool
     }
     let mut handled = false;
     #[cfg(not(target_arch = "wasm32"))]
-    for file in c.files().iter().filter(|p| {
-        p.file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| limit(n) > MAX_ATTACHMENT_BYTES)
-    }) {
+    for file in c.files() {
         use std::io::Read;
         let destination = Destination::current(s);
         let Some(finish) = callback(s, destination) else {
@@ -164,7 +160,7 @@ pub(crate) fn paste_files(s: &mut Workspace, c: &rune::ClipboardContent) -> bool
                     .and_then(|n| n.to_str())
                     .ok_or("Invalid file name")?;
                 if !path.is_file() {
-                    return Err("Choose a regular image file.".into());
+                    return Err("Choose a regular text or image file.".into());
                 }
                 let mut bytes = Vec::new();
                 std::fs::File::open(&path)
@@ -176,11 +172,7 @@ pub(crate) fn paste_files(s: &mut Workspace, c: &rune::ClipboardContent) -> bool
         handled = true;
     }
     #[cfg(target_arch = "wasm32")]
-    for file in c
-        .web_files()
-        .iter()
-        .filter(|f| limit(f.name()) > MAX_ATTACHMENT_BYTES)
-    {
+    for file in c.web_files() {
         let destination = Destination::current(s);
         let Some(finish) = callback(s, destination) else {
             break;
@@ -188,9 +180,15 @@ pub(crate) fn paste_files(s: &mut Workspace, c: &rune::ClipboardContent) -> bool
         let file = file.clone();
         wasm_bindgen_futures::spawn_local(async move {
             let out = file
-                .read(code_one_protocol::images::MAX_IMAGE)
+                .read(limit(file.name()))
                 .await
-                .ok_or_else(|| "Could not read the pasted image (4 MiB limit).".to_string())
+                .ok_or_else(|| {
+                    format!(
+                        "Could not read {} ({} MiB limit).",
+                        file.name(),
+                        limit(file.name()) / (1024 * 1024)
+                    )
+                })
                 .and_then(|b| from_bytes(file.name(), b));
             finish(out);
         });

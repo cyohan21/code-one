@@ -26,7 +26,7 @@ impl From<&str> for Error {
 const FRAME_LIMIT: u64 = 8 * 1024 * 1024;
 const RPC_TIMEOUT: Duration = Duration::from_secs(20);
 
-fn executable() -> PathBuf {
+pub(crate) fn executable() -> PathBuf {
     if let Some(path) = std::env::var_os("CODE_ONE_CODEX_BIN") {
         return path.into();
     }

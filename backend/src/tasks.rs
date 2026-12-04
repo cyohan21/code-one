@@ -53,7 +53,7 @@ impl Store {
             CREATE INDEX IF NOT EXISTS message_task ON message(task_id,sequence);
             CREATE INDEX IF NOT EXISTS sent_message_recent ON message(sequence DESC,task_id) WHERE role='user';")?;
         sent_attachments::upgrade(&mut db)?;
-        code_one_backend::focus_tasks::init(&db)?;
+        code_one_backend::todos::init(&db)?;
         code_one_backend::skills::init(&db)?;
         code_one_backend::automations::init(&db)?;
         code_one_backend::projects::init(&db)?;
@@ -746,6 +746,7 @@ fn export_session(path: &Path, id: &str) -> Result<Reply, Failure> {
 }
 fn read_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
     Ok(Message {
+        sequence: Some(row.get(0)?),
         role: row.get(1)?,
         text: row.get(2)?,
         attachments: sent_attachments::read(row, 3)?,

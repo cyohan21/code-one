@@ -146,6 +146,9 @@ fn run(s: &mut Workspace, action: Action, tx: &mut Tx) {
 }
 
 pub(crate) fn shortcut(s: &mut Workspace, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if crate::editor::close_shortcut(s, event, tx) {
+        return true;
+    }
     use crate::settings::shortcuts::Global;
     if s.settings == Some(Page::Shortcuts) && s.shortcuts.record(event) {
         return true;
