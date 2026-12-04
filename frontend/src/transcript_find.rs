@@ -113,10 +113,19 @@ pub(crate) fn tick(s: &mut Workspace, tx: &mut Tx) {
     }
     if let Some(due) = s.transcript_find.center_at {
         if due <= s.now {
-            tx.scroll_key_center_at(
-                "transcript-active-match",
-                s.transcript_find.viewport_height * 0.5,
-            );
+            let tool_output = s
+                .current
+                .as_ref()
+                .and_then(|c| c.messages.first())
+                .is_some_and(|m| m.role == "tool");
+            // Tool results scroll inside their own bounded viewport. Center the
+            // inline highlight there, rather than below that viewport's edge.
+            let height = if tool_output {
+                s.transcript_find.viewport_height.min(180.)
+            } else {
+                s.transcript_find.viewport_height
+            };
+            tx.scroll_key_center_at("transcript-active-match", height * 0.5);
             s.transcript_find.center_at = None;
         } else {
             tx.wake_after(Duration::from_secs_f64(due - s.now));

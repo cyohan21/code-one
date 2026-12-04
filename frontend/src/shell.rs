@@ -1009,6 +1009,7 @@ pub(crate) fn reply_markdown(
         }))
         .selectable(true)
         .streaming(streaming)
+        .reveal(0.12)
         .scroll_wide(true)
         .wrap_anywhere(true)
         .tasks_read_only()
@@ -1020,6 +1021,48 @@ pub(crate) fn reply_markdown(
             }
         })
         .build(k)
+        .key("reply-content")
+        .w_full()
+        .min_w(0.)
+        .transition(rune::Transition::opacity())
+        .transition_motion(
+            rune::Curve::tween(0.12, rune::Easing::EASE_OUT),
+            rune::Anim::INSTANT,
+        )
+}
+
+fn assistant_reply(source: &str, streaming: bool, hit: Option<std::ops::Range<usize>>) -> El {
+    let copy = source.to_owned();
+    col()
+        .w_full()
+        .min_w(0.)
+        .gap(8.)
+        .items_start()
+        .child(reply_markdown(source, streaming, hit))
+        .children((!streaming).then(|| {
+            tool(&glyph::COPY, "Copy response", "copy-response")
+                .size(24., 24.)
+                .on_press_tx(move |_: &mut Workspace, tx| tx.copy(&copy))
+        }))
+}
+
+fn live_reply(s: &Workspace) -> El {
+    let Some(run) = &s.run else { return el() };
+    if !run.text.is_empty() {
+        return assistant_reply(&run.text, s.running(), None);
+    }
+    col().w_full().min_w(0.).items_start().child(
+        text(if run.state == "awaiting_approval" {
+            "Waiting for your approval…"
+        } else {
+            "Thinking"
+        })
+        .key("reply-status")
+        .w_full()
+        .wrap_anywhere()
+        .font(kit().ty.body)
+        .color(palette().text_secondary),
+    )
 }
 
 fn conversation_message(role: &str, source: &str, hit: Option<std::ops::Range<usize>>) -> El {
@@ -1071,19 +1114,7 @@ fn conversation_message(role: &str, source: &str, hit: Option<std::ops::Range<us
                     ),
                 )
         }
-        "assistant" => {
-            let copy = source.to_owned();
-            col()
-                .w_full()
-                .gap(8.)
-                .items_start()
-                .child(reply_markdown(source, false, hit))
-                .child(
-                    tool(&glyph::COPY, "Copy response", "copy-response")
-                        .size(24., 24.)
-                        .on_press_tx(move |_: &mut Workspace, tx| tx.copy(&copy)),
-                )
-        }
+        "assistant" => assistant_reply(source, false, hit),
         _ => col()
             .w_full()
             .gap(4.)
@@ -1176,6 +1207,12 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 },
             ));
         }
+        let mut timeline = crate::tool_groups::rows(&task.messages);
+        if crate::tool_groups::live(s) {
+            timeline.push(crate::tool_groups::Row::Live);
+        }
+        let timeline = std::sync::Arc::new(timeline);
+        let row_keys = timeline.clone();
         messages = messages.child(
             col()
                 .key(format!(
@@ -1186,10 +1223,19 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
                 .gap(10.)
                 .growth(rune::GrowthSpec::default())
                 .virtual_rows(
-                    task.messages.len(),
+                    timeline.len(),
                     80.,
-                    |_: &Workspace, index| index.to_string().into(),
-                    |s: &Workspace, index| {
+                    move |s: &Workspace, index| {
+                        crate::tool_groups::row_key(s, row_keys[index]).into()
+                    },
+                    move |s: &Workspace, row| {
+                        let index = match timeline[row] {
+                            crate::tool_groups::Row::Live => return live_reply(s),
+                            crate::tool_groups::Row::Message(index) => index,
+                            crate::tool_groups::Row::Tools { start, end } => {
+                                return crate::tool_groups::view(s, start, end);
+                            }
+                        };
                         let Some(message) = s.current.as_ref().and_then(|c| c.messages.get(index))
                         else {
                             return el();
@@ -1258,44 +1304,33 @@ fn conversation(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
         }
         if let Some(run) = &s.run
             && run.task == task.task.id
+            && !s.running()
+            && !run.error.is_empty()
         {
-            if s.running() {
-                messages = messages.child(if run.text.is_empty() {
-                    text(if run.state == "awaiting_approval" {
-                        "Waiting for your approval…"
-                    } else {
-                        "Thinking"
-                    })
-                    .color(p.text_secondary)
-                } else {
-                    reply_markdown(&run.text, true, None)
-                });
-            } else if !run.error.is_empty() {
+            messages = messages.child(
+                text(&run.error)
+                    .role("alert")
+                    .w_full()
+                    .wrap_anywhere()
+                    .selectable(true)
+                    .color(p.text_secondary),
+            );
+            if run.state == "failed" && task.messages.last().is_some_and(|m| m.role == "user") {
+                let task_id = task.task.id.clone();
                 messages = messages.child(
-                    text(&run.error)
-                        .role("alert")
-                        .w_full()
-                        .wrap_anywhere()
-                        .selectable(true)
-                        .color(p.text_secondary),
+                    button("Retry reply", "retry-reply")
+                        .self_start()
+                        .disabled(s.busy || !s.connected)
+                        .on_press(move |s: &mut Workspace| {
+                            if !s.busy && !s.running() {
+                                s.start_run(
+                                    task_id.clone(),
+                                    None,
+                                    uuid::Uuid::new_v4().to_string(),
+                                );
+                            }
+                        }),
                 );
-                if run.state == "failed" && task.messages.last().is_some_and(|m| m.role == "user") {
-                    let task_id = task.task.id.clone();
-                    messages = messages.child(
-                        button("Retry reply", "retry-reply")
-                            .self_start()
-                            .disabled(s.busy || !s.connected)
-                            .on_press(move |s: &mut Workspace| {
-                                if !s.busy && !s.running() {
-                                    s.start_run(
-                                        task_id.clone(),
-                                        None,
-                                        uuid::Uuid::new_v4().to_string(),
-                                    );
-                                }
-                            }),
-                    );
-                }
             }
         }
         let project = s
