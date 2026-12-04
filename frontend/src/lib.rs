@@ -25,6 +25,7 @@ mod shell;
 mod sidebar;
 mod terminal;
 mod transcript_find;
+mod transcript_scroll;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -64,6 +65,7 @@ pub struct Workspace {
     deletion: session_delete::State,
     session_name: TextEdit,
     transcript_find: transcript_find::Find,
+    transcript_scroll: transcript_scroll::Scroll,
     reveal_tail: bool,
     settings_filter: TextEdit,
     shortcuts: settings::shortcuts::Shortcuts,
@@ -628,6 +630,7 @@ impl Workspace {
                                 conversation.newer = before.newer;
                             }
                         } else {
+                            self.transcript_scroll = Default::default();
                             if !parked {
                                 self.restore_wire(&conversation.draft);
                             }
@@ -840,7 +843,7 @@ fn poll(s: &mut Workspace, now: f64, tx: &mut Tx) -> bool {
         changed |= projects::Projects::save_title(s);
     }
     if std::mem::take(&mut s.reveal_tail) {
-        tx.scroll_to_bottom_instant("transcript-scroll");
+        transcript_scroll::reveal(s, tx);
     }
     if changed && s.connected {
         pictures::refresh(s);
