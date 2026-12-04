@@ -122,6 +122,7 @@ impl Permissions {
                 menu = menu.child(
                     crate::composer::choice(detail, &format!("agent-mode-{m}"), selected)
                         .disabled(disabled)
+                        .opacity(if disabled { 0.4 } else { 1. })
                         .on_press(move |s: &mut Workspace| {
                             s.permissions.expanded = false;
                             if selected {
