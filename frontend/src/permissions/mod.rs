@@ -82,7 +82,7 @@ impl Permissions {
         self.mode = v["mode"].as_str().unwrap_or("build").into();
         self.reviews = v["reviews"].as_array().cloned().unwrap_or_default();
     }
-    pub fn mode_view(&self, _cx: &mut Cx<Workspace>) -> El {
+    pub fn mode_view(&self, _cx: &mut Cx<Workspace>, editor: bool) -> El {
         let mut c = col().gap(4.).child(
             crate::composer::picker("agent-mode", None, mode_label(&self.mode), false)
                 .disabled(self.busy)
@@ -97,6 +97,7 @@ impl Permissions {
                 let detail = mode_label(m);
                 let selected = self.mode == m;
                 let disabled = self.busy
+                    || (editor && matches!(m, "build" | "build_unrestricted"))
                     || (m == "build_unrestricted"
                         && (cfg!(target_arch = "wasm32") || self.task.is_none()));
                 menu = menu.child(
@@ -126,7 +127,7 @@ impl Permissions {
         }
         c
     }
-    pub fn review_view(&self, _cx: &mut Cx<Workspace>) -> El {
+    pub fn review_view(&self, _cx: &mut Cx<Workspace>, editor: bool) -> El {
         let p = crate::appearance::palette();
         let mut area = col().w_full().gap(6.);
         if !self.error.is_empty() {
@@ -236,8 +237,9 @@ impl Permissions {
                     );
                 }
             }
-            let allow =
-                self.busy || (r["mode"] == "build_unrestricted" && cfg!(target_arch = "wasm32"));
+            let allow = self.busy
+                || (editor && matches!(r["mode"].as_str(), Some("build" | "build_unrestricted")))
+                || (r["mode"] == "build_unrestricted" && cfg!(target_arch = "wasm32"));
             let mut actions = row().gap(6.);
             for (a, caption, disabled) in [
                 ("tools.approve", "Approve once", allow),
@@ -254,6 +256,26 @@ impl Permissions {
         }
         area
     }
+}
+/// Layout changes, startup restoration, and opening another session all pass here.
+/// Switching away from Build also invalidates old proposals in the host.
+pub(crate) fn enforce_editor(s: &mut Workspace) -> bool {
+    if !s.editor_layout
+        || s.permissions.busy
+        || !s.permissions.error.is_empty()
+        || !matches!(s.permissions.mode.as_str(), "build" | "build_unrestricted")
+    {
+        return false;
+    }
+    if let Some(task) = s.permissions.task.clone() {
+        send(
+            s,
+            json!({"action":"tools.set_mode","task":task,"mode":"manual"}),
+        );
+    } else {
+        s.permissions.mode = "manual".into();
+    }
+    true
 }
 fn send(s: &mut Workspace, r: Value) {
     if !s.permissions.busy {

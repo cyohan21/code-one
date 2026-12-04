@@ -5,6 +5,8 @@ pub const COMMAND: &str = "/api/command";
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct RunRequest {
+    #[serde(default)]
+    pub editor_layout: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed: Option<DraftVersion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -209,6 +209,7 @@ impl Jobs {
         request: &code_one_protocol::tasks::RunRequest,
     ) -> Result<Run, String> {
         let code_one_protocol::tasks::RunRequest {
+            editor_layout,
             id,
             task,
             message,
@@ -235,6 +236,14 @@ impl Jobs {
         let cancel = Arc::new(AtomicBool::new(false));
         let mut guard = store.lock().map_err(|_| "Storage lock failed")?;
         let tx = guard.transaction().map_err(|e| e.to_string())?;
+        if *editor_layout
+            && matches!(
+                tools::mode_for_task(&tx, task)?,
+                tools::Mode::Build | tools::Mode::BuildUnrestricted
+            )
+        {
+            return Err("Build modes are disabled in the editor. Select Manual or Plan, or switch to Agent.".into());
+        }
         if tx
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM new_draft WHERE task=?)",
