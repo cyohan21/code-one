@@ -52,6 +52,16 @@ fn join(dir: &str, name: &str) -> String {
     }
 }
 
+pub(super) fn create_in_selection(s: &mut Workspace, action: &'static str, tx: &mut rune::Tx) {
+    let path = s.editor.selected.clone().unwrap_or_default();
+    let dir = s.editor.folders.get(parent(&path)).is_some_and(|entries| {
+        entries
+            .iter()
+            .any(|entry| entry["path"] == path && entry["kind"] == "directory")
+    });
+    perform(s, action, &path, dir, tx);
+}
+
 pub(super) fn show(s: &mut Workspace, path: &str, dir: bool, at: PointerPress) {
     if !s.editor.tree_selection.paths.contains(path) {
         s.editor.tree_selection.only(path);
@@ -206,11 +216,13 @@ pub(super) fn perform(
                 s.editor.explorer.search_open = false;
                 s.editor.explorer.filter = TextEdit::new("");
                 s.editor.explorer.refresh();
-                if !prefix.is_empty() {
-                    s.editor.expanded.insert(prefix.into());
-                    if !s.editor.folders.contains_key(prefix) {
-                        request(s, json!({"op":"list","path":prefix}));
+                let mut ancestor = prefix;
+                while !ancestor.is_empty() {
+                    s.editor.expanded.insert(ancestor.into());
+                    if !s.editor.folders.contains_key(ancestor) {
+                        request(s, json!({"op":"list","path":ancestor}));
                     }
+                    ancestor = parent(ancestor);
                 }
             }
             tx.focus_when_shown("explorer-name", true);
