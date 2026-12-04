@@ -101,6 +101,7 @@ pub(crate) fn paste(s: &mut Workspace, text: &str, tx: &mut Tx) {
     }
     clear(s, tx);
     s.terminal.paste(text);
+    tx.scroll_to_bottom_instant(format!("terminal-scroll-{}", s.terminal.active));
 }
 
 pub(super) fn changed(s: &mut Workspace, change: &rune::SelectionChange, _: &mut Tx) {
@@ -167,5 +168,9 @@ pub(super) fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
-    s.terminal.key(ev)
+    let handled = s.terminal.key(ev);
+    if handled {
+        tx.scroll_to_bottom_instant(format!("terminal-scroll-{}", s.terminal.active));
+    }
+    handled
 }
