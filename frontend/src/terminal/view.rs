@@ -42,6 +42,7 @@ impl Terminal {
                         .grow(1.)
                         .min_w(0.)
                         .on_press_tx(move |s: &mut Workspace, tx| {
+                            selection::clear(s, tx);
                             s.terminal.active = id.clone();
                             s.terminal.blink_at = 0.;
                             s.terminal.status.clear();
@@ -110,6 +111,8 @@ impl Terminal {
         if let Some(tab) = self.tabs.iter().find(|t| t.id == self.active) {
             let live = el()
                 .key("terminal-screen")
+                .selection_group(true)
+                .on_selection_change(selection::changed)
                 .role("textbox")
                 .label("Interactive terminal")
                 .focusable(true)
@@ -121,6 +124,9 @@ impl Terminal {
                 .fill(p.bg)
                 .child(
                     text(&tab.screen)
+                        .key("terminal-output")
+                        .selectable(true)
+                        .selection_color(crate::appearance::kit().c.text_accent.alpha(0.3))
                         .font(TextStyle::new(12., 400.).lh(16.).mono())
                         .color(p.text),
                 )
@@ -128,6 +134,7 @@ impl Terminal {
                     tab.cursor
                         .filter(|(row, _)| {
                             self.cursor_on
+                                && !tab.selecting
                                 && !tab.cursor_hidden
                                 && !tab.exited
                                 && tab.scroll == 0
@@ -157,12 +164,16 @@ impl Terminal {
                     }
                 })
                 .on_press_tx(|_: &mut Workspace, tx| tx.focus("terminal-screen", false))
-                .on_key_preview(|s: &mut Workspace, ev, _| s.terminal.key(ev))
-                .on_paste(|s: &mut Workspace, paste, _| s.terminal.queue(paste))
-                .on_wheel(|s: &mut Workspace, ev, _| {
+                .on_key_preview(selection::key)
+                .on_paste(|s: &mut Workspace, paste, tx| {
+                    selection::clear(s, tx);
+                    s.terminal.queue(paste);
+                })
+                .on_wheel(|s: &mut Workspace, ev, tx| {
                     if ev.mods.ctrl || ev.mods.cmd || ev.dy == 0. {
                         return false;
                     }
+                    selection::clear(s, tx);
                     if let Some(tab) = s.terminal.active_mut() {
                         tab.wheel += ev.dy;
                         let lines = (tab.wheel / 16.).trunc() as i32;

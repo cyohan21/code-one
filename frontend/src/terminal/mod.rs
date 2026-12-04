@@ -1,6 +1,7 @@
 //! Human-operated terminal tabs backed by parsed PTY snapshots.
 use crate::Workspace;
 use rune::{Key, KeyEvent, Tx};
+mod selection;
 mod view;
 use serde_json::{Value, json};
 use std::{collections::HashMap, time::Duration};
@@ -12,6 +13,7 @@ struct Tab {
     id: String,
     workspace: String,
     screen: String,
+    selecting: bool,
     cursor: Option<(u16, u16)>,
     cursor_hidden: bool,
     revision: Option<u64>,
@@ -123,7 +125,7 @@ impl Terminal {
             "close" => self.remove(&pending.id),
             "read" | "wait" if !value.is_null() => {
                 if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == pending.id) {
-                    if pending.viewport != tab.viewport {
+                    if pending.viewport != tab.viewport || tab.selecting {
                         return;
                     }
                     tab.revision = value["revision"].as_u64();
@@ -221,7 +223,10 @@ impl Terminal {
             (tab.rows, tab.cols) = tab.desired;
             ("resize", json!({"rows":tab.rows,"cols":tab.cols}))
         } else {
-            if read_busy || ((tab.exited || tab.scroll > 0) && tab.revision.is_some()) {
+            if tab.selecting
+                || read_busy
+                || ((tab.exited || tab.scroll > 0) && tab.revision.is_some())
+            {
                 return None;
             }
             tx.wake_after(Duration::from_millis(100));
