@@ -251,7 +251,6 @@ impl ChangeSet {
 }
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Kind {
-    Saved,
     DiskToWorking,
     SavedToDisk,
 }
@@ -268,7 +267,6 @@ impl super::buffer::Buffer {
             .and_then(|d| d["text"].as_str())
             .unwrap_or(&self.saved);
         let (old, new) = match kind {
-            Kind::Saved => (&*self.saved, &*self.edit.text),
             Kind::DiskToWorking => (disk, &*self.edit.text),
             Kind::SavedToDisk => (&*self.saved, disk),
         };

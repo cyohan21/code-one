@@ -283,6 +283,12 @@ pub(super) fn editor(e: &Editor, footer: Option<El>) -> El {
     let pane = super::side::view(e, pane);
     let body = row()
         .key("editor-workspace-content")
+        .on_key(|s: &mut Workspace, ev, tx| {
+            s.editor
+                .active
+                .clone()
+                .is_some_and(|path| super::file_actions::shortcut(s, &path, ev, tx))
+        })
         .grow(1.)
         .h_full()
         .min_w(0.)
@@ -486,9 +492,6 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
         );
     }
     if !b.preview {
-        if let Some(selection) = super::selection::button(b, false) {
-            bar = bar.child(selection);
-        }
         let id = path.to_owned();
         bar = bar.child(
             button("Find", "editor-find").on_press_tx(move |s: &mut Workspace, tx| {
@@ -498,29 +501,6 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             }),
         );
     }
-    let copy_path = path.to_owned();
-    bar = bar.child(
-        button("Save a copy…", "editor-save-copy")
-            .disabled(e.copy_result.is_some())
-            .on_press_tx(move |s: &mut Workspace, tx| super::save_copy::choose(s, &copy_path, tx)),
-    );
-    let saved_path = path.to_owned();
-    let disk_path = path.to_owned();
-    bar = bar
-        .child(
-            button("Review edits", "editor-review-edits").on_press(move |s: &mut Workspace| {
-                if let Some(b) = s.editor.files.get_mut(&saved_path) {
-                    b.compare(super::diff::Kind::Saved);
-                }
-            }),
-        )
-        .child(
-            button("Compare disk", "editor-compare-disk")
-                .disabled(e.busy(path, "readDisk"))
-                .on_press(move |s: &mut Workspace| {
-                    request(s, json!({"op":"readDisk","path":disk_path}));
-                }),
-        );
     bar = bar.child(
         button("Save", "editor-save")
             .disabled(!b.dirty || e.busy(path, "save"))
@@ -616,7 +596,6 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
             }
         }
         let title = match review.kind {
-            Kind::Saved => "Saved → Working copy",
             Kind::DiskToWorking => "Disk → Working copy",
             Kind::SavedToDisk => "Saved → Disk",
         };
@@ -1033,10 +1012,7 @@ pub(super) fn shortcut(s: &mut Workspace, path: &str, ev: &KeyEvent, tx: &mut Tx
             },
         );
     }
-    if ev.is_command('f') && !ev.mods.shift && !ev.mods.alt {
-        if let Some(b) = s.editor.files.get_mut(path) {
-            super::find::open(b, tx);
-        }
+    if super::file_actions::shortcut(s, path, ev, tx) {
         return true;
     }
     let plain = !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift;
@@ -1069,19 +1045,5 @@ pub(super) fn shortcut(s: &mut Workspace, path: &str, ev: &KeyEvent, tx: &mut Tx
         b.changed();
         return true;
     }
-    let letter = match &ev.key {
-        Key::Command(c) => c.eq_ignore_ascii_case(&'s'),
-        Key::Text(t) => t.eq_ignore_ascii_case("s"),
-        _ => false,
-    };
-    if letter && (ev.mods.cmd || ev.mods.ctrl) && !ev.mods.alt {
-        if ev.mods.shift {
-            super::save_copy::choose(s, path, tx);
-        } else {
-            save(s, path);
-        }
-        true
-    } else {
-        false
-    }
+    false
 }

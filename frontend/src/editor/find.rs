@@ -9,11 +9,15 @@ pub(super) struct Find {
 }
 
 pub(super) fn open(b: &mut Buffer, tx: &mut Tx) {
+    if b.preview {
+        let _ = b.toggle();
+    }
+    b.review = None;
     b.find.get_or_insert_with(|| Find {
         query: TextEdit::new(b.edit.selected()),
         replace: TextEdit::new(""),
     });
-    tx.focus("editor-find-query", true);
+    tx.focus_when_shown("editor-find-query", true);
 }
 
 fn close(s: &mut Workspace, path: &str, tx: &mut Tx) {
@@ -71,7 +75,16 @@ fn next(s: &mut Workspace, path: &str, replace: bool, tx: &mut Tx) {
 
 pub(super) fn bar(b: &Buffer, path: &str) -> Option<El> {
     let find = b.find.as_ref()?;
-    let mut bar = row().w_full().h(32.).px(8.).gap(6.).center_y();
+    let shortcut_path = path.to_owned();
+    let mut bar = row()
+        .w_full()
+        .h(32.)
+        .px(8.)
+        .gap(6.)
+        .center_y()
+        .on_key_preview(move |s: &mut Workspace, ev, tx| {
+            super::file_actions::shortcut(s, &shortcut_path, ev, tx)
+        });
     for (replace, field, key, label, hint) in [
         (false, &find.query, "editor-find-query", "Find text", "Find"),
         (

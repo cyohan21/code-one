@@ -5,6 +5,7 @@ pub(crate) mod diff;
 mod drag;
 mod exit;
 mod explorer;
+mod file_actions;
 mod find;
 pub(crate) mod folders;
 mod history;
