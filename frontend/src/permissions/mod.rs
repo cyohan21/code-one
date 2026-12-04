@@ -119,29 +119,31 @@ impl Permissions {
                     || (editor && matches!(m, "build" | "build_unrestricted"))
                     || (m == "build_unrestricted"
                         && (cfg!(target_arch = "wasm32") || self.task.is_none()));
-                menu = menu.child(
-                    crate::composer::choice(detail, &format!("agent-mode-{m}"), selected)
-                        .disabled(disabled)
-                        .opacity(if disabled { 0.4 } else { 1. })
-                        .on_press(move |s: &mut Workspace| {
-                            s.permissions.expanded = false;
-                            if selected {
-                                return;
+                let choice = crate::composer::choice(detail, &format!("agent-mode-{m}"), selected)
+                    .disabled(disabled)
+                    .opacity(if disabled { 0.4 } else { 1. });
+                let choice = if disabled {
+                    choice
+                        .hover(rune::Color::TRANSPARENT)
+                        .press(rune::Color::TRANSPARENT)
+                } else {
+                    choice.on_press(move |s: &mut Workspace| {
+                        s.permissions.expanded = false;
+                        if selected {
+                            return;
+                        }
+                        if let Some(task) = s.permissions.task.clone() {
+                            if m == "build_unrestricted" {
+                                send(s, json!({"action":"tools.arm","task":task}));
+                            } else {
+                                send(s, json!({"action":"tools.set_mode","task":task,"mode":m}));
                             }
-                            if let Some(task) = s.permissions.task.clone() {
-                                if m == "build_unrestricted" {
-                                    send(s, json!({"action":"tools.arm","task":task}));
-                                } else {
-                                    send(
-                                        s,
-                                        json!({"action":"tools.set_mode","task":task,"mode":m}),
-                                    );
-                                }
-                            } else if m != "build_unrestricted" {
-                                s.permissions.mode = m.into();
-                            }
-                        }),
-                );
+                        } else if m != "build_unrestricted" {
+                            s.permissions.mode = m.into();
+                        }
+                    })
+                };
+                menu = menu.child(choice);
             }
             c = c.child(menu);
         }
