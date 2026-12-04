@@ -27,8 +27,7 @@ struct Tab {
     bracketed_paste: bool,
     revision: Option<u64>,
     history: usize,
-    scroll: usize,
-    wheel: f32,
+    away: bool,
     viewport: u64,
     cols: u16,
     rows: u16,
@@ -138,7 +137,7 @@ impl Terminal {
             "close" => self.remove(&pending.id),
             "read" | "wait" if !value.is_null() => {
                 if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == pending.id) {
-                    if pending.viewport != tab.viewport || tab.selecting {
+                    if pending.viewport != tab.viewport || tab.selecting || tab.away {
                         return;
                     }
                     tab.revision = value["revision"].as_u64();
@@ -152,7 +151,6 @@ impl Terminal {
                     tab.rows = value["rows"].as_u64().unwrap_or(24) as u16;
                     tab.cols = value["cols"].as_u64().unwrap_or(80) as u16;
                     tab.history = value["history"].as_u64().unwrap_or(0) as usize;
-                    tab.scroll = value["scroll"].as_u64().unwrap_or(0) as usize;
                     tab.exited = value["exited"] == true;
                     if tab.exited {
                         tab.status = format!("Process exited ({})", value["exitCode"]);
@@ -185,7 +183,11 @@ impl Terminal {
             .iter()
             .find(|tab| tab.id == self.active)
             .is_some_and(|tab| {
-                !tab.exited && tab.scroll == 0 && !tab.cursor_hidden && tab.cursor.is_some()
+                !tab.exited
+                    && !tab.away
+                    && !tab.selecting
+                    && !tab.cursor_hidden
+                    && tab.cursor.is_some()
             });
         if !live {
             self.blink_at = 0.;
@@ -237,19 +239,16 @@ impl Terminal {
             (tab.rows, tab.cols) = tab.desired;
             ("resize", json!({"rows":tab.rows,"cols":tab.cols}))
         } else {
-            if tab.selecting
-                || read_busy
-                || ((tab.exited || tab.scroll > 0) && tab.revision.is_some())
-            {
+            if tab.selecting || read_busy || tab.away || (tab.exited && tab.revision.is_some()) {
                 return None;
             }
             tx.wake_after(Duration::from_millis(100));
-            let op = if tab.revision.is_none() || tab.scroll > 0 {
+            let op = if tab.revision.is_none() {
                 "read"
             } else {
                 "wait"
             };
-            (op, json!({"after":tab.revision,"scroll":tab.scroll}))
+            (op, json!({"after":tab.revision,"buffer":true}))
         };
         Some(self.request(op, &id, &workspace, payload))
     }
@@ -285,8 +284,8 @@ impl Terminal {
             return;
         }
         tab.queued.push_str(data);
-        if tab.scroll > 0 {
-            tab.scroll = 0;
+        if tab.away {
+            tab.away = false;
             tab.viewport += 1;
             tab.revision = None;
         }

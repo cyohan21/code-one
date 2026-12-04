@@ -131,16 +131,42 @@ impl Session {
         s.revision += 1;
         Ok(())
     }
-    pub fn snapshot(&self, after: Option<u64>, scroll: usize) -> io::Result<Value> {
+    pub fn snapshot(&self, after: Option<u64>, scroll: usize, buffer: bool) -> io::Result<Value> {
         let mut s = self.screen.lock().map_err(poison)?;
         if after == Some(s.revision) && scroll == s.parser.screen().scrollback() {
             return Ok(Value::Null);
         }
-        s.parser.screen_mut().set_scrollback(scroll);
+        let text = if buffer {
+            // Collect the bounded scrollback in screen-sized chunks, oldest first.
+            // A continuous buffer keeps selection offsets stable while the UI scrolls.
+            let screen = s.parser.screen_mut();
+            let (rows, cols) = screen.size();
+            let mut offset = screen.scrollback_len();
+            let mut lines = Vec::with_capacity(offset + rows.get() as usize);
+            while offset > 0 {
+                screen.set_scrollback(offset);
+                lines.extend(
+                    screen
+                        .rows(0, cols.get())
+                        .take(offset.min(rows.get() as usize)),
+                );
+                offset = offset.saturating_sub(rows.get() as usize);
+            }
+            screen.set_scrollback(0);
+            lines.extend(screen.rows(0, cols.get()));
+            lines.join("\n")
+        } else {
+            s.parser.screen_mut().set_scrollback(scroll);
+            let screen = s.parser.screen();
+            screen
+                .rows(0, screen.size().1.get())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
         let screen = s.parser.screen();
         let (rows, cols) = screen.size();
         Ok(
-            json!({"text":screen.rows(0,cols.get()).collect::<Vec<_>>().join("\n"),"revision":s.revision,"exited":s.exited,"exitCode":s.exit_code,
+            json!({"text":text,"revision":s.revision,"exited":s.exited,"exitCode":s.exit_code,
             "cursor":screen.cursor_position(),"cursorHidden":screen.hide_cursor(),"bracketedPaste":screen.bracketed_paste(),"rows":rows.get(),"cols":cols.get(),"scroll":screen.scrollback(),"history":screen.scrollback_len()}),
         )
     }

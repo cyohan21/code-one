@@ -109,23 +109,17 @@ impl Terminal {
             );
         let mut pane = col().grow(1.).min_w(0.).min_h(0.).w_full();
         if let Some(tab) = self.tabs.iter().find(|t| t.id == self.active) {
-            let live = el()
-                .key("terminal-screen")
-                .selection_group(true)
-                .on_selection_change(selection::changed)
-                .role("textbox")
-                .label("Interactive terminal")
-                .focusable(true)
+            let id = tab.id.clone();
+            let buffer = el()
                 .w_full()
-                .grow(1.)
-                .min_h(0.)
+                .h((tab.history + tab.rows as usize) as f32 * 16. + 4.)
                 .px(6.)
                 .pt(4.)
-                .fill(p.bg)
                 .child(
                     text(&tab.screen)
                         .key("terminal-output")
                         .selectable(true)
+                        .nowrap()
                         .selection_color(crate::appearance::kit().c.text_accent.alpha(0.3))
                         .font(TextStyle::new(12., 400.).lh(16.).mono())
                         .color(p.text),
@@ -137,7 +131,7 @@ impl Terminal {
                                 && !tab.selecting
                                 && !tab.cursor_hidden
                                 && !tab.exited
-                                && tab.scroll == 0
+                                && !tab.away
                                 && *row < tab.rows
                         })
                         .map(|(row, col)| {
@@ -147,11 +141,45 @@ impl Terminal {
                                 .a11y_hidden()
                                 .absolute(
                                     6. + col.min(tab.cols.saturating_sub(1)) as f32 * advance,
-                                    5. + row as f32 * 16.,
+                                    5. + (tab.history + row as usize) as f32 * 16.,
                                 )
                                 .size(2., 14.)
                                 .fill(p.text)
                         }),
+                );
+            let live = el()
+                .key("terminal-screen")
+                .selection_group(true)
+                .on_selection_change(selection::changed)
+                .role("textbox")
+                .label("Interactive terminal")
+                .focusable(true)
+                .w_full()
+                .grow(1.)
+                .min_h(0.)
+                .fill(p.bg)
+                .child(
+                    col()
+                        .key(format!("terminal-scroll-{}", tab.id))
+                        .w_full()
+                        .h_full()
+                        .min_h(0.)
+                        .scroll(rune::ScrollSpec { stick_bottom: true })
+                        .on_at_bottom_if(move |s: &mut Workspace, at| {
+                            let Some(tab) = s.terminal.tabs.iter_mut().find(|t| t.id == id) else {
+                                return false;
+                            };
+                            if tab.away == !at {
+                                return false;
+                            }
+                            tab.away = !at;
+                            if at {
+                                tab.viewport += 1;
+                                tab.revision = None;
+                            }
+                            true
+                        })
+                        .child(buffer),
                 )
                 .on_layout_tx(|s: &mut Workspace, rect, _| {
                     let char_width =
@@ -166,26 +194,7 @@ impl Terminal {
                 .on_press_tx(|_: &mut Workspace, tx| tx.focus("terminal-screen", false))
                 .on_focus_change(|s: &mut Workspace, focused, _| s.terminal.focused = focused)
                 .on_secondary_press(selection::show_menu)
-                .on_key_preview(selection::key)
-                .on_wheel(|s: &mut Workspace, ev, tx| {
-                    if ev.mods.ctrl || ev.mods.cmd || ev.dy == 0. {
-                        return false;
-                    }
-                    selection::clear(s, tx);
-                    if let Some(tab) = s.terminal.active_mut() {
-                        tab.wheel += ev.dy;
-                        let lines = (tab.wheel / 16.).trunc() as i32;
-                        tab.wheel -= lines as f32 * 16.;
-                        if lines != 0 {
-                            tab.scroll = (tab.scroll as i64 + lines as i64)
-                                .clamp(0, tab.history as i64)
-                                as usize;
-                            tab.viewport += 1;
-                            tab.revision = None;
-                        }
-                    }
-                    true
-                });
+                .on_key_preview(selection::key);
             pane = pane.child(live);
             if !tab.status.is_empty() {
                 pane = pane.child(

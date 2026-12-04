@@ -95,13 +95,13 @@ impl TerminalApi {
             "read" => {
                 let after = r["after"].as_u64();
                 let scroll = r["scroll"].as_u64().unwrap_or(0).min(4096) as usize;
-                Ok(s.snapshot(after, scroll)?)
+                Ok(s.snapshot(after, scroll, r["buffer"] == true)?)
             }
             "wait" => {
                 let after = r["after"].as_u64();
                 let deadline = Instant::now() + Duration::from_secs(1);
                 loop {
-                    let v = s.snapshot(after, 0)?;
+                    let v = s.snapshot(after, 0, r["buffer"] == true)?;
                     if !v.is_null() || Instant::now() >= deadline {
                         return Ok(v);
                     }
