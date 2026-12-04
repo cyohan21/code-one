@@ -412,6 +412,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     }
     let root = session_actions::layer(s, root.children(crate::new_drafts::menu(s)));
     let root = crate::pasted_text::dialog(s, root);
+    let root = crate::permissions::dialog(s, root);
     crate::fork::view(
         s,
         crate::composer::commands::palette(
@@ -980,7 +981,11 @@ pub(super) fn inbox_card(
     )
 }
 
-fn reply_markdown(source: &str, streaming: bool, hit: Option<std::ops::Range<usize>>) -> El {
+pub(crate) fn reply_markdown(
+    source: &str,
+    streaming: bool,
+    hit: Option<std::ops::Range<usize>>,
+) -> El {
     let k = kit();
     let style = rune_kit::MarkdownStyle::from_kit(k)
         .inline_code_font(1., 530.)

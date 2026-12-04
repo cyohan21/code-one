@@ -45,6 +45,26 @@ impl Store {
         };
         match action {
             "tools.list" => return snapshot(),
+            "tools.plan_read" => {
+                let db = self.0.lock().map_err(|_| invalid("Storage unavailable"))?;
+                if !db
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM task WHERE id=?)",
+                        [task],
+                        |r| r.get::<_, bool>(0),
+                    )
+                    .map_err(db_error)?
+                {
+                    return Err(invalid("Session does not exist"));
+                }
+                return tools::read_plan(
+                    task,
+                    r["provider"].as_str().unwrap_or_default(),
+                    r["path"].as_str().unwrap_or_default(),
+                )
+                .map(Reply::Permissions)
+                .map_err(|e| invalid(&e));
+            }
             "tools.preview" => {
                 let id = r["id"]
                     .as_str()

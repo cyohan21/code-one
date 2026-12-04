@@ -36,6 +36,15 @@ impl Mode {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "tool", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Proposal {
+    ReadPlan {
+        path: String,
+    },
+    WritePlan {
+        path: String,
+        content: String,
+        #[serde(default)]
+        expected_revision: Option<String>,
+    },
     ReadFile {
         root: usize,
         path: String,
@@ -59,6 +68,7 @@ pub enum Proposal {
 impl Proposal {
     pub(super) fn root(&self) -> usize {
         match self {
+            Self::ReadPlan { .. } | Self::WritePlan { .. } => 0,
             Self::ReadFile { root, .. }
             | Self::EditFile { root, .. }
             | Self::SaveSkill { root, .. }
@@ -67,6 +77,8 @@ impl Proposal {
     }
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::ReadPlan { .. } => "read_plan",
+            Self::WritePlan { .. } => "write_plan",
             Self::ReadFile { .. } => "read_file",
             Self::EditFile { .. } => "edit_file",
             Self::RunCommand { .. } => "run_command",
@@ -75,6 +87,29 @@ impl Proposal {
     }
     pub(super) fn validate(&self, mode: Mode) -> Result<()> {
         match self {
+            Self::ReadPlan { path } | Self::WritePlan { path, .. } => {
+                if mode != Mode::Plan {
+                    return Err("Plan documents require Plan mode".into());
+                }
+                super::plans::filename(path)?;
+                if let Self::WritePlan {
+                    content,
+                    expected_revision,
+                    ..
+                } = self
+                {
+                    if content.len() > MAX_CONTENT || content.contains('\0') {
+                        return Err("Plan document exceeds the 64 KiB text limit".into());
+                    }
+                    if expected_revision
+                        .as_ref()
+                        .is_some_and(|r| r.len() != 64 || !r.bytes().all(|b| b.is_ascii_hexdigit()))
+                    {
+                        return Err("Read the current plan revision before replacing it".into());
+                    }
+                }
+                Ok(())
+            }
             Self::ReadFile { path, .. } => relative(path),
             Self::EditFile {
                 path,

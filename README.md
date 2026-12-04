@@ -22,7 +22,9 @@ The desktop app starts or reconnects to its loopback Rust backend. Build and run
 
 Agent **Build** mode can edit, compile, run, and test inside the selected folder after command approval. Commands use the [Codex sandbox](https://openai.com/index/inside-the-codex-sandbox/), regardless of model provider: install a current Codex CLI with permission-profile support, or set `CODE_ONE_CODEX_BIN` to its executable. On macOS, Code: One also finds the helper bundled with ChatGPT or Codex. No Codex login is needed for sandboxing. Missing or unsupported sandbox enforcement stops the command.
 
-Build allows the selected workspace, developer toolchain reads, network access for approved commands, and a separate cache under the app profile's `build-cache`. Personal credentials and app data are excluded. **Manual** and **Plan** stay read-only. **Build: Unrestricted** is for actions that need broader computer access and requires local desktop confirmation.
+Build allows the selected workspace, developer toolchain reads, network access for approved commands, and a separate cache under the app profile's `build-cache`. Personal credentials and app data are excluded. Both Build modes are disabled in the **Editor** layout; switching there from Build selects **Manual**. Use the Agent layout for implementation.
+
+**Manual** is read-only. **Plan** can inspect the project and save approved Markdown, text, and SVG documents only under the selected provider's `code-one/plans/<session>` directory: `~/.codex`, `~/.claude`, `~/.gemini`, `~/.grok`, `~/.openai`, or `~/.ollama`. Project files remain read-only. Open **Plan files** in the session to preview documents and mockups or view their source. **Build: Unrestricted** is for broader computer access and requires local desktop confirmation.
 
 ## Build a macOS app
 

@@ -2,7 +2,9 @@
 //! The model/provider interface never has access to begin, set_mode or native confirmation.
 mod command;
 mod execute;
+mod plans;
 mod policy;
+pub use plans::read as read_plan;
 mod preview;
 mod scope;
 pub use execute::{Completed, Execution};
@@ -200,25 +202,45 @@ impl Host {
                 "Read-only coaching: inspect granted files and directory listings to explain and review. The human writes the implementation. Never generate implementation code, edit files or save skills."
             }
             Mode::Plan => {
-                "Read-only planning: inspect granted files and directory listings. Never edit files or save skills."
+                "Planning: source folders remain read-only. Inspect granted files and directory listings; write design documents only with write_plan in the separate AI plans folder. Never edit project files or save skills."
             }
             Mode::Build | Mode::BuildUnrestricted => {
                 "Read/write within granted folders: you CAN edit existing files with edit_file after reading their current revision. This session is NOT read-only. The host applies edits after human approval, independently of the provider's read-only scratch sandbox."
             }
         };
         let Some(project) = scope::binding(db, task)? else {
-            return Ok(Some("No folder is granted to this session yet. Ask the user to open a folder or select a project in Code: One to enable file and command tools; changing between Agent and Editor layouts does not grant access.".into()));
+            return Ok(Some(format!(
+                "Current mode: {}. {permissions} {} No source folder is granted to this session. Ask the user to open a folder or select a project for source inspection; changing layouts does not grant access.",
+                mode.value(),
+                if mode == Mode::Plan {
+                    plans::instructions()
+                } else {
+                    ""
+                }
+            )));
         };
         let start = scope::start(db, task, &project)?;
         let roots = scope::roots(db, &project)?;
         if roots.is_empty() {
-            return Ok(Some("This session's project has no enabled source folders. Ask the user to add a source folder to the project to enable file and command tools.".into()));
+            return Ok(Some(format!(
+                "Current mode: {}. {permissions} {} This project has no enabled source folders. Ask the user to add one for source inspection.",
+                mode.value(),
+                if mode == Mode::Plan {
+                    plans::instructions()
+                } else {
+                    ""
+                }
+            )));
         }
         let mut instructions = format!(
             "Current mode: {}. {permissions} To request exactly one tool, reply with a single JSON object matching {{\"code_one_proposal\":{{\"tool\":\"read_file\",\"root\":0,\"path\":\"relative/file\"}}}}. All actions require a separate human approval. Never claim you executed a pending action. Root indexes and directories: {}. Reads and edits are limited to 64 KiB. ",
             mode.value(),
             serde_json::to_string(&roots).map_err(e)?
         );
+        if mode == Mode::Plan {
+            instructions.push_str(plans::instructions());
+            instructions.push(' ');
+        }
         if let Some(start) = start {
             let at = roots
                 .iter()
@@ -234,7 +256,7 @@ impl Host {
         } else if mode == Mode::Build {
             instructions.push_str("For run_command provide root and args, an array beginning with an executable followed by arguments, for example [\"cargo\",\"build\"], [\"cargo\",\"run\"], or [\"cargo\",\"test\"]. You CAN compile, run, test, create files, and install project dependencies in Build mode after human approval. Commands run in the selected root under an OS sandbox: workspace writes, normal toolchain reads, networking, and a separate build cache are allowed; unrelated personal files, credentials, and system changes are not. Use Build: Unrestricted only when the requested action actually requires access beyond this boundary. Commands have a five-minute timeout and bounded output. If the sandbox helper is missing or denies access, explain the specific issue; do not claim this session is read-only.");
         } else {
-            instructions.push_str("For run_command provide root and args as one of [\"pwd\"], [\"ls\"], [\"ls\",\"relative-directory\"], [\"wc\",\"-l\",\"relative-file\"]. These are read-only directory inspection commands. To edit, compile, run, or test code, ask the user to select Build in the mode picker.");
+            instructions.push_str("For run_command provide root and args as one of [\"pwd\"], [\"ls\"], [\"ls\",\"relative-directory\"], [\"wc\",\"-l\",\"relative-file\"]. These are read-only directory inspection commands. Editing, compiling, running, or testing project code requires the Agent layout with Build selected. Build modes are disabled in the Editor layout.");
         }
         Ok(Some(instructions))
     }
@@ -272,8 +294,12 @@ impl Host {
         if !valid {
             return Err("The issuing run is no longer active".into());
         }
-        let project = binding.ok_or("Open a folder or select a project for tool requests")?;
-        let g = scope::grant(&tx, &project, p.root())?;
+        let project = binding.unwrap_or_default();
+        let g = if matches!(p, Proposal::ReadPlan { .. } | Proposal::WritePlan { .. }) {
+            plans::for_run(&tx, task, run)?
+        } else {
+            scope::grant(&tx, &project, p.root())?
+        };
         if matches!(p, Proposal::SaveSkill { .. })
             && scope::primary(&tx, &project)?.as_ref() != Some(&g.path)
         {
@@ -324,7 +350,9 @@ impl Host {
             };
             reviews.push(json!({"id":id,"mode":m,"root":root,"kind":p.kind(),"proposal":if state=="pending"{Some(p)}else{None},"state":state,"updated":time,"reason":reason}));
         }
-        Ok(json!({"task":task,"mode":mode,"reviews":reviews}))
+        Ok(
+            json!({"task":task,"mode":mode,"reviews":reviews,"plans":plans::list(task).unwrap_or_default()}),
+        )
     }
     /// Approve/refuse a stored immutable proposal by ID, without supplying any new tool arguments.
     /// Persist the executing transition before returning an Execution. Release the DB lock before execute().
@@ -340,8 +368,8 @@ impl Host {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(e)?;
         expire(&tx)?;
-        let row=tx.query_row("SELECT mode,project,root,identity,proposal FROM tool_review WHERE id=?1 AND task=?2 AND state='pending'",params![id,task],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?))).optional().map_err(e)?;
-        let Some((previous, project, root, identity, raw)) = row else {
+        let row=tx.query_row("SELECT mode,project,root,identity,proposal,run FROM tool_review WHERE id=?1 AND task=?2 AND state='pending'",params![id,task],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?))).optional().map_err(e)?;
+        let Some((previous, project, root, identity, raw, issuing_run)) = row else {
             tx.commit().map_err(e)?;
             return Err("There is no pending approval for this action".into());
         };
@@ -360,7 +388,7 @@ impl Host {
             JOIN agent_run a ON a.id=r.run AND a.task_id=r.task
             JOIN tool_run_policy p ON p.run=r.run AND p.task=r.task
             JOIN task t ON t.id=r.task WHERE r.id=?1 AND t.archived=0 AND p.valid=1
-            AND p.mode=r.mode AND p.project=r.project AND a.state='awaiting_approval')",
+            AND p.mode=r.mode AND coalesce(p.project,'')=r.project AND a.state='awaiting_approval')",
                 [id],
                 |r| r.get(0),
             )
@@ -376,11 +404,15 @@ impl Host {
         }
         let p: Proposal = serde_json::from_str(&raw).map_err(e)?;
         let grant = (|| {
-            if m.value() != previous || scope::binding(&tx, task)?.as_deref() != Some(&project) {
+            if m.value() != previous || scope::binding(&tx, task)?.unwrap_or_default() != project {
                 return Err("Task mode or folder access changed".into());
             }
             p.validate(m)?;
-            let g = scope::grant(&tx, &project, p.root())?;
+            let g = if matches!(p, Proposal::ReadPlan { .. } | Proposal::WritePlan { .. }) {
+                plans::for_run(&tx, task, &issuing_run)?
+            } else {
+                scope::grant(&tx, &project, p.root())?
+            };
             if matches!(p, Proposal::SaveSkill { .. })
                 && scope::primary(&tx, &project)?.as_ref() != Some(&g.path)
             {

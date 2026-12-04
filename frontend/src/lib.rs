@@ -804,6 +804,7 @@ fn setup(s: &mut Workspace, wake: Waker) {
         }
     });
     s.pictures.set_waker(redraw.clone());
+    s.permissions.set_waker(redraw.clone());
     s.editor.set_waker(redraw);
     s.status = "Connecting…".into();
     #[cfg(not(target_arch = "wasm32"))]
