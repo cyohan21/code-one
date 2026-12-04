@@ -3,6 +3,7 @@ mod data;
 mod deleted;
 pub(crate) mod diff;
 mod drag;
+mod editing_keys;
 mod exit;
 mod explorer;
 mod file_actions;

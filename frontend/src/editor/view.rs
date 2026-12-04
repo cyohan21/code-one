@@ -750,6 +750,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                 .on_key_preview(move |s: &mut Workspace, ev, tx| {
                     s.editor.multi_text.key(ev);
                     super::notebook::keyboard(s, &completion_path, i, ev, tx)
+                        || (code && super::notebook::editor_key(s, &completion_path, i, ev))
                         || s.editor
                             .files
                             .get_mut(&completion_path)
@@ -1059,6 +1060,18 @@ pub(super) fn shortcut(s: &mut Workspace, path: &str, ev: &KeyEvent, tx: &mut Tx
         return true;
     }
     let b = s.editor.files.get_mut(path).unwrap();
+    if rune_kit::syntax::lang_for_path(path).is_some() && matches!(ev.key, Key::Text(_)) {
+        if super::editing_keys::skip_closer(&mut b.edit, ev) {
+            return true;
+        }
+        if super::editing_keys::will_handle(&b.edit, ev, true)
+            && super::editing_keys::handle(b.editing(), ev, true)
+        {
+            b.note_change();
+            b.changed();
+            return true;
+        }
+    }
     if let Some(edit) = b
         .indentation
         .plan(&b.edit, rune_kit::syntax::lang_for_path(path), ev)
