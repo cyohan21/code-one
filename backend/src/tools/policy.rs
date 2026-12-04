@@ -155,7 +155,7 @@ impl Proposal {
 fn valid_display(s: &str) -> bool {
     !s.chars().any(|c|c.is_control()||matches!(c,'\u{061c}'|'\u{200e}'|'\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
 }
-fn relative(s: &str) -> Result<()> {
+pub(super) fn relative(s: &str) -> Result<()> {
     if s.is_empty()
         || s.len() > 4096
         || !valid_display(s)
@@ -197,6 +197,13 @@ pub(super) fn open_verified(path: PathBuf, identity: String) -> Result<Grant> {
     let f = cap_std::fs::Dir::open_ambient_dir(&path, cap_std::ambient_authority())
         .map_err(e)?
         .into_std_file();
+    let grant = from_handle(path, f)?;
+    if grant.identity != identity {
+        return Err("Folder grant changed. Choose the folder again.".into());
+    }
+    Ok(grant)
+}
+pub(super) fn from_handle(path: PathBuf, f: std::fs::File) -> Result<Grant> {
     let meta = f.metadata().map_err(e)?;
     if !meta.is_dir() {
         return Err("The selected directory changed".into());
@@ -208,13 +215,10 @@ pub(super) fn open_verified(path: PathBuf, identity: String) -> Result<Grant> {
     };
     #[cfg(windows)]
     let actual = projects::windows_identity(&f)?;
-    if actual != identity {
-        return Err("Folder grant changed. Choose the folder again.".into());
-    }
     let workspace = Workspace::open_handles(vec![f.try_clone().map_err(e)?]).map_err(e)?;
     Ok(Grant {
         path,
-        identity,
+        identity: actual,
         workspace,
         handle: f,
     })

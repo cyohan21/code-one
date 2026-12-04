@@ -216,6 +216,7 @@ impl Jobs {
             provider: which,
             host,
             observed,
+            editor,
         } = request;
         let which = which.as_deref().unwrap_or("codex");
         if !matches!(
@@ -346,6 +347,9 @@ impl Jobs {
         if let Some(context) = tools.context_for_run(&tx, task, id)? {
             prompt.push_str(&context);
             prompt.push_str("\n\n");
+        }
+        if let Some(context) = tools::editor_context(&tx, task, editor.as_ref())? {
+            prompt.push_str(&context);
         }
         if tools::mode_for_task(&tx, task)? == tools::Mode::Manual {
             prompt.push_str("Manual coaching mode. Provide explanations, questions and review feedback only. The human writes the implementation. Do not generate source code or tool requests.\n\n");

@@ -40,6 +40,7 @@ pub struct Editor {
     images: std::cell::OnceCell<rune::ImageCache>,
     folder_checked: bool,
     workspace: String,
+    agent_scope: Option<String>,
     name: String,
     primary_path: String,
     root: usize,
@@ -146,6 +147,21 @@ impl Editor {
     pub fn grant(&self) -> Option<(&str, usize)> {
         (!self.workspace.is_empty()).then_some((self.workspace.as_str(), self.root))
     }
+    pub(crate) fn agent_context(&self) -> Option<code_one_protocol::tasks::EditorContext> {
+        self.grant()?;
+        let open_files: Vec<_> = self.files.keys().take(64).cloned().collect();
+        Some(code_one_protocol::tasks::EditorContext {
+            scope: self.agent_scope.clone(),
+            root: self.root,
+            active: self.active.clone(),
+            unsaved_files: open_files
+                .iter()
+                .filter(|path| self.files[*path].dirty)
+                .cloned()
+                .collect(),
+            open_files,
+        })
+    }
 
     pub fn shows_tree(&self) -> bool {
         !self.workspace.is_empty()
@@ -240,6 +256,7 @@ impl Editor {
                 };
                 self.explorer.search_open = search_open;
                 self.workspace = string(value, "id");
+                self.agent_scope = value["agentScope"].as_str().map(str::to_owned);
                 self.name = string(value, "name");
                 self.primary_path = string(value, "primaryPath");
                 self.restore_tabs(&value["view"]);
