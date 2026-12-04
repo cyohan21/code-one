@@ -6,12 +6,14 @@ mod drag;
 mod exit;
 mod explorer;
 mod file_actions;
+mod file_batch;
 mod find;
 pub(crate) mod folders;
 mod history;
 mod image;
 mod indent;
 mod indent_lex;
+mod multi_text;
 mod notebook;
 mod notebook_completion;
 mod output;
@@ -21,6 +23,7 @@ pub(crate) mod selection;
 mod session;
 mod side;
 mod tree_refresh;
+mod tree_selection;
 mod view;
 mod viewport;
 use crate::Workspace;
@@ -50,6 +53,9 @@ pub struct Editor {
     active: Option<String>,
     status: crate::notice::Notice,
     selected: Option<String>,
+    tree_selection: tree_selection::Selection,
+    batch: file_batch::Batch,
+    multi_text: multi_text::Gesture,
     target: Option<TextEdit>,
     deleted: deleted::History,
     discard: Option<String>,
@@ -100,6 +106,9 @@ impl Editor {
                     return Some(self.track(json!({"op":"filterFiles","query":query})));
                 }
             }
+        }
+        if let Some(request) = self.batch_request() {
+            return Some(request);
         }
         if let Some(request) = self.recovery_tick(tx) {
             return Some(request);
@@ -176,6 +185,7 @@ impl Editor {
     pub fn receive(&mut self, response: Value) {
         let ticket = response["ticket"].as_str().unwrap_or_default();
         let request = self.pending.remove(ticket).unwrap_or(Value::Null);
+        self.batch.ack(ticket, !response["error"].is_null());
         let op = response["op"].as_str().unwrap_or_default();
         if matches!(op, "draftPut" | "draftPart" | "draftDrop") {
             if response["workspace"] == self.workspace {
@@ -232,6 +242,7 @@ impl Editor {
             self.status = err.into();
             if ticket.is_empty() {
                 self.pending.clear();
+                self.batch = Default::default();
             }
             return;
         }
@@ -471,13 +482,11 @@ impl Editor {
                     self.explorer.form = None;
                 }
                 self.explorer.refresh();
-                if self
-                    .explorer
-                    .clipboard
-                    .as_ref()
-                    .is_some_and(|(source, cut)| *cut && source == path)
-                {
-                    self.explorer.clipboard = None;
+                if let Some((sources, true)) = &mut self.explorer.clipboard {
+                    sources.retain(|source| source != path);
+                    if sources.is_empty() {
+                        self.explorer.clipboard = None;
+                    }
                 }
                 if let Some(target) = value["target"].as_str() {
                     self.relocate(path, Some(target));
@@ -490,7 +499,7 @@ impl Editor {
                             .into();
                 }
                 self.target = None;
-                self.selected = None;
+                self.selected = self.tree_selection.paths.iter().next_back().cloned();
                 if let Some(entries) = value["directories"].as_object() {
                     for (dir, rows) in entries {
                         if let Some(rows) = rows.as_array() {
@@ -525,7 +534,14 @@ impl Editor {
             .explorer
             .clipboard
             .take()
-            .and_then(|(p, cut)| mapped(&p).map(|next| (next, cut)));
+            .map(|(paths, cut)| (paths.iter().filter_map(|p| mapped(p)).collect(), cut));
+        self.tree_selection.paths = self
+            .tree_selection
+            .paths
+            .iter()
+            .filter_map(|p| mapped(p))
+            .collect();
+        self.selected = self.selected.take().and_then(|p| mapped(&p));
         self.move_tab_records(mapped);
         for (key, mut buf) in std::mem::take(&mut self.files) {
             if let Some(k) = mapped(&key) {
@@ -595,7 +611,7 @@ fn request(s: &mut Workspace, req: Value) {
     if matches!(
         req["op"].as_str(),
         Some("move" | "trash" | "delete" | "undoDelete")
-    ) && !s.editor.pending.is_empty()
+    ) && (!s.editor.pending.is_empty() || s.editor.batch.active())
     {
         s.editor.status = "Wait for the current file operation to finish.".into();
         return;
@@ -633,6 +649,7 @@ fn open_file_as(s: &mut Workspace, path: &str, preview: Option<bool>) {
     s.editor.explorer.comparing.clear();
     s.editor.explorer.narrow_tree = false;
     s.editor.selected = Some(path.into());
+    s.editor.tree_selection.only(path);
     s.editor.selection_file = Some(path.into());
     s.editor.export_menu = false;
     if path.to_ascii_lowercase().ends_with(".ipynb") {

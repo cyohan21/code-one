@@ -215,7 +215,8 @@ pub(super) fn editor(e: &Editor, footer: Option<El>) -> El {
                 .child(button("Move here", "editor-confirm-move").on_press(
                     move |s: &mut Workspace| {
                         if let Some(input) = &s.editor.target {
-                            request(s, json!({"op":"move","path":src,"target":input.text}));
+                            let target = input.text.clone();
+                            super::file_batch::move_to(s, &src, &target);
                         }
                     },
                 ));
@@ -230,6 +231,8 @@ pub(super) fn editor(e: &Editor, footer: Option<El>) -> El {
     content = content.children(footer.map(|controls| controls.w_full().pl(4.).justify_start()));
     let side = col()
         .key("editor-tree")
+        .role("tree")
+        .multiselectable(true)
         .focusable(true)
         .on_key_preview(super::deleted::shortcut)
         .w(content_width)
@@ -389,10 +392,11 @@ fn folder(e: &Editor, mut out: El, dir: &str, depth: usize, width: f32) -> El {
             } else {
                 leaf.to_owned()
             };
-            let selected = e.selected.as_deref() == Some(path);
+            let selected = e.tree_selection.paths.contains(path);
             let mut entry = row()
                 .key(format!("entry/{path}"))
-                .role("button")
+                .role("treeitem")
+                .focus_selected(selected)
                 .label(path)
                 .focusable(true)
                 .h(28.)
@@ -431,7 +435,9 @@ fn folder(e: &Editor, mut out: El, dir: &str, depth: usize, width: f32) -> El {
             let source = path.to_owned();
             entry = entry
                 .drag_threshold(5.)
-                .on_drag(move |s: &mut Workspace, g, tx| super::drag::drag(s, &source, g, tx));
+                .on_drag(move |s: &mut Workspace, g, tx| {
+                    super::tree_selection::drag(s, &source, g, tx)
+                });
             let dest = path.to_owned();
             let secondary = dest.clone();
             out = out.child(
@@ -440,7 +446,10 @@ fn folder(e: &Editor, mut out: El, dir: &str, depth: usize, width: f32) -> El {
                     .on_secondary_press(move |s: &mut Workspace, at, _| {
                         super::explorer::show(s, &secondary, is_dir, at);
                     })
-                    .on_press(move |s: &mut Workspace| {
+                    .on_press_tx(move |s: &mut Workspace, tx| {
+                        if super::tree_selection::click(s, &dest, tx) {
+                            return;
+                        }
                         s.editor.target = None;
                         s.editor.explorer.form = None;
                         if is_dir {
@@ -697,7 +706,8 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                 .unwrap_or("python")
                 .to_owned();
             let code = cell["cell_type"] == "code";
-            let mut field = code_field(&book.cells[i])
+            let field = code_field(&book.cells[i]);
+            let mut field = super::multi_text::field(field, path, Some(i), false)
                 .key(format!("cell/{i}"))
                 .label(format!("Edit cell {}", i + 1))
                 .w_full()
@@ -730,6 +740,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                     }
                 })
                 .on_input_change(move |s: &mut Workspace, _| {
+                    s.editor.multi_text.clear();
                     let buffer = s.editor.files.get_mut(&changed).unwrap();
                     if code && let Some(book) = buffer.book.as_mut() {
                         super::indent::after_input(&mut book.cells[i], before, Some(&language));
@@ -737,6 +748,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
                     buffer.update_cell(i);
                 })
                 .on_key_preview(move |s: &mut Workspace, ev, tx| {
+                    s.editor.multi_text.key(ev);
                     super::notebook::keyboard(s, &completion_path, i, ev, tx)
                         || s.editor
                             .files
@@ -786,7 +798,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
     let focus = k.clone();
     let key = k.clone();
     let before = super::indent::before(&b.edit);
-    let field = code_field(&b.edit)
+    let field = super::multi_text::field(code_field(&b.edit), path, None, false)
         .wrap()
         .min_w(b.viewport.width(code_style()))
         .key("editor-source")
@@ -800,6 +812,7 @@ fn document(e: &Editor, mut pane: El, path: &str, b: &Buffer) -> El {
         .spans(b.viewport.paint(path, &b.edit.text))
         .on_edit(move |s: &mut Workspace| s.editor.files.get_mut(&k).unwrap().editing())
         .on_input_change(move |s: &mut Workspace, _| {
+            s.editor.multi_text.clear();
             let b = s.editor.files.get_mut(&c).unwrap();
             super::indent::after_input(&mut b.edit, before, rune_kit::syntax::lang_for_path(&c));
             b.note_change();
@@ -1017,6 +1030,7 @@ pub(super) fn code_style() -> TextStyle {
         .mono()
 }
 pub(super) fn shortcut(s: &mut Workspace, path: &str, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    s.editor.multi_text.key(ev);
     if (ev.mods.cmd || ev.mods.ctrl)
         && matches!(ev.key, Key::Home | Key::End)
         && let Some(buf) = s.editor.files.get(path)

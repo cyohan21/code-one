@@ -93,7 +93,7 @@ pub(super) fn view(e: &Editor, main: El) -> El {
         let blur = edit.clone();
         let keys = edit.clone();
         let saving = edit.clone();
-        let field = code_field(&buf.edit)
+        let field = super::multi_text::field(code_field(&buf.edit), path, None, true)
             .key("explorer-side-source")
             .label(format!("Edit {path} in side editor"))
             .w_full()
@@ -106,6 +106,7 @@ pub(super) fn view(e: &Editor, main: El) -> El {
             .spans(buf.viewport.paint(path, &buf.edit.text))
             .on_edit(move |s: &mut Workspace| s.editor.files.get_mut(&edit).unwrap().editing())
             .on_input_change(move |s: &mut Workspace, _| {
+                s.editor.multi_text.clear();
                 if let Some(b) = s.editor.files.get_mut(&change) {
                     b.note_change();
                     b.changed();
