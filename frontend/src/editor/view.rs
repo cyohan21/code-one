@@ -153,7 +153,7 @@ pub(super) fn editor(e: &Editor, footer: Option<El>) -> El {
             explorer_action(action, label, glyph)
                 .disabled(e.explorer.form.as_ref().is_some_and(|f| f.ticket.is_some()))
                 .on_press_tx(move |s: &mut Workspace, tx| {
-                    super::explorer::perform(s, action, "", true, tx);
+                    super::explorer::create_in_selection(s, action, tx);
                 }),
         );
     }
