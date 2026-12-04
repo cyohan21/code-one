@@ -120,36 +120,42 @@ pub(super) fn editor(e: &Editor, footer: Option<El>) -> El {
         }
         return empty;
     }
-    let head = row()
+    let mut head = row()
         .key("editor-folder-header")
         .on_secondary_press(|s: &mut Workspace, at, _| super::explorer::show(s, "", true, at))
         .w_full()
         .h(48.)
-        .px(36.)
+        .px(8.)
+        .gap(2.)
         .center()
         .child(
             text(&e.name)
-                .align(rune::Align::Center)
                 .font(UI)
                 .color(tone("text-text-base"))
                 .grow(1.)
                 .min_w(0.)
                 .truncate_fade(),
-        )
-        .child(
-            el().key("editor-change-folder")
-                .role("button")
-                .label("Change folder")
-                .help("Change folder")
-                .focusable(true)
-                .size(28., 28.)
-                .pin(None, Some(10.), Some(8.), None)
-                .center()
-                .radius(5.)
-                .hover(tone("overlay-simple-overlay-hover"))
-                .child(icon(&icons::FILE_TREE_ACTIVE, 16.).color(tone("icon-icon-muted")))
-                .on_press_tx(choose),
         );
+    for (action, label, glyph) in [
+        ("newFile", "New file", &NEW_FILE),
+        ("newFolder", "New folder", &icons::FOLDER_ADD_LEFT),
+    ] {
+        head = head.child(
+            explorer_action(action, label, glyph)
+                .disabled(e.explorer.form.as_ref().is_some_and(|f| f.ticket.is_some()))
+                .on_press_tx(move |s: &mut Workspace, tx| {
+                    super::explorer::perform(s, action, "", true, tx);
+                }),
+        );
+    }
+    head = head.child(
+        explorer_action(
+            "editor-change-folder",
+            "Change folder",
+            &icons::FILE_TREE_ACTIVE,
+        )
+        .on_press_tx(choose),
+    );
     let content_width = if e.explorer.narrow {
         e.explorer.available_width
     } else {
@@ -161,7 +167,7 @@ pub(super) fn editor(e: &Editor, footer: Option<El>) -> El {
         .child(head)
         .child(super::explorer::filter(e));
     let mut tree = col().w_full().items_center().px(8.).pt(4.);
-    if e.folders.get("").is_some_and(Vec::is_empty) {
+    if e.folders.get("").is_some_and(Vec::is_empty) && e.explorer.form.is_none() {
         tree = tree.child(
             small("No files to show in this folder.")
                 .w_full()
@@ -317,7 +323,30 @@ pub(super) fn file_icon(path: &str) -> El {
     icon(glyph, 16.).color(kind.color(crate::appearance::kit().dark))
 }
 
+const NEW_FILE: rune::Icon = rune::Icon {
+    name: "explorer-new-file",
+    view: 20.,
+    body: r#"<path d="M11 2.5H4.5v15h7M11 2.5v5h4.5L11 2.5ZM15.5 7.5v3M15 12v6M12 15h6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+fn explorer_action(key: &str, label: &str, glyph: &'static rune::Icon) -> El {
+    el().key(key)
+        .role("button")
+        .label(label)
+        .help(label)
+        .focusable(true)
+        .size(24., 28.)
+        .center()
+        .radius(5.)
+        .hover(tone("overlay-simple-overlay-hover"))
+        .press(tone("overlay-simple-overlay-pressed"))
+        .child(icon(glyph, 16.).color(tone("icon-icon-base")))
+}
+
 fn folder(e: &Editor, mut out: El, dir: &str, depth: usize, width: f32) -> El {
+    if let Some(form) = super::explorer::inline_form(e, dir, depth, width) {
+        out = out.child(form);
+    }
     if let Some(entries) = e.folders.get(dir) {
         for item in entries {
             let Some(path) = item["path"].as_str() else {

@@ -4,6 +4,9 @@ use rune::{El, PointerPress, TextEdit};
 use rune_kit::{Menu, MenuEntry, MenuItem};
 use serde_json::json;
 
+mod name;
+pub(super) use name::{form, inline_form};
+
 #[derive(Default)]
 pub(super) struct Explorer {
     pub menu: Option<(String, bool, PointerPress)>,
@@ -29,6 +32,9 @@ pub(super) struct Form {
     pub action: &'static str,
     pub parent: String,
     pub input: TextEdit,
+    pub source: String,
+    pub error: String,
+    pub ticket: Option<String>,
 }
 
 fn parent(path: &str) -> &str {
@@ -152,6 +158,14 @@ pub(super) fn perform(
             );
         }
         "newFile" | "newFolder" | "rename" => {
+            if s.editor
+                .explorer
+                .form
+                .as_ref()
+                .is_some_and(|f| f.ticket.is_some())
+            {
+                return;
+            }
             let name = if action == "rename" { leaf(path) } else { "" };
             let prefix = if dir && action != "rename" {
                 path
@@ -164,8 +178,21 @@ pub(super) fn perform(
                 action,
                 parent: prefix.into(),
                 input,
+                source: path.into(),
+                error: String::new(),
+                ticket: None,
             });
-            tx.focus("explorer-name", true);
+            if action != "rename" {
+                s.editor.explorer.filter = TextEdit::new("");
+                s.editor.explorer.refresh();
+                if !prefix.is_empty() {
+                    s.editor.expanded.insert(prefix.into());
+                    if !s.editor.folders.contains_key(prefix) {
+                        request(s, json!({"op":"list","path":prefix}));
+                    }
+                }
+            }
+            tx.focus_when_shown("explorer-name", true);
         }
         "move" => {
             s.editor.target = Some(TextEdit::new(path));
@@ -383,88 +410,6 @@ pub fn matches(e: &Editor) -> Vec<El> {
     }
     rows
 }
-fn submit(s: &mut Workspace) {
-    let Some(form) = &s.editor.explorer.form else {
-        return;
-    };
-    let name = form.input.text.trim();
-    if name.is_empty() || name.contains(['/', '\\']) || matches!(name, "." | "..") {
-        s.editor.status = "Enter a single file or folder name.".into();
-        return;
-    }
-    let target = join(&form.parent, name);
-    let Some(path) = s.editor.selected.clone() else {
-        return;
-    };
-    let op = if form.action == "rename" {
-        "move"
-    } else {
-        form.action
-    };
-    request(s, json!({"op":op,"path":path,"target":target}));
-}
-pub fn form(e: &Editor) -> Option<El> {
-    let form = e.explorer.form.as_ref()?;
-    let caption = match form.action {
-        "rename" => "Rename",
-        "newFile" => "New file",
-        _ => "New folder",
-    };
-    let confirm = if form.action == "rename" {
-        "Rename"
-    } else {
-        "Create"
-    };
-    Some(
-        rune::col()
-            .w_full()
-            .gap(4.)
-            .padding(8.)
-            .items_center()
-            .child(super::view::small(caption))
-            .child(
-                rune::text_input(&form.input, rune::tok::type_::BODY)
-                    .key("explorer-name")
-                    .align(rune::Align::Center)
-                    .label("Name")
-                    .single_line()
-                    .w_full()
-                    .h(28.)
-                    .on_edit(|s: &mut Workspace| {
-                        &mut s.editor.explorer.form.as_mut().unwrap().input
-                    })
-                    .on_key_preview(|s: &mut Workspace, ev, _| match ev.key {
-                        rune::Key::Escape => {
-                            s.editor.explorer.form = None;
-                            true
-                        }
-                        rune::Key::Enter
-                            if s.editor
-                                .explorer
-                                .form
-                                .as_ref()
-                                .is_some_and(|f| !f.input.is_composing()) =>
-                        {
-                            submit(s);
-                            true
-                        }
-                        _ => false,
-                    }),
-            )
-            .child(
-                rune::row()
-                    .w_full()
-                    .center()
-                    .flex_wrap()
-                    .gap(4.)
-                    .child(super::view::button(confirm, "explorer-confirm-name").on_press(submit))
-                    .child(
-                        super::view::button("Cancel", "explorer-cancel-name")
-                            .on_press(|s: &mut Workspace| s.editor.explorer.form = None),
-                    ),
-            ),
-    )
-}
 
 impl Workspace {
     fn context_destination(&self) -> serde_json::Value {
@@ -480,7 +425,18 @@ impl Workspace {
             return;
         }
         if value["op"] != "fileContext" {
+            let created = (value["op"] == "newFile"
+                && value["error"].is_null()
+                && value["workspace"] == self.editor.workspace
+                && value["ticket"]
+                    .as_str()
+                    .is_some_and(|t| self.editor.pending.contains_key(t)))
+            .then(|| value["value"]["target"].as_str().map(str::to_owned))
+            .flatten();
             self.editor.receive(value);
+            if let Some(path) = created {
+                open_file(self, &path);
+            }
             return;
         }
         let Some(ticket) = value["ticket"].as_str() else {
