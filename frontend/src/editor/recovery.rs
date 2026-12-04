@@ -22,7 +22,7 @@ pub(super) struct Draft {
     retry: Option<Instant>,
     pub action: Option<Action>,
 }
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, PartialEq, Eq)]
 pub(super) enum Action {
     Save,
     Close,
@@ -201,15 +201,30 @@ impl Editor {
         chosen.map(|op| self.track(op))
     }
     pub(super) fn recovery_reply(&mut self, path: &str, r: &Value, req: &Value) {
-        let Some(b) = self.files.get_mut(path) else {
-            return;
-        };
         if let Some(err) = r["error"].as_str() {
-            b.draft.parts.clear();
-            b.draft.retry = Some(Instant::now() + Duration::from_secs(5));
+            let discard_close = req["op"] == "draftDrop" && req["action"] == "close";
+            if let Some(b) = self.files.get_mut(path) {
+                b.draft.parts.clear();
+                if !discard_close {
+                    b.draft.retry = Some(Instant::now() + Duration::from_secs(5));
+                }
+            } else {
+                return;
+            }
+            if discard_close {
+                let warning = format!(
+                    "Discarded the open copy, but could not clear its recovery record: {err}"
+                );
+                self.close_file(path);
+                self.status = warning.into();
+                return;
+            }
             self.status = format!("Could not update recovery copy: {err}").into();
             return;
         }
+        let Some(b) = self.files.get_mut(path) else {
+            return;
+        };
         match r["op"].as_str() {
             Some("draftPut") => {
                 if r["value"]["needBase"] == true {
@@ -246,6 +261,17 @@ impl Editor {
         }
     }
     pub(super) fn request_action(&mut self, path: &str, kind: Action) {
+        let no_recovery_to_remove = kind == Action::Close
+            && self.files.get(path).is_some_and(|b| {
+                b.image.is_none()
+                    && b.draft.id.is_empty()
+                    && b.draft.stamp.is_empty()
+                    && b.draft.parts.is_empty()
+            });
+        if no_recovery_to_remove {
+            self.close_file(path);
+            return;
+        }
         if let Some(b) = self.files.get_mut(path)
             && b.image.is_none()
         {
@@ -277,5 +303,46 @@ mod tests {
             let (p, s, replace) = patch(a, b);
             assert_eq!(format!("{}{}{}", &a[..p], replace, &a[a.len() - s..]), b);
         }
+    }
+
+    #[test]
+    fn discard_closes_a_file_without_waiting_for_a_recovery_checkpoint() {
+        let path = "notes.py";
+        let mut editor = Editor::default();
+        let mut buffer = Buffer::open(path, "base", "revision");
+        buffer.edit.insert(" changed");
+        buffer.changed();
+        editor.files.insert(path.into(), buffer);
+        editor.discard = Some(path.into());
+
+        editor.request_action(path, Action::Close);
+
+        assert!(!editor.files.contains_key(path));
+        assert!(editor.discard.is_none());
+        assert_eq!(editor.dirty(), 0);
+    }
+
+    #[test]
+    fn explicit_discard_closes_when_a_missing_folder_grant_blocks_cleanup() {
+        let path = "notes.py";
+        let mut editor = Editor::default();
+        let mut buffer = Buffer::open(path, "base", "revision");
+        buffer.edit.insert(" changed");
+        buffer.changed();
+        buffer.draft.id = "recovery-id".into();
+        buffer.draft.stamp = "recovery-stamp".into();
+        editor.files.insert(path.into(), buffer);
+        editor.discard = Some(path.into());
+
+        editor.recovery_reply(
+            path,
+            &json!({"error":"Open a folder to grant access"}),
+            &json!({"op":"draftDrop","action":"close"}),
+        );
+
+        assert!(!editor.files.contains_key(path));
+        assert!(editor.discard.is_none());
+        assert!(editor.status.contains("Discarded the open copy"));
+        assert!(editor.status.contains("recovery record"));
     }
 }
