@@ -31,3 +31,19 @@ pub(super) fn shortcut(s: &mut Workspace, path: &str, ev: &KeyEvent, tx: &mut Tx
         _ => false,
     }
 }
+
+/// Consume the window shortcut even when there is no editor tab to close.
+pub(crate) fn close_shortcut(s: &mut Workspace, ev: &KeyEvent, _: &mut Tx) -> bool {
+    if ev.edit_command() != Some('w') {
+        return false;
+    }
+    if s.editor_layout
+        && s.settings.is_none()
+        && s.editor.discard.is_none()
+        && s.editor.exit.requested.is_none()
+        && let Some(path) = s.editor.active.clone()
+    {
+        super::session::close_tab(s, &path);
+    }
+    true
+}

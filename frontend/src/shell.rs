@@ -175,7 +175,11 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     let surface = if s.settings.is_some() {
         crate::settings::view(s, _cx)
     } else if s.editor_layout {
-        let mut primary = col().grow(1.).shrink().h_full();
+        let mut primary = col()
+            .grow(1.)
+            .shrink()
+            .h_full()
+            .on_layout_tx(|s: &mut Workspace, bounds, tx| s.terminal.measure_panel(bounds[3], tx));
         if !(s.terminal_panel && s.terminal.maximized()) {
             primary = primary.child(
                 col().grow(1.).shrink().min_h(0.).w_full().child(
@@ -189,7 +193,12 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             primary = primary.child(if s.terminal.maximized() {
                 panel.grow(1.)
             } else {
-                panel.h(224.)
+                col()
+                    .w_full()
+                    .min_h(0.)
+                    .h(s.terminal.panel_height())
+                    .child(s.terminal.divider())
+                    .child(panel.grow(1.))
             });
         }
         if !s.terminal_panel && s.terminal.has_running() {

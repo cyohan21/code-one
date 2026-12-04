@@ -215,6 +215,7 @@ const FIXED: &[(&str, &[(&str, &str)])] = &[
     (
         "File editor",
         &[
+            ("Close active tab", "Mod+W"),
             ("Save file", "Mod+S"),
             ("Save a copy", "Mod+Shift+S"),
             ("Find in file", "Mod+F"),

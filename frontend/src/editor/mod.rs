@@ -6,6 +6,7 @@ mod drag;
 mod exit;
 mod explorer;
 mod file_actions;
+pub(crate) use file_actions::close_shortcut;
 mod file_batch;
 mod find;
 pub(crate) mod folders;
