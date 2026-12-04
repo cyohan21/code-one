@@ -122,6 +122,11 @@ impl Permissions {
                 let choice = crate::composer::choice(detail, &format!("agent-mode-{m}"), selected)
                     .disabled(disabled)
                     .opacity(if disabled { 0.4 } else { 1. });
+                let choice = if editor && matches!(m, "build" | "build_unrestricted") {
+                    choice.help("ai coding is disabled in editor mode. do it yourself!")
+                } else {
+                    choice
+                };
                 let choice = if disabled {
                     choice
                         .hover(rune::Color::TRANSPARENT)
