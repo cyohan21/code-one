@@ -14,6 +14,7 @@ pub(super) struct Explorer {
     pub form: Option<Form>,
     pub clipboard: Option<(String, bool)>,
     pub filter: TextEdit,
+    pub search_open: bool,
     pub results: Vec<String>,
     pub limited: bool,
     pub compare: Option<String>,
@@ -182,6 +183,7 @@ pub(super) fn perform(
                 ticket: None,
             });
             if action != "rename" {
+                s.editor.explorer.search_open = false;
                 s.editor.explorer.filter = TextEdit::new("");
                 s.editor.explorer.refresh();
                 if !prefix.is_empty() {
@@ -326,51 +328,76 @@ impl Explorer {
             .then(|| rune::time::Instant::now() + std::time::Duration::from_millis(150));
     }
 }
-pub fn filter(e: &Editor) -> El {
+pub(super) fn open_search(s: &mut Workspace, tx: &mut rune::Tx) {
+    s.editor.explorer.search_open = true;
+    tx.focus_when_shown("explorer-filter", true);
+}
+fn close_search(s: &mut Workspace, tx: &mut rune::Tx) {
+    s.editor.explorer.search_open = false;
+    s.editor.explorer.filter = TextEdit::new("");
+    s.editor.explorer.refresh();
+    tx.focus_when_shown("editor-tree", false);
+}
+pub(super) fn toggle_search(s: &mut Workspace, tx: &mut rune::Tx) {
+    if s.editor.explorer.search_open {
+        close_search(s, tx);
+    } else {
+        open_search(s, tx);
+    }
+}
+pub fn filter(e: &Editor) -> Option<El> {
     use rune::{row, text_input, tok};
-    row()
-        .w_full()
-        .h(32.)
-        .center_y()
-        .px(8.)
-        .child(
-            text_input(&e.explorer.filter, tok::type_::LABEL)
-                .key("explorer-filter")
-                .label("Filter files")
-                .align(rune::Align::Center)
-                .single_line()
-                .grow(1.)
-                .min_w(0.)
-                .spellcheck(false)
-                .color(super::view::tone("text-text-base"))
-                .on_edit(|s: &mut Workspace| &mut s.editor.explorer.filter)
-                .on_input_change(|s: &mut Workspace, _| s.editor.explorer.refresh())
-                .on_key_preview(|s: &mut Workspace, ev, _| match ev.key {
-                    rune::Key::Escape if !s.editor.explorer.filter.text.is_empty() => {
-                        s.editor.explorer.filter = TextEdit::new("");
-                        s.editor.explorer.refresh();
-                        true
-                    }
-                    rune::Key::Enter if !s.editor.explorer.filter.is_composing() => {
-                        if let Some(path) = s.editor.explorer.results.first().cloned() {
-                            open_file(s, &path);
+    if !e.explorer.search_open {
+        return None;
+    }
+    Some(
+        row()
+            .w_full()
+            .h(34.)
+            .center_y()
+            .px(8.)
+            .gap(3.)
+            .child(
+                text_input(&e.explorer.filter, tok::type_::LABEL)
+                    .key("explorer-filter")
+                    .label("Search files")
+                    .placeholder("Search files…", super::view::tone("text-text-faint"))
+                    .single_line()
+                    .grow(1.)
+                    .min_w(0.)
+                    .h(26.)
+                    .px(5.)
+                    .radius(4.)
+                    .spellcheck(false)
+                    .color(super::view::tone("text-text-base"))
+                    .fill(super::view::tone("background-bg-base"))
+                    .border(1., super::view::tone("border-border-focus"))
+                    .on_edit(|s: &mut Workspace| &mut s.editor.explorer.filter)
+                    .on_input_change(|s: &mut Workspace, _| s.editor.explorer.refresh())
+                    .on_key_preview(|s: &mut Workspace, ev, tx| match ev.key {
+                        rune::Key::Escape => {
+                            close_search(s, tx);
+                            true
                         }
-                        true
-                    }
-                    _ => false,
-                }),
-        )
-        .children(
-            (e.explorer.filter.text.is_empty() && !e.explorer.filter.focused).then(|| {
-                rune::text("Filter files")
-                    .font(tok::type_::LABEL)
-                    .color(super::view::tone("text-text-faint"))
-                    .pin(Some(8.), Some(0.), Some(8.), Some(0.))
-                    .align(rune::Align::Center)
-                    .align_y(rune::Align::Center)
-                    .a11y_hidden()
-            }),
-        )
+                        rune::Key::Enter if !s.editor.explorer.filter.is_composing() => {
+                            if let Some(path) = s.editor.explorer.results.first().cloned() {
+                                close_search(s, tx);
+                                open_file(s, &path);
+                            }
+                            true
+                        }
+                        _ => false,
+                    }),
+            )
+            .child(
+                super::view::explorer_action(
+                    "explorer-close-search",
+                    "Close file search",
+                    &rune_theme_opencode::icons::CLOSE_SMALL,
+                )
+                .on_press_tx(close_search),
+            ),
+    )
 }
 
 pub fn matches(e: &Editor) -> Vec<El> {
@@ -397,14 +424,17 @@ pub fn matches(e: &Editor) -> Vec<El> {
                 .child(super::view::file_icon(path))
                 .child(super::view::small(path).min_w(0.).shrink().truncate_fade())
                 .on_secondary_press(move |s: &mut Workspace, pt, _| show(s, &menu, false, pt))
-                .on_press(move |s: &mut Workspace| open_file(s, &id)),
+                .on_press_tx(move |s: &mut Workspace, tx| {
+                    close_search(s, tx);
+                    open_file(s, &id);
+                }),
         );
     }
     if rows.is_empty() {
         rows.push(super::view::small("No matching files"));
     }
     if e.explorer.limited {
-        rows.push(super::view::small("Refine the filter to see more files"));
+        rows.push(super::view::small("Refine the search to see more files"));
     }
     rows
 }
