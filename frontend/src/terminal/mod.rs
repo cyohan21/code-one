@@ -8,6 +8,13 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, time::Duration};
 pub(crate) use view::reopen_button;
 
+/// Root paste events have no text-input target when the terminal owns keyboard focus.
+pub(crate) fn paste(s: &mut Workspace, text: &str, tx: &mut Tx) {
+    if s.terminal.focused {
+        selection::paste(s, text, tx);
+    }
+}
+
 #[derive(Default)]
 struct Tab {
     number: usize,
@@ -17,6 +24,7 @@ struct Tab {
     selecting: bool,
     cursor: Option<(u16, u16)>,
     cursor_hidden: bool,
+    bracketed_paste: bool,
     revision: Option<u64>,
     history: usize,
     scroll: usize,
@@ -37,6 +45,8 @@ struct Pending {
 }
 #[derive(Default)]
 pub struct Terminal {
+    focused: bool,
+    menu: Option<selection::Menu>,
     maximized: bool,
     height: f32,
     available_height: f32,
@@ -138,6 +148,7 @@ impl Terminal {
                         .zip(value["cursor"][1].as_u64())
                         .map(|(row, col)| (row as u16, col as u16));
                     tab.cursor_hidden = value["cursorHidden"].as_bool().unwrap_or(false);
+                    tab.bracketed_paste = value["bracketedPaste"] == true;
                     tab.rows = value["rows"].as_u64().unwrap_or(24) as u16;
                     tab.cols = value["cols"].as_u64().unwrap_or(80) as u16;
                     tab.history = value["history"].as_u64().unwrap_or(0) as usize;
@@ -278,6 +289,13 @@ impl Terminal {
             tab.scroll = 0;
             tab.viewport += 1;
             tab.revision = None;
+        }
+    }
+    fn paste(&mut self, data: &str) {
+        if self.active_mut().is_some_and(|tab| tab.bracketed_paste) {
+            self.queue(&format!("\x1b[200~{}\x1b[201~", data.replace('\x1b', "")));
+        } else {
+            self.queue(data);
         }
     }
     fn key(&mut self, ev: &KeyEvent) -> bool {

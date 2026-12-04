@@ -164,11 +164,9 @@ impl Terminal {
                     }
                 })
                 .on_press_tx(|_: &mut Workspace, tx| tx.focus("terminal-screen", false))
+                .on_focus_change(|s: &mut Workspace, focused, _| s.terminal.focused = focused)
+                .on_secondary_press(selection::show_menu)
                 .on_key_preview(selection::key)
-                .on_paste(|s: &mut Workspace, paste, tx| {
-                    selection::clear(s, tx);
-                    s.terminal.queue(paste);
-                })
                 .on_wheel(|s: &mut Workspace, ev, tx| {
                     if ev.mods.ctrl || ev.mods.cmd || ev.dy == 0. {
                         return false;

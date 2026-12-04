@@ -409,6 +409,9 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
     }
     if s.editor_layout && s.settings.is_none() {
         root = root.children(s.editor.context_layers());
+        if s.terminal_panel {
+            root = root.children(s.terminal.clipboard_layers());
+        }
     }
     let root = session_actions::layer(s, root.children(crate::new_drafts::menu(s)));
     let root = crate::pasted_text::dialog(s, root);
@@ -420,6 +423,7 @@ pub fn view(s: &Workspace, _cx: &mut Cx<Workspace>) -> El {
             root.on_key_preview(crate::composer::commands::shortcut),
         ),
     )
+    .on_paste(crate::terminal::paste)
 }
 
 const INTRO_FADE_OUT: &[rune::Beat] = &[

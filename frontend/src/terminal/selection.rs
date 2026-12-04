@@ -1,5 +1,107 @@
 //! Copy selected log text without sending an interrupt to the shell.
 use super::{Key, KeyEvent, Tx, Workspace};
+use rune::{El, PointerPress};
+use rune_kit::{Menu as Popup, MenuItem};
+
+pub(super) struct Menu {
+    at: PointerPress,
+    tab: String,
+    text: Option<rune::SelectedText>,
+}
+
+fn read_paste(target: String, tx: &mut Tx) {
+    tx.read_clipboard(move |s: &mut Workspace, content, tx| {
+        if s.terminal.active == target
+            && s.editor_layout
+            && s.terminal_panel
+            && s.settings.is_none()
+        {
+            paste(s, content.text(), tx);
+        }
+    });
+}
+
+pub(super) fn show_menu(s: &mut Workspace, at: PointerPress, tx: &mut Tx) {
+    let selected = s.terminal.active_mut().is_some_and(|tab| tab.selecting);
+    s.terminal.menu = Some(Menu {
+        at,
+        tab: s.terminal.active.clone(),
+        text: tx
+            .text_selection()
+            .filter(|_| selected)
+            .and_then(|selection| {
+                selection
+                    .texts()
+                    .iter()
+                    .find(|text| text.key() == Some("terminal-output"))
+                    .cloned()
+            }),
+    });
+}
+
+impl super::Terminal {
+    pub(crate) fn clipboard_layers(&self) -> Vec<El> {
+        let mut layers = Vec::new();
+        let Some(menu) = &self.menu else {
+            return layers;
+        };
+        let copy = menu.text.clone();
+        let target = menu.tab.clone();
+        Popup::new("terminal-clipboard-menu")
+            .open(true)
+            .at(menu.at.x, menu.at.y)
+            .min_width(160.)
+            .on_close(|s: &mut Workspace| s.terminal.menu = None)
+            .item(
+                MenuItem::new("Copy")
+                    .key("terminal-copy")
+                    .disabled(copy.as_ref().is_none_or(|text| text.text().is_empty()))
+                    .on_select_tx(move |s: &mut Workspace, tx| {
+                        s.terminal.menu = None;
+                        if let Some(text) = &copy {
+                            tx.copy(text.text().to_owned());
+                            tx.select_text("terminal-output", text.range());
+                        }
+                        tx.focus_when_shown("terminal-screen", false);
+                    }),
+            )
+            .item(
+                MenuItem::new("Paste")
+                    .key("terminal-paste")
+                    .disabled(
+                        self.tabs
+                            .iter()
+                            .find(|t| t.id == target)
+                            .is_none_or(|t| t.exited),
+                    )
+                    .on_select_tx(move |s: &mut Workspace, tx| {
+                        s.terminal.menu = None;
+                        tx.focus_when_shown("terminal-screen", false);
+                        read_paste(target.clone(), tx);
+                    }),
+            )
+            .separator()
+            .item(
+                MenuItem::new("Select All")
+                    .key("terminal-select-all")
+                    .on_select_tx(|s: &mut Workspace, tx| {
+                        s.terminal.menu = None;
+                        tx.focus_when_shown("terminal-screen", false);
+                        tx.select_all_text("terminal-screen");
+                    }),
+            )
+            .build(crate::appearance::kit(), &mut layers);
+        layers
+    }
+}
+
+pub(crate) fn paste(s: &mut Workspace, text: &str, tx: &mut Tx) {
+    if !s.editor_layout || !s.terminal_panel || s.settings.is_some() || text.is_empty() {
+        return;
+    }
+    clear(s, tx);
+    s.terminal.paste(text);
+}
 
 pub(super) fn changed(s: &mut Workspace, change: &rune::SelectionChange, _: &mut Tx) {
     let Some(tab) = s.terminal.active_mut() else {
@@ -34,6 +136,13 @@ pub(super) fn key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         _ => None,
     };
     let selecting = s.terminal.active_mut().is_some_and(|t| t.selecting);
+    if !ev.mods.alt
+        && ((letter == Some('v') && (ev.mods.cmd || ev.mods.ctrl && ev.mods.shift))
+            || ev.key == Key::Insert && ev.mods.shift)
+    {
+        read_paste(s.terminal.active.clone(), tx);
+        return true;
+    }
     if letter == Some('c') && (ev.mods.cmd || ev.mods.ctrl) && !ev.mods.alt {
         if selecting && let Some(selection) = tx.text_selection() {
             tx.copy(selection.text().to_owned());
