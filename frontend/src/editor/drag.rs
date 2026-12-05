@@ -10,10 +10,6 @@ pub(super) fn drag(s: &mut Workspace, source: &str, gesture: &Drag, tx: &mut Tx)
     let [x, y] = gesture.window_point();
     let released = gesture.phase == Phase::Up;
     let source = source.to_owned();
-    if gesture.phase == Phase::Down && !s.editor.tree_selection.paths.contains(&source) {
-        s.editor.tree_selection.only(&source);
-        s.editor.selected = Some(source.clone());
-    }
     tx.read_elements(move |s: &mut Workspace, nodes, _| {
         let contains = |r: [f32; 4]| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3];
         let target = nodes

@@ -190,14 +190,29 @@ pub(super) fn editor(e: &Editor, footer: Option<El>) -> El {
     } else {
         tree = tree.children(super::explorer::matches(e));
     }
-    content = content.child(
-        col()
-            .grow(1.)
-            .min_h(0.)
-            .w_full()
-            .scroll(ScrollSpec::default())
-            .child(tree),
-    );
+    let scroll = e.tree_selection.scroll.clone();
+    let mut scroller = col()
+        .key(super::tree_selection::SCROLL)
+        .grow(1.)
+        .min_h(0.)
+        .w_full()
+        .scroll(ScrollSpec::default())
+        .on_scroll_offset(move |position| scroll.set(position))
+        .on_layout_tx(|s: &mut Workspace, rect, tx| {
+            s.editor.tree_selection.viewport = rect;
+            tx.live_only();
+        })
+        .child(tree)
+        .children(e.tree_selection.overlay());
+    // Naming fields keep their native text-selection gesture.
+    if e.explorer.form.is_none() {
+        scroller = scroller
+            .drag_threshold(5.)
+            .on_drag(super::tree_selection::marquee)
+            .on_press_tx(super::tree_selection::background)
+            .role("group");
+    }
+    content = content.child(scroller);
     if let Some(path) = &e.selected {
         if let Some(form) = super::explorer::form(e) {
             content = content.child(form);
@@ -234,7 +249,9 @@ pub(super) fn editor(e: &Editor, footer: Option<El>) -> El {
         .role("tree")
         .multiselectable(true)
         .focusable(true)
-        .on_key_preview(super::deleted::shortcut)
+        .on_key_preview(|s: &mut Workspace, ev, tx| {
+            super::tree_selection::key(s, ev, tx) || super::deleted::shortcut(s, ev, tx)
+        })
         .w(content_width)
         .h_full()
         .items_start()
